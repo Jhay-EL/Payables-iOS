@@ -1,0 +1,102 @@
+//
+//  SecuritySettingsView.swift
+//  Payables
+//
+//  Dedicated Security & Privacy settings page.
+//
+
+import SwiftUI
+
+struct SecuritySettingsView: View {
+    @State private var biometricAuthManager = BiometricAuthManager.shared
+    @AppStorage("biometricLockEnabled") private var biometricLockEnabled = false
+    @AppStorage("autoLockTimeoutSeconds") private var autoLockTimeoutSeconds = 0
+    @State private var isVerifyingLock = false
+
+    private var lockToggleBinding: Binding<Bool> {
+        Binding(
+            get: { biometricLockEnabled },
+            set: { newValue in
+                if newValue {
+                    // Verify authentication BEFORE enabling app lock so tapping Cancel
+                    // leaves the lock disabled instead of locking the user out.
+                    guard !isVerifyingLock else { return }
+                    isVerifyingLock = true
+                    Task {
+                        let success = await biometricAuthManager.authenticate(
+                            reason: "Verify your identity to enable app lock for Payables."
+                        )
+                        isVerifyingLock = false
+                        if success {
+                            biometricLockEnabled = true
+                        }
+                    }
+                } else {
+                    biometricLockEnabled = false
+                }
+            }
+        )
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(isOn: lockToggleBinding) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Require \(biometricAuthManager.biometryName)")
+                        Text(isVerifyingLock ? "Verifying identity..." : "Authenticate to open Payables")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(isVerifyingLock)
+            } header: {
+                Text("App Lock")
+            } footer: {
+                Text("Protect your subscriptions, bills, and financial commitments using \(biometricAuthManager.biometryName) or your device passcode.")
+            }
+
+            if biometricLockEnabled {
+                Section {
+                    Picker("Auto-Lock Timing", selection: $autoLockTimeoutSeconds) {
+                        Text("Immediately").tag(0)
+                        Text("After 30 seconds").tag(30)
+                        Text("After 1 minute").tag(60)
+                        Text("After 5 minutes").tag(300)
+                    }
+                } header: {
+                    Text("Auto-Lock")
+                } footer: {
+                    Text("Controls how soon Payables locks after you leave the app.")
+                }
+            }
+
+            Section {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "checkmark.shield.fill")
+                        .font(.title3)
+                        .foregroundStyle(.green)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Local-First & Private")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Your data is stored locally in SwiftData and synced privately through your personal iCloud account. Payables has no developer backend servers or tracking.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            } header: {
+                Text("Privacy")
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Security")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .onAppear {
+            biometricAuthManager.updateBiometryType()
+        }
+    }
+}

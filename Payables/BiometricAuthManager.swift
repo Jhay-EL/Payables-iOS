@@ -1,0 +1,70 @@
+//
+//  BiometricAuthManager.swift
+//  Payables
+//
+//  Created for Payables Apple Multiplatform.
+//
+
+import Foundation
+import Observation
+import LocalAuthentication
+
+@Observable
+@MainActor
+final class BiometricAuthManager {
+    static let shared = BiometricAuthManager()
+
+    var isUnlocked: Bool = false
+    var isAuthenticating: Bool = false
+    var biometryName: String = "Biometrics"
+
+    private init() {
+        updateBiometryType()
+    }
+
+    func updateBiometryType() {
+        let context = LAContext()
+        var error: NSError?
+        if context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) {
+            switch context.biometryType {
+            case .faceID:
+                biometryName = "Face ID"
+            case .touchID:
+                biometryName = "Touch ID"
+            case .opticID:
+                biometryName = "Optic ID"
+            default:
+                biometryName = "Biometrics"
+            }
+        } else {
+            biometryName = "Passcode / Password"
+        }
+    }
+
+    func authenticate(reason: String = "Unlock Payables to view your subscriptions and billing records.") async -> Bool {
+        guard !isAuthenticating else { return false }
+        isAuthenticating = true
+        defer { isAuthenticating = false }
+
+        let context = LAContext()
+        context.localizedCancelTitle = "Cancel"
+
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            isUnlocked = true
+            return true
+        }
+
+        do {
+            let success = try await context.evaluatePolicy(
+                .deviceOwnerAuthentication,
+                localizedReason: reason
+            )
+            isUnlocked = success
+            return success
+        } catch {
+            print("Authentication failed or cancelled: \(error.localizedDescription)")
+            return false
+        }
+    }
+}
