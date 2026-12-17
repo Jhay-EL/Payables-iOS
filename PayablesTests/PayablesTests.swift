@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import SwiftData
 import SwiftUI
 import Testing
 @testable import Payables
@@ -294,5 +295,605 @@ struct PayablesTests {
         #expect(parsed?.logos.first?.formats.count == 1)
         #expect(parsed?.logos.first?.formats.first?.format == "png")
         #expect(parsed?.colors.map(\.hex) == ["#E50914", "#221F1F"])
+    }
+
+    @Test func androidColorValueConversion() {
+        #expect(BackupManager.hexColor(fromAndroidColorValue: -63092859124842496) == "#1FD961")
+        #expect(BackupManager.hexColor(fromAndroidColorValue: -69215098782089216) == "#0A193C")
+        #expect(BackupManager.hexColor(fromAndroidColorValue: -62602949385256960) == "#2196F3")
+        #expect(BackupManager.hexColor(fromAndroidColorValue: -72057594037927936) == "#000000")
+        #expect(BackupManager.hexColor(fromAndroidColorValue: -4294967296) == "#FFFFFF")
+        #expect(BackupManager.hexColor(fromAndroidColorValue: 0xFF1DB954) == "#1DB954")
+    }
+
+    @Test @MainActor func androidBackupRestoreIntoSwiftData() throws {
+        let schema = Schema([Payable.self, Payables.Category.self, PaymentMethod.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = container.mainContext
+
+        // Valid 1x1 transparent PNG base64
+        let oneByOnePNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+        let testIconFile = "test_spotify_android_restore_999.png"
+        defer {
+            CustomIconsStore.shared.deleteIcons(fileNames: [testIconFile])
+        }
+
+        let json = """
+        {
+          "payables": [
+            {
+              "id": "ba3e8c11-9ae6-47b1-9cd5-4d7fc22185ba",
+              "title": "Spotify",
+              "amount": "11.99",
+              "description": "Premium",
+              "isRecurring": true,
+              "billingDateMillis": 1531612800000,
+              "endDateMillis": null,
+              "billingCycle": "Monthly",
+              "currency": "EUR",
+              "category": "Entertainment",
+              "paymentMethod": "Unicredit",
+              "website": "www.spotify.com",
+              "notes": "Family",
+              "iconName": "Payment",
+              "customIconUri": "file:///data/data/com.app.payables/files/brand_logos/\(testIconFile)",
+              "colorValue": -63092859124842496,
+              "iconColorValue": -63092859124842496,
+              "isPaused": false,
+              "pausedAtMillis": null,
+              "isFinished": false,
+              "finishedAtMillis": null,
+              "createdAt": 1767383699336,
+              "updatedAt": 1797086029992,
+              "brandColors": "#1ED760,#191414,#FFFFFF",
+              "priceHistory": [
+                { "effectiveDateMillis": 1531612800000, "amount": "9.99", "currency": "EUR" },
+                { "effectiveDateMillis": 1700006400000, "amount": "11.99", "currency": "EUR" }
+              ],
+              "paidThroughMillis": null
+            }
+          ],
+          "categories": [],
+          "customPaymentMethods": [
+            {
+              "id": "38b8e76b-0ecd-419b-ae6d-98178ba2cc3a",
+              "name": "Unicredit",
+              "lastFourDigits": "9999",
+              "iconName": "AccountBalance",
+              "customIconUri": null,
+              "colorValue": -62602949385256960
+            }
+          ],
+          "iconFiles": {
+            "\(testIconFile)": "\(oneByOnePNG)"
+          },
+          "importedIconsList": []
+        }
+        """
+
+        let result = try BackupManager.restoreFromJSONData(Data(json.utf8), modelContext: context)
+        #expect(result.sourceFormat == .android)
+        #expect(result.payablesCount == 1)
+        #expect(result.categoriesCount == 1)
+        #expect(result.paymentMethodsCount == 1)
+        #expect(result.restoredIconsCount == 1)
+
+        let payables = try context.fetch(FetchDescriptor<Payable>())
+        #expect(payables.count == 1)
+        let spotify = try #require(payables.first)
+        #expect(spotify.title == "Spotify")
+        #expect(spotify.planDetails == "Premium")
+        #expect(spotify.amount == Decimal(string: "11.99"))
+        #expect(spotify.currencyCode == "EUR")
+        #expect(spotify.hexColor == "#1FD961")
+        #expect(spotify.websiteURLString == "https://www.spotify.com")
+        #expect(spotify.customIconFileName == testIconFile)
+        #expect(spotify.brandColorsCSV == "#1ED760,#191414,#FFFFFF")
+        #expect(spotify.priceHistory.count == 2)
+        #expect(spotify.category?.name == "Entertainment")
+        #expect(spotify.paymentMethod?.name == "Unicredit")
+        #expect(spotify.paymentMethod?.lastFourDigits == "9999")
+        #expect(spotify.paymentMethod?.hexColor == "#2196F3")
+        #expect(spotify.paymentMethod?.iconName == "building.columns.fill")
+        #expect(CustomIconsStore.shared.loadImage(fileName: testIconFile) != nil)
+
+        // Verify idempotency when importing the same Android backup a second time
+        let secondResult = try BackupManager.restoreFromJSONData(Data(json.utf8), modelContext: context)
+        #expect(secondResult.payablesCount == 1)
+        #expect((try context.fetch(FetchDescriptor<Payable>())).count == 1)
+        #expect((try context.fetch(FetchDescriptor<Payables.Category>())).count == 1)
+        #expect((try context.fetch(FetchDescriptor<PaymentMethod>())).count == 1)
+    }
+
+    // MARK: - Spending Insights Tests
+
+    private func utcCalendar() -> Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        return cal
+    }
+
+    private func utcDate(_ year: Int, _ month: Int, _ day: Int) -> Date {
+        let cal = utcCalendar()
+        var comps = DateComponents()
+        comps.year = year
+        comps.month = month
+        comps.day = day
+        comps.hour = 0
+        comps.minute = 0
+        comps.second = 0
+        return cal.date(from: comps)!
+    }
+
+    @Test func insightsAverageCostAndBreakdownExcludeOneTimeAndConvertCurrencies() {
+        let cal = utcCalendar()
+        let today = utcDate(2026, 12, 4)
+        let entCategory = Payables.Category(name: "Entertainment")
+        let travelCategory = Payables.Category(name: "Travel")
+
+        let netflix = Payable(
+            title: "Netflix",
+            amount: 15,
+            currencyCode: "EUR",
+            billingCycle: .monthly,
+            startDate: today,
+            isRecurring: true,
+            category: entCategory
+        )
+        let usdTool = Payable(
+            title: "Tool",
+            amount: 10.80,
+            currencyCode: "USD",
+            billingCycle: .monthly,
+            startDate: today,
+            isRecurring: true
+        )
+        let flight = Payable(
+            title: "Flight",
+            amount: 500,
+            currencyCode: "EUR",
+            billingCycle: .monthly,
+            startDate: today,
+            isRecurring: false,
+            category: travelCategory
+        )
+
+        // With live rate 1 USD = 0.90 EUR? Wait: standard fallback has 1 EUR = 1.08 USD -> 10.80 USD = 10.00 EUR
+        let avgMonthly = SpendingInsightsCalculator.averageCost(
+            activePayables: [netflix, usdTool, flight],
+            timeframe: .monthly,
+            mainCurrency: "EUR",
+            today: today,
+            calendar: cal
+        )
+        #expect(abs(avgMonthly - 25.0) < 0.01)
+
+        let breakdown = SpendingInsightsCalculator.calculateBreakdown(
+            activePayables: [netflix, usdTool, flight],
+            dimension: .category,
+            timeframe: .monthly,
+            mainCurrency: "EUR",
+            today: today,
+            calendar: cal
+        )
+        #expect(abs((breakdown["Entertainment"] ?? 0) - 15.0) < 0.01)
+        #expect(abs((breakdown["Not set"] ?? 0) - 10.0) < 0.01)
+        #expect(breakdown["Travel"] == nil)
+
+        // Verify liveRatesPerUSD overrides standard rates
+        let liveRates = ["USD": 1.0, "EUR": 0.5] // 1 USD = 0.5 EUR -> 10.80 USD = 5.40 EUR
+        let liveAvg = SpendingInsightsCalculator.averageCost(
+            activePayables: [netflix, usdTool],
+            timeframe: .monthly,
+            mainCurrency: "EUR",
+            today: today,
+            calendar: cal,
+            liveRatesPerUSD: liveRates
+        )
+        #expect(abs(liveAvg - 20.40) < 0.01)
+    }
+
+    @Test func insightsForecastRespectsEndDateOneTimeAndPriceHistory() {
+        let cal = utcCalendar()
+        let today = utcDate(2026, 12, 4)
+
+        let endingSoon = Payable(
+            title: "Installment",
+            amount: 20,
+            currencyCode: "EUR",
+            billingCycle: .monthly,
+            startDate: utcDate(2026, 11, 10),
+            endDate: utcDate(2027, 1, 10),
+            isRecurring: true
+        )
+        endingSoon.nextDueDate = utcDate(2026, 12, 10)
+
+        let oneTimeUpcoming = Payable(
+            title: "Dentist",
+            amount: 50,
+            currencyCode: "EUR",
+            billingCycle: .monthly,
+            startDate: utcDate(2027, 2, 1),
+            isRecurring: false
+        )
+        oneTimeUpcoming.nextDueDate = utcDate(2027, 2, 1)
+
+        let forecast = SpendingInsightsCalculator.calculateSpendingForecast(
+            activePayables: [endingSoon, oneTimeUpcoming],
+            mainCurrency: "EUR",
+            today: today,
+            calendar: cal
+        )
+
+        #expect(abs(forecast.forecast3Months - 90.0) < 0.001)
+        #expect(abs(forecast.forecast6Months - 90.0) < 0.001)
+        #expect(abs(forecast.forecast1Year - 90.0) < 0.001)
+        #expect(forecast.trend3Months == .up)
+        #expect(forecast.trend6Months == .down)
+        #expect(forecast.trend1Year == .down)
+
+        // Scheduled future price hike via priceHistory
+        let spotify = Payable(
+            title: "Spotify",
+            amount: 10,
+            currencyCode: "EUR",
+            billingCycle: .monthly,
+            startDate: utcDate(2026, 1, 10),
+            isRecurring: true
+        )
+        spotify.nextDueDate = utcDate(2026, 12, 10)
+        spotify.priceHistory = [
+            PayablePriceHistoryEntry(effectiveDate: utcDate(2026, 1, 10), amount: 10, currencyCode: "EUR"),
+            PayablePriceHistoryEntry(effectiveDate: utcDate(2027, 1, 10), amount: 15, currencyCode: "EUR")
+        ]
+
+        let priceHikeForecast = SpendingInsightsCalculator.calculateSpendingForecast(
+            activePayables: [spotify],
+            mainCurrency: "EUR",
+            today: today,
+            calendar: cal
+        )
+        #expect(abs(priceHikeForecast.forecast3Months - 40.0) < 0.001)
+        #expect(abs(priceHikeForecast.forecast6Months - 85.0) < 0.001)
+        #expect(abs(priceHikeForecast.forecast1Year - 175.0) < 0.001)
+    }
+
+    @Test func insightsForecastComputesRemainingThisMonthNextMonthAnd12MonthTimeline() {
+        let cal = utcCalendar()
+        let today = utcDate(2026, 12, 4)
+
+        let monthly = Payable(
+            title: "Cloud",
+            amount: 20,
+            currencyCode: "EUR",
+            billingCycle: .monthly,
+            startDate: utcDate(2026, 11, 10),
+            isRecurring: true
+        )
+        monthly.nextDueDate = utcDate(2026, 12, 10)
+
+        let yearlySpike = Payable(
+            title: "Car Insurance",
+            amount: 300,
+            currencyCode: "EUR",
+            billingCycle: .yearly,
+            startDate: utcDate(2026, 3, 15),
+            isRecurring: true
+        )
+        yearlySpike.nextDueDate = utcDate(2027, 3, 15)
+
+        let forecast = SpendingInsightsCalculator.calculateSpendingForecast(
+            activePayables: [monthly, yearlySpike],
+            mainCurrency: "EUR",
+            today: today,
+            calendar: cal
+        )
+
+        #expect(abs(forecast.dueRemainingThisMonth - 20.0) < 0.001)
+        #expect(abs(forecast.dueNextMonth - 20.0) < 0.001)
+        #expect(forecast.monthlyTimeline.count == 12)
+        #expect(forecast.monthlyTimeline.first?.month == InsightsYearMonth(year: 2026, month: 12))
+
+        let marchPoint = forecast.monthlyTimeline.first { $0.month == InsightsYearMonth(year: 2027, month: 3) }
+        #expect(abs((marchPoint?.amount ?? 0) - 320.0) < 0.001)
+        #expect(marchPoint?.paymentCount == 2)
+    }
+
+    @Test func insightsBreakdownGroupsByPaymentMethodAndCycleAndDrillsDown() {
+        let cal = utcCalendar()
+        let today = utcDate(2026, 12, 4)
+        let visa = PaymentMethod(name: "Visa")
+        let cash = PaymentMethod(name: "Cash")
+
+        let p1 = Payable(
+            title: "Netflix",
+            amount: 15,
+            currencyCode: "EUR",
+            billingCycle: .monthly,
+            startDate: today,
+            isRecurring: true,
+            paymentMethod: visa
+        )
+        let p2 = Payable(
+            title: "Domain",
+            amount: 12,
+            currencyCode: "EUR",
+            billingCycle: .yearly,
+            startDate: today,
+            isRecurring: true,
+            paymentMethod: visa
+        )
+        let p3 = Payable(
+            title: "Flight",
+            amount: 400,
+            currencyCode: "EUR",
+            billingCycle: .monthly,
+            startDate: today,
+            isRecurring: false,
+            paymentMethod: cash
+        )
+
+        let byPayment = SpendingInsightsCalculator.calculateBreakdown(
+            activePayables: [p1, p2, p3],
+            dimension: .paymentMethod,
+            timeframe: .monthly,
+            mainCurrency: "EUR",
+            today: today,
+            calendar: cal
+        )
+        #expect(byPayment.count == 1)
+        #expect(abs((byPayment["Visa"] ?? 0) - 16.0) < 0.01)
+
+        let byCycle = SpendingInsightsCalculator.calculateBreakdown(
+            activePayables: [p1, p2, p3],
+            dimension: .billingCycle,
+            timeframe: .yearly,
+            mainCurrency: "EUR",
+            today: today,
+            calendar: cal
+        )
+        #expect(abs((byCycle["Monthly"] ?? 0) - 180.0) < 0.01)
+        #expect(abs((byCycle["Yearly"] ?? 0) - 12.0) < 0.01)
+
+        let visaItems = SpendingInsightsCalculator.payablesMatchingBreakdownKey(
+            activePayables: [p1, p2, p3],
+            dimension: .paymentMethod,
+            key: "Visa",
+            mainCurrency: "EUR",
+            today: today,
+            calendar: cal
+        )
+        #expect(visaItems.map(\.title) == ["Netflix", "Domain"])
+    }
+
+    @Test func insightsTopExpensivePayablesRanking() {
+        let cal = utcCalendar()
+        let today = utcDate(2026, 12, 4)
+
+        let weeklyPlan = Payable(
+            title: "Meal Box",
+            amount: 10,
+            currencyCode: "EUR",
+            billingCycle: .weekly,
+            startDate: cal.date(byAdding: .day, value: 2, to: today)!,
+            isRecurring: true
+        )
+        weeklyPlan.nextDueDate = cal.date(byAdding: .day, value: 2, to: today)!
+
+        let monthlyPlan = Payable(
+            title: "Cloud",
+            amount: 40,
+            currencyCode: "EUR",
+            billingCycle: .monthly,
+            startDate: cal.date(byAdding: .day, value: 5, to: today)!,
+            isRecurring: true
+        )
+        monthlyPlan.nextDueDate = cal.date(byAdding: .day, value: 5, to: today)!
+
+        let oneTimeHigh = Payable(
+            title: "Flight",
+            amount: 500,
+            currencyCode: "EUR",
+            billingCycle: .monthly,
+            startDate: cal.date(byAdding: .day, value: 10, to: today)!,
+            isRecurring: false
+        )
+        oneTimeHigh.nextDueDate = cal.date(byAdding: .day, value: 10, to: today)!
+
+        let dueTodayFinalEndDate = Payable(
+            title: "Gym Promo",
+            amount: 100,
+            currencyCode: "EUR",
+            billingCycle: .monthly,
+            startDate: today,
+            endDate: today,
+            isRecurring: true
+        )
+        dueTodayFinalEndDate.nextDueDate = today
+
+        let ranked = SpendingInsightsCalculator.topExpensivePayables(
+            activePayables: [monthlyPlan, weeklyPlan, oneTimeHigh, dueTodayFinalEndDate],
+            limit: 5,
+            mainCurrency: "EUR",
+            today: today,
+            calendar: cal
+        )
+
+        #expect(ranked.map(\.payable.title) == ["Meal Box", "Flight", "Cloud", "Gym Promo"])
+        #expect(ranked[0].costType == .annualized)
+        #expect(ranked[1].costType == .oneTime)
+        #expect(abs(ranked[1].rankedCost - 500.0) < 0.001)
+        #expect(abs(ranked[2].rankedCost - 480.0) < 0.001)
+        #expect(ranked[3].costType == .remaining)
+        #expect(abs(ranked[3].rankedCost - 100.0) < 0.001)
+    }
+
+    @Test func insightsHistoricalSpendRespectsPausedFinishedEndDateAndPriceHistory() {
+        let cal = utcCalendar()
+        let today = utcDate(2026, 12, 4)
+
+        let active = Payable(
+            title: "Music",
+            amount: 10,
+            currencyCode: "EUR",
+            billingCycle: .monthly,
+            startDate: utcDate(2026, 10, 1),
+            isRecurring: true
+        )
+
+        let paused = Payable(
+            title: "Gym",
+            amount: 30,
+            currencyCode: "EUR",
+            billingCycle: .monthly,
+            startDate: utcDate(2025, 11, 1),
+            isRecurring: true,
+            isPaused: true
+        )
+        paused.pausedAt = utcDate(2026, 1, 15)
+
+        let oneTimePast = Payable(
+            title: "Keyboard",
+            amount: 100,
+            currencyCode: "EUR",
+            billingCycle: .monthly,
+            startDate: utcDate(2025, 5, 1),
+            isRecurring: false
+        )
+
+        let history = SpendingInsightsCalculator.calculateHistoricalSpend(
+            allPayables: [active, paused, oneTimePast],
+            mainCurrency: "EUR",
+            today: today,
+            calendar: cal
+        )
+
+        #expect(abs(history.paidThisMonth - 10.0) < 0.001)
+        #expect(abs(history.paidYearToDate - 60.0) < 0.001)
+        #expect(abs(history.paidAllTime - 220.0) < 0.001)
+        #expect(history.totalPaymentsCount == 7)
+    }
+
+    @Test func insightsRecentPriceChangesSortedDeltasAndSkipsNoOps() {
+        let cal = utcCalendar()
+
+        let olderChange = Payable(title: "Cloud", amount: 12, currencyCode: "EUR", billingCycle: .monthly)
+        olderChange.priceHistory = [
+            PayablePriceHistoryEntry(effectiveDate: utcDate(2025, 1, 1), amount: 10, currencyCode: "EUR"),
+            PayablePriceHistoryEntry(effectiveDate: utcDate(2026, 1, 1), amount: 12, currencyCode: "EUR")
+        ]
+
+        let newerDrop = Payable(title: "Streaming", amount: 8, currencyCode: "EUR", billingCycle: .monthly)
+        newerDrop.priceHistory = [
+            PayablePriceHistoryEntry(effectiveDate: utcDate(2025, 6, 1), amount: 11, currencyCode: "EUR"),
+            PayablePriceHistoryEntry(effectiveDate: utcDate(2026, 11, 1), amount: 8, currencyCode: "EUR")
+        ]
+
+        let noOp = Payable(title: "NoOp", amount: 9, currencyCode: "EUR", billingCycle: .monthly)
+        noOp.priceHistory = [
+            PayablePriceHistoryEntry(effectiveDate: utcDate(2025, 6, 1), amount: 9, currencyCode: "EUR"),
+            PayablePriceHistoryEntry(effectiveDate: utcDate(2026, 12, 1), amount: 9, currencyCode: "EUR")
+        ]
+
+        let changes = SpendingInsightsCalculator.extractRecentPriceChanges(
+            allPayables: [olderChange, newerDrop, noOp],
+            mainCurrency: "EUR",
+            calendar: cal
+        )
+
+        #expect(changes.map(\.payable.title) == ["Streaming", "Cloud"])
+        #expect(abs((changes[0].deltaInMainCurrency ?? 0) - (-3.0)) < 0.001)
+        #expect(abs((changes[1].deltaInMainCurrency ?? 0) - 2.0) < 0.001)
+    }
+
+    @Test func insightsPausedAndExpiringSavingsAndHorizon() {
+        let cal = utcCalendar()
+        let today = utcDate(2026, 12, 4)
+
+        let paused = Payable(
+            title: "Paused Sub",
+            amount: 15,
+            currencyCode: "EUR",
+            billingCycle: .monthly,
+            startDate: today,
+            isRecurring: true,
+            isPaused: true
+        )
+        let expiringSoon = Payable(
+            title: "Promo Plan",
+            amount: 25,
+            currencyCode: "EUR",
+            billingCycle: .monthly,
+            startDate: today,
+            endDate: cal.date(byAdding: .day, value: 20, to: today)!,
+            isRecurring: true
+        )
+        let expiringFar = Payable(
+            title: "Long Plan",
+            amount: 50,
+            currencyCode: "EUR",
+            billingCycle: .monthly,
+            startDate: today,
+            endDate: cal.date(byAdding: .day, value: 150, to: today)!,
+            isRecurring: true
+        )
+        let finishedAndPaused = Payable(
+            title: "Old Completed",
+            amount: 10,
+            currencyCode: "EUR",
+            billingCycle: .monthly,
+            startDate: today,
+            isRecurring: true,
+            isPaused: true,
+            isFinished: true
+        )
+
+        let summary = SpendingInsightsCalculator.calculatePausedAndExpiring(
+            allPayables: [paused, expiringSoon, expiringFar, finishedAndPaused],
+            mainCurrency: "EUR",
+            today: today,
+            horizonDays: 90,
+            calendar: cal
+        )
+
+        #expect(summary.pausedCount == 1)
+        #expect(abs(summary.monthlySavedFromPaused - 15.0) < 0.001)
+        #expect(abs(summary.yearlySavedFromPaused - 180.0) < 0.001)
+        #expect(summary.expiringSoon.count == 1)
+        #expect(summary.expiringSoon.first?.payable.title == "Promo Plan")
+        #expect(summary.expiringSoon.first?.daysRemaining == 20)
+    }
+
+    @Test func insightsUnconvertedDetectionAndDashboardSummary() {
+        let cal = utcCalendar()
+        let today = utcDate(2026, 12, 4)
+        let tech = Payables.Category(name: "Tech")
+        let ent = Payables.Category(name: "Entertainment")
+
+        let eur = Payable(title: "Cloud", amount: 120, currencyCode: "EUR", billingCycle: .yearly, startDate: today, category: tech)
+        let usd = Payable(title: "Movie", amount: 21.60, currencyCode: "USD", billingCycle: .monthly, startDate: today, category: ent)
+        let unknown = Payable(title: "Exotic", amount: 100, currencyCode: "XYZ", billingCycle: .monthly, startDate: today)
+        let oneTime = Payable(title: "Gadget", amount: 999, currencyCode: "EUR", billingCycle: .monthly, startDate: today, isRecurring: false, category: tech)
+
+        let unconverted = SpendingInsightsCalculator.countUnconvertedPayables(
+            payables: [eur, usd, unknown],
+            mainCurrency: "EUR",
+            today: today,
+            calendar: cal
+        )
+        #expect(unconverted == 1)
+
+        let dash = SpendingInsightsCalculator.summarizeForDashboard(
+            activePayables: [eur, usd, unknown, oneTime],
+            mainCurrency: "EUR",
+            today: today,
+            calendar: cal
+        )
+        // eur = 10/mo (Tech), usd = 20/mo (Entertainment), unknown excluded, oneTime excluded -> 30/mo, 3 recurring
+        #expect(abs(dash.monthlyTotal - 30.0) < 0.01)
+        #expect(dash.activeRecurringCount == 3)
+        #expect(dash.topCategoryName == "Entertainment")
+        #expect(abs(dash.topCategoryAmount - 20.0) < 0.01)
     }
 }
