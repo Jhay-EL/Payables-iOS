@@ -9,6 +9,13 @@ import Foundation
 import SwiftData
 import SwiftUI
 
+struct PayablePriceHistoryEntry: Codable, Hashable, Identifiable {
+    var id: TimeInterval { effectiveDate.timeIntervalSince1970 }
+    var effectiveDate: Date
+    var amount: Decimal
+    var currencyCode: String
+}
+
 @Model
 final class Payable {
     var id: UUID = UUID()
@@ -29,6 +36,7 @@ final class Payable {
     var websiteURLString: String = ""
     var iconName: String = "creditcard.fill"
     var hexColor: String = "#007AFF"
+    var priceHistoryData: Data? = nil
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
 
@@ -51,6 +59,7 @@ final class Payable {
         websiteURLString: String = "",
         iconName: String = "creditcard.fill",
         hexColor: String = "#007AFF",
+        priceHistoryData: Data? = nil,
         category: Category? = nil,
         paymentMethod: PaymentMethod? = nil,
         createdAt: Date = Date(),
@@ -71,6 +80,7 @@ final class Payable {
         self.websiteURLString = websiteURLString
         self.iconName = iconName
         self.hexColor = hexColor
+        self.priceHistoryData = priceHistoryData
         self.category = category
         self.paymentMethod = paymentMethod
         self.createdAt = createdAt
@@ -79,6 +89,17 @@ final class Payable {
     }
 
     // MARK: - Computed Properties
+
+    var priceHistory: [PayablePriceHistoryEntry] {
+        get {
+            guard let data = priceHistoryData else { return [] }
+            return (try? JSONDecoder().decode([PayablePriceHistoryEntry].self, from: data)) ?? []
+        }
+        set {
+            let sorted = newValue.sorted { $0.effectiveDate < $1.effectiveDate }
+            priceHistoryData = try? JSONEncoder().encode(sorted)
+        }
+    }
 
     var billingCycle: BillingCycle {
         get { BillingCycle(rawValue: billingCycleRaw) ?? .monthly }
