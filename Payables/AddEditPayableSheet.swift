@@ -220,6 +220,10 @@ struct AddEditPayableSheet: View {
             Section("Payable Information") {
                 VStack(alignment: .leading, spacing: 4) {
                     TextField("Subscription / Bill Name", text: $title)
+                        #if !os(macOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
                         .onChange(of: title) { _, _ in
                             if titleError != nil { titleError = nil }
                         }
