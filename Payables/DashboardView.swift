@@ -29,6 +29,7 @@ struct DashboardView: View {
     var onOpenPriceTracker: (() -> Void)? = nil
 
     @State private var priceTrackerService = PriceIncreaseTrackerService.shared
+    @State private var exchangeService = CurrencyExchangeService.shared
     @State private var navigationFilter: PayableFilter?
     @State private var selectedPayableForDetail: Payable?
     @State private var showingInsightsPush = false
@@ -66,18 +67,13 @@ struct DashboardView: View {
         payablesDueThisMonth.sorted { $0.nextDueDate < $1.nextDueDate }
     }
 
-    private var totalMonthlySpend: Decimal {
-        activePayables.reduce(Decimal(0)) { $0 + $1.convertedMonthlyEquivalent(targetCurrency: defaultCurrency) }
-    }
-
-    private var topCategoryName: String? {
-        guard !activePayables.isEmpty else { return nil }
-        var spendByCategory: [String: Decimal] = [:]
-        for payable in activePayables {
-            let name = payable.category?.name ?? "Uncategorized"
-            spendByCategory[name, default: 0] += payable.convertedMonthlyEquivalent(targetCurrency: defaultCurrency)
-        }
-        return spendByCategory.max(by: { $0.value < $1.value })?.key
+    private var dashboardInsightsSummary: DashboardInsightsSummary {
+        let rates = exchangeService.ratesPerUSD.isEmpty ? nil : exchangeService.ratesPerUSD
+        return SpendingInsightsCalculator.summarizeForDashboard(
+            activePayables: activePayables,
+            mainCurrency: defaultCurrency,
+            liveRatesPerUSD: rates
+        )
     }
 
     private func activeCount(for category: Category) -> Int {
@@ -496,11 +492,15 @@ struct DashboardView: View {
         guard !activePayables.isEmpty else {
             return "Add payables to see spending breakdown"
         }
-        let formattedMonthly = totalMonthlySpend.formatted(.currency(code: defaultCurrency))
-        if let top = topCategoryName {
+        let summary = dashboardInsightsSummary
+        guard summary.activeRecurringCount > 0 else {
+            return "Add recurring bills to see monthly run-rate"
+        }
+        let formattedMonthly = CurrencyConverter.format(double: summary.monthlyTotal, currencyCode: defaultCurrency)
+        if let top = summary.topCategoryName {
             return "\(formattedMonthly)/mo · Top: \(top)"
         }
-        return "\(formattedMonthly)/mo across \(activePayables.count) active"
+        return "\(formattedMonthly)/mo across \(summary.activeRecurringCount) active"
     }
 
     // MARK: - 5. Paused & Finished Section
