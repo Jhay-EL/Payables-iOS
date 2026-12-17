@@ -173,6 +173,7 @@ struct PayablesTests {
         let payableDTO = PayableDTO(
             id: payId,
             title: "iCloud Storage",
+            planDetails: "200GB",
             amount: 2.99,
             currencyCode: "USD",
             billingCycleRaw: "Monthly",
@@ -185,6 +186,8 @@ struct PayablesTests {
             notes: "200GB tier",
             websiteURLString: "https://apple.com",
             iconName: "cloud.fill",
+            customIconFileName: "apple_12345.png",
+            brandColorsCSV: "#007AFF,#000000",
             hexColor: "#007AFF",
             categoryId: catId,
             paymentMethodId: methId
@@ -211,6 +214,8 @@ struct PayablesTests {
         #expect(decodedPayload.version == 1)
         #expect(decodedPayload.payables.count == 1)
         #expect(decodedPayload.payables.first?.title == "iCloud Storage")
+        #expect(decodedPayload.payables.first?.customIconFileName == "apple_12345.png")
+        #expect(decodedPayload.payables.first?.brandColorsCSV == "#007AFF,#000000")
         #expect(decodedPayload.categories.first?.name == "Cloud")
         #expect(decodedPayload.paymentMethods.first?.name == "Apple Pay")
     }
@@ -249,5 +254,45 @@ struct PayablesTests {
         // Check escaping of commas and quotes
         #expect(csv.contains("\"Netflix, Inc.\""))
         #expect(csv.contains("\"Family \"\"Special\"\" Plan\""))
+    }
+
+    @Test func brandfetchDomainNormalizationAndSanitization() {
+        #expect(BrandfetchService.normalizeDomain("Apple") == "apple.com")
+        #expect(BrandfetchService.normalizeDomain("https://www.netflix.com/browse?track=1") == "netflix.com")
+        #expect(BrandfetchService.normalizeDomain("http://spotify.com/") == "spotify.com")
+        #expect(BrandfetchService.normalizeDomain("   ") == "")
+        #expect(BrandfetchService.sanitizeApiKey(" bf-key-123 \n\t ") == "bf-key-123")
+    }
+
+    @Test func brandfetchJsonParsingPrefersRasterFormatsAndExtractsColors() {
+        let json = """
+        {
+          "name": "Netflix",
+          "domain": "netflix.com",
+          "logos": [
+            {
+              "type": "icon",
+              "theme": "dark",
+              "formats": [
+                { "src": "https://cdn.brandfetch.io/netflix/icon.svg", "format": "svg" },
+                { "src": "https://cdn.brandfetch.io/netflix/icon.png", "format": "png" }
+              ]
+            }
+          ],
+          "colors": [
+            { "hex": "#E50914", "type": "accent" },
+            { "hex": "#221F1F", "type": "dark" }
+          ]
+        }
+        """
+
+        let parsed = BrandfetchService.parseBrandData(Data(json.utf8))
+        #expect(parsed != nil)
+        #expect(parsed?.name == "Netflix")
+        #expect(parsed?.domain == "netflix.com")
+        #expect(parsed?.logos.count == 1)
+        #expect(parsed?.logos.first?.formats.count == 1)
+        #expect(parsed?.logos.first?.formats.first?.format == "png")
+        #expect(parsed?.colors.map(\.hex) == ["#E50914", "#221F1F"])
     }
 }
