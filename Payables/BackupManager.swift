@@ -45,6 +45,8 @@ public nonisolated struct PayableDTO: Codable, Sendable, Identifiable {
     public let notes: String
     public let websiteURLString: String
     public let iconName: String
+    public let customIconFileName: String?
+    public let brandColorsCSV: String?
     public let hexColor: String
     public let categoryId: UUID?
     public let paymentMethodId: UUID?
@@ -128,6 +130,8 @@ public struct BackupManager {
                 notes: $0.notes,
                 websiteURLString: $0.websiteURLString,
                 iconName: $0.iconName,
+                customIconFileName: $0.customIconFileName,
+                brandColorsCSV: $0.brandColorsCSV,
                 hexColor: $0.hexColor,
                 categoryId: $0.category?.id,
                 paymentMethodId: $0.paymentMethod?.id
@@ -224,6 +228,8 @@ public struct BackupManager {
                 existing.notes = payDTO.notes
                 existing.websiteURLString = payDTO.websiteURLString
                 existing.iconName = payDTO.iconName
+                existing.customIconFileName = payDTO.customIconFileName
+                existing.brandColorsCSV = payDTO.brandColorsCSV
                 existing.hexColor = payDTO.hexColor
                 existing.category = cat
                 existing.paymentMethod = meth
@@ -244,6 +250,8 @@ public struct BackupManager {
                     notes: payDTO.notes,
                     websiteURLString: payDTO.websiteURLString,
                     iconName: payDTO.iconName,
+                    customIconFileName: payDTO.customIconFileName,
+                    brandColorsCSV: payDTO.brandColorsCSV,
                     hexColor: payDTO.hexColor,
                     category: cat,
                     paymentMethod: meth,

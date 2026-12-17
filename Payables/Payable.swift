@@ -35,6 +35,8 @@ final class Payable {
     var notes: String = ""
     var websiteURLString: String = ""
     var iconName: String = "creditcard.fill"
+    var customIconFileName: String? = nil
+    var brandColorsCSV: String? = nil
     var hexColor: String = "#007AFF"
     var priceHistoryData: Data? = nil
     var createdAt: Date = Date()
@@ -58,6 +60,8 @@ final class Payable {
         notes: String = "",
         websiteURLString: String = "",
         iconName: String = "creditcard.fill",
+        customIconFileName: String? = nil,
+        brandColorsCSV: String? = nil,
         hexColor: String = "#007AFF",
         priceHistoryData: Data? = nil,
         category: Category? = nil,
@@ -79,6 +83,8 @@ final class Payable {
         self.notes = notes
         self.websiteURLString = websiteURLString
         self.iconName = iconName
+        self.customIconFileName = customIconFileName
+        self.brandColorsCSV = brandColorsCSV
         self.hexColor = hexColor
         self.priceHistoryData = priceHistoryData
         self.category = category
@@ -108,6 +114,22 @@ final class Payable {
 
     var color: Color {
         Color(hex: hexColor)
+    }
+
+    var brandColorHexes: [String] {
+        get {
+            guard let csv = brandColorsCSV, !csv.isEmpty else { return [] }
+            return csv
+                .split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        }
+        set {
+            let cleaned = newValue
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            brandColorsCSV = cleaned.isEmpty ? nil : cleaned.joined(separator: ",")
+        }
     }
 
     var formattedAmount: String {
