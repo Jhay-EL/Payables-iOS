@@ -60,7 +60,7 @@ final class Payable {
         self.currencyCode = currencyCode
         self.billingCycleRaw = billingCycle.rawValue
         self.startDate = startDate
-        self.endDate = endDate
+        self.endDate = isRecurring ? endDate : nil
         self.isRecurring = isRecurring
         self.isPaused = isPaused
         self.isFinished = isFinished
@@ -72,7 +72,7 @@ final class Payable {
         self.paymentMethod = paymentMethod
         self.createdAt = createdAt
         self.updatedAt = updatedAt
-        self.nextDueDate = billingCycle.calculateNextDueDate(from: startDate)
+        self.nextDueDate = isRecurring ? billingCycle.calculateNextDueDate(from: startDate) : startDate
     }
 
     // MARK: - Computed Properties

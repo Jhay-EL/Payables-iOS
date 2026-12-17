@@ -455,7 +455,7 @@ private struct BrandPayableCard: View {
         if let catName = payable.category?.name, !catName.isEmpty {
             return catName
         }
-        return payable.billingCycle.displayName
+        return payable.isRecurring ? payable.billingCycle.displayName : "One-time"
     }
 
     private var statusIconName: String {
