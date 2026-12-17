@@ -98,6 +98,13 @@ struct PayableDetailView: View {
                 .font(.title.bold())
                 .multilineTextAlignment(.center)
 
+            if !payable.planDetails.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(payable.planDetails)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+
             Text(payable.formattedAmount)
                 .font(.system(size: 34, weight: .bold, design: .rounded))
                 .foregroundStyle(.primary)

@@ -32,6 +32,7 @@ public nonisolated struct PaymentMethodDTO: Codable, Sendable, Identifiable {
 public nonisolated struct PayableDTO: Codable, Sendable, Identifiable {
     public let id: UUID
     public let title: String
+    public let planDetails: String?
     public let amount: Decimal
     public let currencyCode: String
     public let billingCycleRaw: String
@@ -114,6 +115,7 @@ public struct BackupManager {
             PayableDTO(
                 id: $0.id,
                 title: $0.title,
+                planDetails: $0.planDetails,
                 amount: $0.amount,
                 currencyCode: $0.currencyCode,
                 billingCycleRaw: $0.billingCycleRaw,
@@ -209,6 +211,7 @@ public struct BackupManager {
 
             if let existing = payableMap[payDTO.id] {
                 existing.title = payDTO.title
+                existing.planDetails = payDTO.planDetails ?? ""
                 existing.amount = payDTO.amount
                 existing.currencyCode = payDTO.currencyCode
                 existing.billingCycleRaw = payDTO.billingCycleRaw
@@ -229,6 +232,7 @@ public struct BackupManager {
                 let newPayable = Payable(
                     id: payDTO.id,
                     title: payDTO.title,
+                    planDetails: payDTO.planDetails ?? "",
                     amount: payDTO.amount,
                     currencyCode: payDTO.currencyCode,
                     billingCycle: BillingCycle(rawValue: payDTO.billingCycleRaw) ?? .monthly,

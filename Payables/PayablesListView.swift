@@ -93,6 +93,7 @@ struct PayablesListView: View {
         if !trimmedQuery.isEmpty {
             list = list.filter {
                 $0.title.localizedCaseInsensitiveContains(trimmedQuery) ||
+                $0.planDetails.localizedCaseInsensitiveContains(trimmedQuery) ||
                 ($0.category?.name.localizedCaseInsensitiveContains(trimmedQuery) ?? false) ||
                 $0.notes.localizedCaseInsensitiveContains(trimmedQuery)
             }
@@ -452,6 +453,10 @@ private struct BrandPayableCard: View {
     }
 
     private var subtitleText: String {
+        let trimmedPlan = payable.planDetails.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedPlan.isEmpty {
+            return trimmedPlan
+        }
         if let catName = payable.category?.name, !catName.isEmpty {
             return catName
         }

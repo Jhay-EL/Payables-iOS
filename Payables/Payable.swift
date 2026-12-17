@@ -13,6 +13,7 @@ import SwiftUI
 final class Payable {
     var id: UUID = UUID()
     var title: String = ""
+    var planDetails: String = ""
     var amount: Decimal = 0.0
     var currencyCode: String = "USD"
     var billingCycleRaw: String = BillingCycle.monthly.rawValue
@@ -37,6 +38,7 @@ final class Payable {
     init(
         id: UUID = UUID(),
         title: String,
+        planDetails: String = "",
         amount: Decimal,
         currencyCode: String = "USD",
         billingCycle: BillingCycle = .monthly,
@@ -56,6 +58,7 @@ final class Payable {
     ) {
         self.id = id
         self.title = title
+        self.planDetails = planDetails
         self.amount = amount
         self.currencyCode = currencyCode
         self.billingCycleRaw = billingCycle.rawValue
