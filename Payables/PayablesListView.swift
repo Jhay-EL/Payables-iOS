@@ -496,10 +496,14 @@ private struct BrandPayableCard: View {
     var body: some View {
         HStack(spacing: 14) {
             // Brand / Service Icon
-            Image(systemName: payable.iconName)
-                .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(primaryTextColor)
-                .frame(width: 44, height: 44)
+            PayableIconView(
+                iconName: payable.iconName,
+                customIconFileName: payable.customIconFileName,
+                size: 44,
+                symbolFontSize: 26,
+                foregroundColor: primaryTextColor,
+                cornerRadius: 10
+            )
 
             // Service Details
             VStack(alignment: .leading, spacing: 3) {

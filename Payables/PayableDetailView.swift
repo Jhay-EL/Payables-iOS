@@ -89,9 +89,14 @@ struct PayableDetailView: View {
                     .frame(width: 80, height: 80)
                     .shadow(color: payable.color.opacity(0.3), radius: 10, y: 5)
 
-                Image(systemName: payable.iconName)
-                    .font(.system(size: 36, weight: .semibold))
-                    .foregroundStyle(.white)
+                PayableIconView(
+                    iconName: payable.iconName,
+                    customIconFileName: payable.customIconFileName,
+                    size: 52,
+                    symbolFontSize: 36,
+                    foregroundColor: payable.color.contrastingForegroundColor,
+                    cornerRadius: 12
+                )
             }
 
             Text(payable.title)

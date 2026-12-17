@@ -233,12 +233,18 @@ struct PriceIncreaseTrackerView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(activeRecurringPayables.enumerated()), id: \.element.id) { index, payable in
                         HStack(spacing: 12) {
-                            Image(systemName: payable.iconName)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(payable.color)
-                                .frame(width: 34, height: 34)
-                                .background(payable.color.opacity(0.15))
-                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            PayableIconView(
+                                iconName: payable.iconName,
+                                customIconFileName: payable.customIconFileName,
+                                size: 34,
+                                symbolFontSize: 16,
+                                foregroundColor: payable.color,
+                                cornerRadius: 9
+                            )
+                            .padding(payable.customIconFileName != nil ? 4 : 0)
+                            .frame(width: 34, height: 34)
+                            .background(payable.color.opacity(0.15))
+                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(payable.title)
