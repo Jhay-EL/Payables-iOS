@@ -161,6 +161,17 @@ struct SettingsView: View {
                     }
 
                     NavigationLink {
+                        BrandfetchSettingsView()
+                    } label: {
+                        SettingsMenuRow(
+                            icon: "photo.badge.magnifyingglass",
+                            tint: .indigo,
+                            title: "Brandfetch API",
+                            subtitle: BrandfetchKeyStore.isConfigured ? "Custom brand logos enabled" : "Configure API key for brand logos"
+                        )
+                    }
+
+                    NavigationLink {
                         IntegrationsSettingsView()
                     } label: {
                         SettingsMenuRow(
