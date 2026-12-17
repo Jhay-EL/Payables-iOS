@@ -48,6 +48,9 @@ struct AddEditPayableSheet: View {
     @State private var selectedCategory: Category?
     @State private var selectedPaymentMethod: PaymentMethod?
     @State private var selectedIcon: String = "creditcard.fill"
+    @State private var customIconFileName: String? = nil
+    @State private var brandColorHexes: [String] = []
+    @State private var showingCustomIconsSheet: Bool = false
     @State private var selectedColorHex: String = "#007AFF"
     @State private var customColor: Color = Color(hex: "#007AFF")
     @State private var websiteURLString: String = ""
@@ -78,6 +81,7 @@ struct AddEditPayableSheet: View {
     @State private var initialCategoryID: UUID?
     @State private var initialPaymentMethodID: UUID?
     @State private var initialIcon: String = "creditcard.fill"
+    @State private var initialCustomIconFileName: String? = nil
     @State private var initialColorHex: String = "#007AFF"
     @State private var initialWebsite: String = ""
     @State private var initialNotes: String = ""
@@ -181,6 +185,7 @@ struct AddEditPayableSheet: View {
             selectedCategory?.id != initialCategoryID ||
             selectedPaymentMethod?.id != initialPaymentMethodID ||
             selectedIcon != initialIcon ||
+            customIconFileName != initialCustomIconFileName ||
             selectedColorHex != initialColorHex ||
             websiteURLString != initialWebsite ||
             notes != initialNotes
@@ -202,6 +207,7 @@ struct AddEditPayableSheet: View {
                     currencyCode: currencyCode,
                     defaultCurrency: defaultCurrency,
                     iconName: selectedIcon,
+                    customIconFileName: customIconFileName,
                     backgroundColor: Color(hex: selectedColorHex)
                 )
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
@@ -352,6 +358,106 @@ struct AddEditPayableSheet: View {
 
             // MARK: - Customization (Color & Icon)
             Section("Customization") {
+                // Brandfetch / Custom Icon Picker
+                HStack(spacing: 12) {
+                    Button {
+                        showingCustomIconsSheet = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(Color(hex: selectedColorHex).opacity(0.16))
+                                    .frame(width: 40, height: 40)
+
+                                if let customIconFileName {
+                                    PayableIconView(
+                                        iconName: selectedIcon,
+                                        customIconFileName: customIconFileName,
+                                        size: 32,
+                                        cornerRadius: 8
+                                    )
+                                } else {
+                                    Image(systemName: "photo.badge.magnifyingglass")
+                                        .font(.system(size: 17, weight: .semibold))
+                                        .foregroundStyle(Color(hex: selectedColorHex))
+                                }
+                            }
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(customIconFileName != nil ? "Custom Brand Icon" : "Search Brand Icon")
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                Text(customIconFileName != nil ? "Tap to change via Brandfetch or Photos" : "Fetch official logos via Brandfetch")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            Spacer()
+
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if customIconFileName != nil {
+                        Button(role: .destructive) {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                customIconFileName = nil
+                                brandColorHexes = []
+                            }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Remove custom icon")
+                    }
+                }
+                .padding(.vertical, 2)
+
+                // Brandfetch Brand Colors (when available from selected brand logo)
+                if !brandColorHexes.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Brand Colors")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 12) {
+                                ForEach(brandColorHexes, id: \.self) { hex in
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                            selectedColorHex = hex
+                                            customColor = Color(hex: hex)
+                                        }
+                                    } label: {
+                                        Circle()
+                                            .fill(Color(hex: hex))
+                                            .frame(width: 34, height: 34)
+                                            .overlay {
+                                                Circle()
+                                                    .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
+                                            }
+                                            .overlay {
+                                                if selectedColorHex.uppercased() == hex.uppercased() {
+                                                    Image(systemName: "checkmark")
+                                                        .font(.caption.bold())
+                                                        .foregroundStyle(Color(hex: hex).contrastingForegroundColor)
+                                                }
+                                            }
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+
                 // Preset Color Swatches
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
@@ -385,15 +491,17 @@ struct AddEditPayableSheet: View {
                         selectedColorHex = newColor.toHex()
                     }
 
-                // Icon Selector
+                // Built-in SF Symbol Selector
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
                         ForEach(availableIcons, id: \.self) { icon in
-                            let isSelected = selectedIcon == icon
+                            let isSelected = (customIconFileName == nil) && (selectedIcon == icon)
                             let activeColor = Color(hex: selectedColorHex)
                             Button {
                                 withAnimation(.easeInOut(duration: 0.15)) {
                                     selectedIcon = icon
+                                    customIconFileName = nil
+                                    brandColorHexes = []
                                 }
                             } label: {
                                 Image(systemName: icon)
@@ -472,6 +580,18 @@ struct AddEditPayableSheet: View {
         } message: {
             Text(isEditing ? "Save your changes to this payable before leaving?" : "You have unsaved details for this new payable.")
         }
+        .sheet(isPresented: $showingCustomIconsSheet) {
+            CustomIconsPickerView(initialQuery: title) { fileName, colors in
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    customIconFileName = fileName
+                    brandColorHexes = colors
+                    if let firstHex = colors.first {
+                        selectedColorHex = firstHex
+                        customColor = Color(hex: firstHex)
+                    }
+                }
+            }
+        }
         .onAppear {
             if !hasLoadedInitialState {
                 populateInitialState()
@@ -534,6 +654,8 @@ struct AddEditPayableSheet: View {
             selectedCategory = payable.category
             selectedPaymentMethod = payable.paymentMethod
             selectedIcon = payable.iconName
+            customIconFileName = payable.customIconFileName
+            brandColorHexes = payable.brandColorHexes
             selectedColorHex = payable.hexColor
             customColor = Color(hex: payable.hexColor)
             websiteURLString = payable.websiteURLString
@@ -558,6 +680,7 @@ struct AddEditPayableSheet: View {
         initialCategoryID = selectedCategory?.id
         initialPaymentMethodID = selectedPaymentMethod?.id
         initialIcon = selectedIcon
+        initialCustomIconFileName = customIconFileName
         initialColorHex = selectedColorHex
         initialWebsite = websiteURLString
         initialNotes = notes
@@ -640,6 +763,8 @@ struct AddEditPayableSheet: View {
             payable.category = selectedCategory
             payable.paymentMethod = selectedPaymentMethod
             payable.iconName = selectedIcon
+            payable.customIconFileName = customIconFileName
+            payable.brandColorHexes = brandColorHexes
             payable.hexColor = selectedColorHex
             payable.websiteURLString = websiteCheck.normalized
             payable.notes = trimmedNotes
@@ -659,6 +784,8 @@ struct AddEditPayableSheet: View {
                 notes: trimmedNotes,
                 websiteURLString: websiteCheck.normalized,
                 iconName: selectedIcon,
+                customIconFileName: customIconFileName,
+                brandColorsCSV: brandColorHexes.isEmpty ? nil : brandColorHexes.joined(separator: ","),
                 hexColor: selectedColorHex,
                 category: selectedCategory,
                 paymentMethod: selectedPaymentMethod,
@@ -690,6 +817,7 @@ private struct PayableLivePreviewCard: View {
     let currencyCode: String
     let defaultCurrency: String
     let iconName: String
+    let customIconFileName: String?
     let backgroundColor: Color
 
     private var primaryTextColor: Color {
@@ -718,10 +846,14 @@ private struct PayableLivePreviewCard: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: iconName)
-                .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(primaryTextColor)
-                .frame(width: 44, height: 44)
+            PayableIconView(
+                iconName: iconName,
+                customIconFileName: customIconFileName,
+                size: 44,
+                symbolFontSize: 26,
+                foregroundColor: primaryTextColor,
+                cornerRadius: 10
+            )
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
