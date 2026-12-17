@@ -599,13 +599,80 @@ public nonisolated final class CustomIconsStore: @unchecked Sendable {
             imageCache.setObject(image, forKey: fileName as NSString)
         }
 
+        persistSavedIconMetadata(
+            fileName: fileName,
+            brandName: name,
+            brandColorHexes: brandColorHexes
+        )
+
+        return fileName
+    }
+
+    /// Restores an icon image from backup data using a sanitized deterministic filename.
+    /// Repeated restores with the same filename update the existing icon without duplicating entries.
+    @discardableResult
+    public func saveRestoredImageData(
+        _ rawData: Data,
+        preferredFileName: String,
+        brandName: String,
+        brandColorHexes: [String] = []
+    ) -> String? {
+        guard let decodedImage = PlatformImage(data: rawData) else {
+            return nil
+        }
+
+        let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        let isPNG = rawData.count >= pngSignature.count && rawData.prefix(pngSignature.count).elementsEqual(pngSignature)
+        let imageSize = decodedImage.size
+        let withinMaxDimension = imageSize.width > 0 && imageSize.height > 0 && imageSize.width <= 512 && imageSize.height <= 512
+
+        let finalData: Data
+        if isPNG && withinMaxDimension {
+            finalData = rawData
+        } else if let normalized = Self.normalizeToPNG(data: rawData, maxDimension: 512) {
+            finalData = normalized
+        } else {
+            return nil
+        }
+
+        let sanitizedFileName = Self.sanitizedRestoredFileName(
+            preferredFileName: preferredFileName,
+            fallbackBrandName: brandName
+        )
+        let destination = fileURL(for: sanitizedFileName)
+
+        do {
+            try finalData.write(to: destination, options: .atomic)
+        } catch {
+            return nil
+        }
+
+        if let cachedImage = PlatformImage(data: finalData) {
+            imageCache.setObject(cachedImage, forKey: sanitizedFileName as NSString)
+        }
+
+        persistSavedIconMetadata(
+            fileName: sanitizedFileName,
+            brandName: brandName,
+            brandColorHexes: brandColorHexes
+        )
+
+        return sanitizedFileName
+    }
+
+    private func persistSavedIconMetadata(
+        fileName: String,
+        brandName: String,
+        brandColorHexes: [String]
+    ) {
         let cleanedColors = Array(NSOrderedSet(array: brandColorHexes
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty })) as? [String] ?? []
 
+        let resolvedName = brandName.trimmingCharacters(in: .whitespacesAndNewlines)
         let entry = SavedCustomIcon(
             fileName: fileName,
-            brandName: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Custom Icon" : name,
+            brandName: resolvedName.isEmpty ? "Custom Icon" : resolvedName,
             brandColorHexes: cleanedColors,
             createdAt: Date()
         )
@@ -618,8 +685,26 @@ public nonisolated final class CustomIconsStore: @unchecked Sendable {
             UserDefaults.standard.set(encoded, forKey: defaultsKey)
         }
         lock.unlock()
+    }
 
-        return fileName
+    private static func sanitizedRestoredFileName(preferredFileName: String, fallbackBrandName: String) -> String {
+        let lastComponent = (preferredFileName as NSString).lastPathComponent
+        let baseNameWithoutExtension = (lastComponent as NSString).deletingPathExtension
+        let filteredBase = baseNameWithoutExtension.filter {
+            $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" || $0 == ".")
+        }
+        let cleanedBase = filteredBase.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        if !cleanedBase.isEmpty {
+            return "\(cleanedBase).png"
+        }
+
+        let slug = fallbackBrandName
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: " ", with: "_")
+            .filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+        let safePrefix = slug.isEmpty ? "restored_icon" : String(slug.prefix(32))
+        return "\(safePrefix).png"
     }
 
     public func loadImage(fileName: String?) -> PlatformImage? {
