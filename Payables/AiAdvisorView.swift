@@ -70,42 +70,48 @@ struct AiAdvisorView: View {
     }
 
     private var advisorContent: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                // Engine Status Banner
-                engineStatusPill
-
-                if activePayables.isEmpty {
+        List {
+            if activePayables.isEmpty {
+                Section {
                     ContentUnavailableView(
                         "No Active Payables",
                         systemImage: "sparkles",
                         description: Text("Add subscriptions and recurring bills to unlock personalized savings advice.")
                     )
-                    .padding(.top, 40)
-                } else {
-                    // Executive Summary & Potential Savings Card
-                    summarySection
-
-                    // Interactive What-If Cancel Simulator Entry Card
-                    whatIfEntryCard
-
-                    // Flagged Subscriptions
-                    if let flags = report?.flaggedSubscriptions, !flags.isEmpty {
-                        flaggedSection(flags: flags)
-                    }
-
-                    // Saving Tips
-                    if let tips = report?.savingTips, !tips.isEmpty {
-                        tipsSection(tips: tips)
-                    }
-
-                    // Ask AI Q&A Section
-                    askAiSection
+                    .padding(.vertical, 24)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                } footer: {
+                    engineStatusFooter
                 }
+            } else {
+                // Executive Summary & Potential Savings Card
+                Section {
+                    summarySection
+                } footer: {
+                    engineStatusFooter
+                }
+
+                // Interactive What-If Cancel Simulator Entry Card
+                Section {
+                    whatIfEntryCard
+                }
+
+                // Flagged Subscriptions
+                if let flags = report?.flaggedSubscriptions, !flags.isEmpty {
+                    flaggedSection(flags: flags)
+                }
+
+                // Saving Tips
+                if let tips = report?.savingTips, !tips.isEmpty {
+                    tipsSection(tips: tips)
+                }
+
+                // Ask AI Q&A Section
+                askAiSection
             }
-            .padding(.vertical, 12)
         }
-        .background(Color(nsColorOrUIColor: .systemGroupedBackground))
+        .nativeGroupedListStyle()
         .navigationTitle("AI Savings Advisor")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
@@ -128,29 +134,15 @@ struct AiAdvisorView: View {
 
     // MARK: - Subviews
 
-    private var engineStatusPill: some View {
-        HStack(spacing: 8) {
+    private var engineStatusFooter: some View {
+        HStack(spacing: 6) {
             Image(systemName: advisorService.isAppleIntelligenceAvailable ? "apple.intelligence" : "cpu")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(advisorService.isAppleIntelligenceAvailable ? .purple : .accentColor)
-
             Text("Powered by \(report?.engineLabel ?? advisorService.activeEngineLabel)")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-
-            Spacer()
-
             if let generatedAt = report?.generatedAt {
+                Text("·")
                 Text(generatedAt, style: .relative)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
-        .clipShape(Capsule())
-        .padding(.horizontal, 16)
     }
 
     @ViewBuilder
@@ -164,9 +156,6 @@ struct AiAdvisorView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(28)
-            .background(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .padding(.horizontal, 16)
         } else if let report {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
@@ -187,7 +176,7 @@ struct AiAdvisorView: View {
 
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(Decimal(report.potentialYearlySavings).formatted(.currency(code: defaultCurrency)))
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
                         .monospacedDigit()
                         .foregroundStyle(.white)
                     Text("/ year")
@@ -209,8 +198,7 @@ struct AiAdvisorView: View {
                     endPoint: .bottomTrailing
                 )
             )
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .padding(.horizontal, 16)
+            .listRowInsets(EdgeInsets())
         }
     }
 
@@ -218,216 +206,155 @@ struct AiAdvisorView: View {
         Button {
             showingSimulator = true
         } label: {
-            HStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(Color.green.opacity(0.16))
-                        .frame(width: 42, height: 42)
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.green)
-                }
+            HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                NativeIconBadge(systemName: "slider.horizontal.3", tint: .green)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                     Text("What-If Cancel Simulator")
-                        .font(.body.weight(.semibold))
+                        .font(.body)
                         .foregroundStyle(.primary)
 
                     if simulatedCancelIDs.isEmpty {
                         Text("Simulate cancelling subscriptions to preview savings")
-                            .font(.subheadline)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     } else {
                         Text("Simulating \(simulatedCancelIDs.count) cut · Saves \(whatIfResult.yearlySavings.formatted(.currency(code: defaultCurrency)))/yr")
-                            .font(.subheadline.weight(.medium))
+                            .font(.footnote.weight(.medium))
                             .foregroundStyle(.green)
                     }
                 }
+                .nativeSeparatorAlignedToText()
 
-                Spacer()
+                Spacer(minLength: 8)
 
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.tertiary)
             }
-            .padding(14)
-            .background(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .padding(.horizontal, 16)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
     private func flaggedSection(flags: [AiSubscriptionFlag]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Flagged Subscriptions")
-                .font(.headline)
-                .padding(.horizontal, 20)
+        Section("Flagged Subscriptions") {
+            ForEach(flags) { flag in
+                HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
+                    NativeIconBadge(systemName: flag.flagType.systemImage, tint: .orange)
 
-            VStack(spacing: 0) {
-                ForEach(Array(flags.enumerated()), id: \.element.id) { index, flag in
-                    HStack(alignment: .top, spacing: 12) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Color.orange.opacity(0.16))
-                                .frame(width: 36, height: 36)
-                            Image(systemName: flag.flagType.systemImage)
-                                .font(.subheadline.weight(.semibold))
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(flag.title)
+                                .font(.body)
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Text(flag.flagType.rawValue)
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.orange.opacity(0.16))
                                 .foregroundStyle(.orange)
+                                .clipShape(Capsule())
                         }
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(flag.title)
-                                    .font(.subheadline.weight(.semibold))
-                                Spacer()
-                                Text(flag.flagType.rawValue)
-                                    .font(.caption2.bold())
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(Color.orange.opacity(0.16))
-                                    .foregroundStyle(.orange)
-                                    .clipShape(Capsule())
-                            }
+                        Text(flag.reason)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
 
-                            Text(flag.reason)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-
-                            if flag.yearlySavings > 0 {
-                                Text("Potential savings: \(Decimal(flag.yearlySavings).formatted(.currency(code: defaultCurrency)))/yr")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.green)
-                            }
+                        if flag.yearlySavings > 0 {
+                            Text("Potential savings: \(Decimal(flag.yearlySavings).formatted(.currency(code: defaultCurrency)))/yr")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(.green)
                         }
                     }
-                    .padding(14)
-
-                    if index < flags.count - 1 {
-                        Divider().padding(.leading, 62)
-                    }
+                    .nativeSeparatorAlignedToText()
                 }
             }
-            .background(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .padding(.horizontal, 16)
         }
     }
 
     private func tipsSection(tips: [AiSavingTip]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Saving Tips")
-                .font(.headline)
-                .padding(.horizontal, 20)
+        Section("Saving Tips") {
+            ForEach(tips) { tip in
+                HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
+                    NativeIconBadge(systemName: "lightbulb.fill", tint: .accentColor)
 
-            VStack(spacing: 0) {
-                ForEach(Array(tips.enumerated()), id: \.element.id) { index, tip in
-                    HStack(alignment: .top, spacing: 12) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Color.accentColor.opacity(0.15))
-                                .frame(width: 36, height: 36)
-                            Image(systemName: "lightbulb.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.accentColor)
-                        }
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(tip.title)
-                                .font(.subheadline.weight(.semibold))
-                            Text(tip.detail)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            if tip.estimatedMonthlySavings > 0 {
-                                Text("Est. \(Decimal(tip.estimatedMonthlySavings).formatted(.currency(code: defaultCurrency)))/mo savings")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.green)
-                            }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(tip.title)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                        Text(tip.detail)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        if tip.estimatedMonthlySavings > 0 {
+                            Text("Est. \(Decimal(tip.estimatedMonthlySavings).formatted(.currency(code: defaultCurrency)))/mo savings")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(.green)
                         }
                     }
-                    .padding(14)
-
-                    if index < tips.count - 1 {
-                        Divider().padding(.leading, 62)
-                    }
+                    .nativeSeparatorAlignedToText()
                 }
             }
-            .background(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .padding(.horizontal, 16)
         }
     }
 
     private var askAiSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Ask About Your Spending")
-                .font(.headline)
-                .padding(.horizontal, 20)
+        Section("Ask About Your Spending") {
+            HStack(spacing: 10) {
+                TextField("e.g. What is my most expensive bill?", text: $questionText)
+                    .textFieldStyle(.plain)
+                    .onSubmit {
+                        Task { await submitQuestion() }
+                    }
 
-            VStack(spacing: 12) {
-                HStack(spacing: 10) {
-                    TextField("e.g. What is my most expensive bill?", text: $questionText)
-                        .textFieldStyle(.plain)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .background(Color(nsColorOrUIColor: .systemGroupedBackground))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .onSubmit {
+                Button {
+                    Task { await submitQuestion() }
+                } label: {
+                    if isAsking {
+                        ProgressView()
+                            .frame(width: 30, height: 30)
+                    } else {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 28))
+                            .foregroundStyle(questionText.trimmingCharacters(in: .whitespaces).isEmpty ? Color.secondary : Color.accentColor)
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(isAsking || questionText.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+
+            // Quick suggestion pills
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(["Most expensive?", "Yearly total?", "Where can I save?"], id: \.self) { prompt in
+                        Button(prompt) {
+                            questionText = prompt
                             Task { await submitQuestion() }
                         }
-
-                    Button {
-                        Task { await submitQuestion() }
-                    } label: {
-                        if isAsking {
-                            ProgressView()
-                                .frame(width: 38, height: 38)
-                        } else {
-                            Image(systemName: "arrow.up.circle.fill")
-                                .font(.system(size: 32))
-                                .foregroundStyle(questionText.trimmingCharacters(in: .whitespaces).isEmpty ? Color.secondary : Color.accentColor)
-                        }
-                    }
-                    .disabled(isAsking || questionText.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-
-                // Quick suggestion pills
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(["Most expensive?", "Yearly total?", "Where can I save?"], id: \.self) { prompt in
-                            Button(prompt) {
-                                questionText = prompt
-                                Task { await submitQuestion() }
-                            }
-                            .font(.caption.weight(.medium))
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .background(Color.accentColor.opacity(0.12))
-                            .foregroundStyle(Color.accentColor)
-                            .clipShape(Capsule())
-                        }
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(Color.accentColor.opacity(0.12))
+                        .foregroundStyle(Color.accentColor)
+                        .clipShape(Capsule())
+                        .buttonStyle(.plain)
                     }
                 }
-
-                ForEach(qaHistory) { qa in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(qa.question)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Text(qa.answer)
-                            .font(.subheadline)
-                            .foregroundStyle(.primary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-                    .background(Color(nsColorOrUIColor: .systemGroupedBackground))
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
+                .padding(.vertical, 2)
             }
-            .padding(14)
-            .background(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .padding(.horizontal, 16)
+
+            ForEach(qaHistory) { qa in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(qa.question)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text(qa.answer)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                }
+                .padding(.vertical, 2)
+            }
         }
     }
 
