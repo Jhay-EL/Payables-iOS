@@ -201,88 +201,124 @@ struct PayablesListView: View {
     // MARK: - List Content
 
     private var listContent: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                // Hero Total Header (matching Android PayableScreen)
+        List {
+            // Hero Total Summary
+            Section {
                 heroTotalHeader
+            }
 
-                // Active Filter Chips Summary (if filter sheet has criteria)
-                if hasFilterCriteria {
+            // Active Filter Chips Summary (if filter sheet has criteria)
+            if hasFilterCriteria {
+                Section {
                     activeFiltersBar
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
                 }
+            }
 
-                // Stacked Brand-Colored Payable Cards or Empty State
-                if displayedPayables.isEmpty {
+            // Native Payable Rows or Empty State
+            if displayedPayables.isEmpty {
+                Section {
                     emptyStateView
-                } else {
-                    LazyVStack(spacing: 4) {
-                        ForEach(Array(displayedPayables.enumerated()), id: \.element.id) { index, payable in
-                            let isFirst = index == 0
-                            let isLast = index == displayedPayables.count - 1
-
-                            NavigationLink {
-                                PayableDetailView(payable: payable)
-                            } label: {
-                                BrandPayableCard(
-                                    payable: payable,
-                                    defaultCurrency: defaultCurrency,
-                                    isFirst: isFirst,
-                                    isLast: isLast
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                if payable.isActive {
-                                    Button {
-                                        payablePendingMarkPaid = payable
-                                    } label: {
-                                        Label("Mark as Paid", systemImage: "checkmark.circle.fill")
-                                    }
-                                }
-
-                                if !payable.isFinished {
-                                    Button {
-                                        withAnimation(.spring) {
-                                            payable.togglePause()
-                                            updateNotification(for: payable)
-                                            try? modelContext.save()
-                                        }
-                                    } label: {
-                                        Label(
-                                            payable.isPaused ? "Resume" : "Pause",
-                                            systemImage: payable.isPaused ? "play.fill" : "pause.fill"
-                                        )
-                                    }
-                                }
-
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                }
+            } else {
+                Section("\(displayedPayables.count) \(displayedPayables.count == 1 ? "Payable" : "Payables")") {
+                    ForEach(displayedPayables) { payable in
+                        NavigationLink {
+                            PayableDetailView(payable: payable)
+                        } label: {
+                            NativePayableRow(
+                                payable: payable,
+                                defaultCurrency: defaultCurrency
+                            )
+                        }
+                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                            if payable.isActive {
                                 Button {
-                                    payableToEdit = payable
+                                    confirmMarkAsPaid(payable)
                                 } label: {
-                                    Label("Edit", systemImage: "pencil")
+                                    Label("Mark Paid", systemImage: "checkmark.circle.fill")
                                 }
+                                .tint(.green)
+                            }
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                withAnimation(.spring) {
+                                    NotificationManager.shared.cancelNotification(for: payable)
+                                    modelContext.delete(payable)
+                                    try? modelContext.save()
+                                }
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
 
-                                Divider()
-
-                                Button(role: .destructive) {
+                            if !payable.isFinished {
+                                Button {
                                     withAnimation(.spring) {
-                                        NotificationManager.shared.cancelNotification(for: payable)
-                                        modelContext.delete(payable)
+                                        payable.togglePause()
+                                        updateNotification(for: payable)
                                         try? modelContext.save()
                                     }
                                 } label: {
-                                    Label("Delete", systemImage: "trash")
+                                    Label(
+                                        payable.isPaused ? "Resume" : "Pause",
+                                        systemImage: payable.isPaused ? "play.fill" : "pause.fill"
+                                    )
                                 }
+                                .tint(.orange)
+                            }
+                        }
+                        .contextMenu {
+                            if payable.isActive {
+                                Button {
+                                    payablePendingMarkPaid = payable
+                                } label: {
+                                    Label("Mark as Paid", systemImage: "checkmark.circle.fill")
+                                }
+                            }
+
+                            if !payable.isFinished {
+                                Button {
+                                    withAnimation(.spring) {
+                                        payable.togglePause()
+                                        updateNotification(for: payable)
+                                        try? modelContext.save()
+                                    }
+                                } label: {
+                                    Label(
+                                        payable.isPaused ? "Resume" : "Pause",
+                                        systemImage: payable.isPaused ? "play.fill" : "pause.fill"
+                                    )
+                                }
+                            }
+
+                            Button {
+                                payableToEdit = payable
+                            } label: {
+                                Label("Edit", systemImage: "pencil")
+                            }
+
+                            Divider()
+
+                            Button(role: .destructive) {
+                                withAnimation(.spring) {
+                                    NotificationManager.shared.cancelNotification(for: payable)
+                                    modelContext.delete(payable)
+                                    try? modelContext.save()
+                                }
+                            } label: {
+                                Label("Delete", systemImage: "trash")
                             }
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .animation(.spring(response: 0.42, dampingFraction: 0.82), value: displayedPayables.map(\.id))
                 }
             }
-            .padding(.top, 8)
-            .padding(.bottom, 28)
         }
-        .background(Color(nsColorOrUIColor: .systemGroupedBackground))
+        .nativeGroupedListStyle()
+        .animation(.spring(response: 0.42, dampingFraction: 0.82), value: displayedPayables.map(\.id))
         .navigationTitle(filter.title)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -333,22 +369,21 @@ struct PayablesListView: View {
     private var heroTotalHeader: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(filter.totalHeaderTitle)
-                .font(.title3.weight(.medium))
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
 
             Text(totalDisplayAmount.formatted(.currency(code: defaultCurrency)))
-                .font(.system(size: 40, weight: .bold, design: .rounded))
+                .font(.system(.largeTitle, design: .rounded, weight: .bold))
                 .monospacedDigit()
                 .foregroundStyle(.primary)
                 .contentTransition(.numericText())
 
             Text(totalSubtitle)
-                .font(.subheadline)
+                .font(.footnote)
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 20)
-        .padding(.top, 4)
+        .padding(.vertical, 4)
     }
 
     private var activeFiltersBar: some View {
@@ -373,7 +408,8 @@ struct PayablesListView: View {
                 .font(.caption.weight(.semibold))
                 .padding(.leading, 4)
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
         }
     }
 
@@ -385,7 +421,7 @@ struct PayablesListView: View {
                 systemImage: "magnifyingglass",
                 description: Text("Try adjusting your search or active filters.")
             )
-            .padding(.top, 48)
+            .padding(.vertical, 24)
         } else {
             VStack(spacing: 16) {
                 ContentUnavailableView(
@@ -412,7 +448,7 @@ struct PayablesListView: View {
                     .buttonStyle(.borderedProminent)
                 }
             }
-            .padding(.top, 36)
+            .padding(.vertical, 20)
         }
     }
 
@@ -436,21 +472,11 @@ struct PayablesListView: View {
     }
 }
 
-// MARK: - Vibrant Brand-Colored Stacked Payable Card
+// MARK: - Native Apple-Styled Payable Row
 
-private struct BrandPayableCard: View {
+private struct NativePayableRow: View {
     let payable: Payable
     let defaultCurrency: String
-    let isFirst: Bool
-    let isLast: Bool
-
-    private var primaryTextColor: Color {
-        payable.color.contrastingForegroundColor
-    }
-
-    private var secondaryTextColor: Color {
-        payable.color.secondaryContrastingForegroundColor
-    }
 
     private var subtitleText: String {
         let trimmedPlan = payable.planDetails.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -463,17 +489,11 @@ private struct BrandPayableCard: View {
         return payable.isRecurring ? payable.billingCycle.displayName : "One-time"
     }
 
-    private var statusIconName: String {
-        if payable.isFinished { return "checkmark.circle" }
-        if payable.isPaused { return "pause.circle" }
-        return "calendar"
-    }
-
     private var hasDifferentCurrency: Bool {
         payable.currencyCode != defaultCurrency
     }
 
-    private var pillAmountText: String {
+    private var primaryAmountText: String {
         if hasDifferentCurrency {
             return payable.convertedAmount(targetCurrency: defaultCurrency)
                 .formatted(.currency(code: defaultCurrency))
@@ -481,80 +501,47 @@ private struct BrandPayableCard: View {
         return payable.formattedAmount
     }
 
-    private var cardShape: UnevenRoundedRectangle {
-        let outer: CGFloat = 22
-        let inner: CGFloat = 8
-        return UnevenRoundedRectangle(
-            topLeadingRadius: isFirst ? outer : inner,
-            bottomLeadingRadius: isLast ? outer : inner,
-            bottomTrailingRadius: isLast ? outer : inner,
-            topTrailingRadius: isFirst ? outer : inner,
-            style: .continuous
-        )
-    }
-
     var body: some View {
-        HStack(spacing: 14) {
-            // Brand / Service Icon
-            PayableIconView(
+        HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+            NativePayableIconBadge(
                 iconName: payable.iconName,
                 customIconFileName: payable.customIconFileName,
-                size: 44,
-                symbolFontSize: 26,
-                foregroundColor: primaryTextColor,
-                cornerRadius: 10
+                tint: payable.color
             )
 
-            // Service Details
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                 Text(payable.title)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(primaryTextColor)
+                    .font(.body)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
 
-                Text(subtitleText)
-                    .font(.subheadline)
-                    .foregroundStyle(secondaryTextColor)
+                Text("\(subtitleText) · \(payable.relativeDueDateString)")
+                    .font(.footnote)
+                    .foregroundStyle(payable.isOverdue && payable.isActive ? Color.red : Color.secondary)
                     .lineLimit(1)
-
-                HStack(spacing: 5) {
-                    Image(systemName: statusIconName)
-                        .font(.caption2.weight(.semibold))
-                    Text(payable.relativeDueDateString)
-                        .font(.caption.weight(.medium))
-                }
-                .foregroundStyle(secondaryTextColor)
-                .padding(.top, 3)
             }
+            .nativeSeparatorAlignedToText()
 
             Spacer(minLength: 8)
 
-            // Amount Pill (Converted in main currency + original below if different)
-            VStack(alignment: .trailing, spacing: 3) {
-                Text(pillAmountText)
-                    .font(.subheadline.weight(.bold))
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(primaryAmountText)
+                    .font(.body)
                     .monospacedDigit()
-                    .foregroundStyle(primaryTextColor)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(primaryTextColor.opacity(0.16))
-                    .clipShape(Capsule())
+                    .foregroundStyle(.primary)
 
                 if hasDifferentCurrency {
                     Text(payable.formattedAmount)
-                        .font(.caption2.weight(.medium))
+                        .font(.caption)
                         .monospacedDigit()
-                        .foregroundStyle(secondaryTextColor)
-                        .padding(.trailing, 4)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(payable.isRecurring ? payable.billingCycle.displayName : "One-time")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(payable.color)
-        .clipShape(cardShape)
-        .contentShape(cardShape)
     }
 }
 

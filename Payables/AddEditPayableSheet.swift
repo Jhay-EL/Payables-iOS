@@ -208,10 +208,9 @@ struct AddEditPayableSheet: View {
                     defaultCurrency: defaultCurrency,
                     iconName: selectedIcon,
                     customIconFileName: customIconFileName,
+                    billingCycleLabel: isRecurring ? billingCycle.displayName : "One-time",
                     backgroundColor: Color(hex: selectedColorHex)
                 )
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                .listRowBackground(Color.clear)
             } header: {
                 Text("Preview")
             }
@@ -811,7 +810,7 @@ struct AddEditPayableSheet: View {
     }
 }
 
-// MARK: - Live Payable Preview Card (Matches Android PayableCard & iOS BrandPayableCard)
+// MARK: - Live Payable Preview Card (Matches NativePayableRow)
 
 private struct PayableLivePreviewCard: View {
     let title: String
@@ -822,15 +821,8 @@ private struct PayableLivePreviewCard: View {
     let defaultCurrency: String
     let iconName: String
     let customIconFileName: String?
+    let billingCycleLabel: String
     let backgroundColor: Color
-
-    private var primaryTextColor: Color {
-        backgroundColor.contrastingForegroundColor
-    }
-
-    private var secondaryTextColor: Color {
-        backgroundColor.secondaryContrastingForegroundColor
-    }
 
     private var hasDifferentCurrency: Bool {
         currencyCode != defaultCurrency
@@ -849,64 +841,46 @@ private struct PayableLivePreviewCard: View {
     }
 
     var body: some View {
-        HStack(spacing: 14) {
-            PayableIconView(
+        HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+            NativePayableIconBadge(
                 iconName: iconName,
                 customIconFileName: customIconFileName,
-                size: 44,
-                symbolFontSize: 26,
-                foregroundColor: primaryTextColor,
-                cornerRadius: 10
+                tint: backgroundColor
             )
+            .animation(.easeInOut(duration: 0.2), value: backgroundColor)
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                 Text(title)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(primaryTextColor)
+                    .font(.body)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
 
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(secondaryTextColor)
+                Text("\(subtitle) · \(dueBadge)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
-
-                HStack(spacing: 5) {
-                    Image(systemName: "calendar")
-                        .font(.caption2.weight(.semibold))
-                    Text(dueBadge)
-                        .font(.caption.weight(.medium))
-                }
-                .foregroundStyle(secondaryTextColor)
-                .padding(.top, 3)
             }
 
             Spacer(minLength: 8)
 
-            VStack(alignment: .trailing, spacing: 3) {
+            VStack(alignment: .trailing, spacing: 2) {
                 Text(formattedPrimaryAmount)
-                    .font(.subheadline.weight(.bold))
+                    .font(.body)
                     .monospacedDigit()
-                    .foregroundStyle(primaryTextColor)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(primaryTextColor.opacity(0.16))
-                    .clipShape(Capsule())
+                    .foregroundStyle(.primary)
 
                 if hasDifferentCurrency {
                     Text(formattedOriginalAmount)
-                        .font(.caption2.weight(.medium))
+                        .font(.caption)
                         .monospacedDigit()
-                        .foregroundStyle(secondaryTextColor)
-                        .padding(.trailing, 4)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(billingCycleLabel)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(backgroundColor)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .shadow(color: backgroundColor.opacity(0.25), radius: 10, y: 4)
-        .animation(.easeInOut(duration: 0.2), value: backgroundColor)
+        .padding(.vertical, 2)
     }
 }
