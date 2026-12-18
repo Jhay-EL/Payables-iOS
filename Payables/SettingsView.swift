@@ -25,20 +25,6 @@ struct SettingsView: View {
         AppThemeMode(rawValue: appThemeModeRaw) ?? .system
     }
 
-    private var notificationsSubtitle: String {
-        guard notificationsEnabled else { return "Reminders off" }
-        switch reminderDaysBefore {
-        case 0: return "On due date"
-        case 1: return "1 day before due date"
-        case 7: return "1 week before due date"
-        default: return "\(reminderDaysBefore) days before due date"
-        }
-    }
-
-    private var securitySubtitle: String {
-        biometricLockEnabled ? "\(biometricAuthManager.biometryName) lock enabled" : "App lock off"
-    }
-
     var body: some View {
         NavigationStack {
             List {
@@ -51,7 +37,7 @@ struct SettingsView: View {
                             icon: "bell.fill",
                             tint: .red,
                             title: "Notifications",
-                            subtitle: notificationsSubtitle
+                            value: notificationsEnabled ? "On" : "Off"
                         )
                     }
 
@@ -62,7 +48,7 @@ struct SettingsView: View {
                             icon: "paintbrush.fill",
                             tint: .purple,
                             title: "Appearance",
-                            subtitle: selectedTheme.displayName
+                            value: selectedTheme.displayName
                         )
                     }
 
@@ -73,7 +59,7 @@ struct SettingsView: View {
                             icon: "lock.shield.fill",
                             tint: .blue,
                             title: "Security",
-                            subtitle: securitySubtitle
+                            value: biometricLockEnabled ? biometricAuthManager.biometryName : "Off"
                         )
                     }
 
@@ -84,7 +70,7 @@ struct SettingsView: View {
                             icon: "dollarsign.circle.fill",
                             tint: .green,
                             title: "Currency",
-                            subtitle: CurrencyOption.displayLabel(for: defaultCurrency)
+                            value: defaultCurrency
                         )
                     }
 
@@ -95,7 +81,7 @@ struct SettingsView: View {
                             icon: "globe",
                             tint: .teal,
                             title: "Language",
-                            subtitle: LanguageSettingsView.currentLanguageDisplayName
+                            value: LanguageSettingsView.currentLanguageDisplayName
                         )
                     }
                 }
@@ -108,8 +94,7 @@ struct SettingsView: View {
                         SettingsMenuRow(
                             icon: "icloud.and.arrow.up.fill",
                             tint: .blue,
-                            title: "Backup & Export",
-                            subtitle: "iCloud sync, JSON & CSV export"
+                            title: "Backup & Export"
                         )
                     }
 
@@ -119,8 +104,7 @@ struct SettingsView: View {
                         SettingsMenuRow(
                             icon: "arrow.counterclockwise.circle.fill",
                             tint: .indigo,
-                            title: "Restore",
-                            subtitle: "Import payables from a JSON backup"
+                            title: "Restore"
                         )
                     }
 
@@ -130,8 +114,7 @@ struct SettingsView: View {
                         SettingsMenuRow(
                             icon: "folder.fill",
                             tint: .orange,
-                            title: "Categories",
-                            subtitle: "Organize bills and subscriptions"
+                            title: "Categories"
                         )
                     }
 
@@ -141,8 +124,7 @@ struct SettingsView: View {
                         SettingsMenuRow(
                             icon: "creditcard.fill",
                             tint: .mint,
-                            title: "Payment Methods",
-                            subtitle: "Manage cards, banks, and wallets"
+                            title: "Payment Methods"
                         )
                     }
                 }
@@ -156,7 +138,7 @@ struct SettingsView: View {
                             icon: advisorService.isAppleIntelligenceAvailable ? "apple.intelligence" : "cpu.fill",
                             tint: .purple,
                             title: "AI Engine",
-                            subtitle: advisorService.activeEngineLabel
+                            value: advisorService.isAppleIntelligenceAvailable ? "Apple Intelligence" : "On-Device"
                         )
                     }
 
@@ -167,7 +149,7 @@ struct SettingsView: View {
                             icon: "photo.badge.magnifyingglass",
                             tint: .indigo,
                             title: "Brandfetch API",
-                            subtitle: BrandfetchKeyStore.isConfigured ? "Custom brand logos enabled" : "Configure API key for brand logos"
+                            value: BrandfetchKeyStore.isConfigured ? "Active" : "Off"
                         )
                     }
 
@@ -177,8 +159,7 @@ struct SettingsView: View {
                         SettingsMenuRow(
                             icon: "sparkles",
                             tint: .pink,
-                            title: "Siri & Shortcuts",
-                            subtitle: "App Intents & voice phrases"
+                            title: "Siri & Shortcuts"
                         )
                     }
                 }
@@ -191,17 +172,12 @@ struct SettingsView: View {
                         SettingsMenuRow(
                             icon: "info.circle.fill",
                             tint: .gray,
-                            title: "About Payables",
-                            subtitle: "Version info, privacy & erase data"
+                            title: "About Payables"
                         )
                     }
                 }
             }
-            #if os(iOS)
-            .listStyle(.insetGrouped)
-            #else
-            .listStyle(.inset)
-            #endif
+            .nativeGroupedListStyle()
             .navigationTitle("Settings")
             .onAppear {
                 biometricAuthManager.updateBiometryType()
@@ -216,32 +192,26 @@ private struct SettingsMenuRow: View {
     let icon: String
     let tint: Color
     let title: String
-    let subtitle: String
+    var value: String? = nil
 
     var body: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(tint.opacity(0.16))
-                    .frame(width: 36, height: 36)
+        HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+            NativeIconBadge(systemName: icon, tint: tint)
 
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(tint)
-            }
+            Text(title)
+                .font(.body)
+                .foregroundStyle(.primary)
+                .nativeSeparatorAlignedToText()
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
+            if let value {
+                Spacer(minLength: 8)
 
-                Text(subtitle)
-                    .font(.caption)
+                Text(value)
+                    .font(.body)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
         }
-        .padding(.vertical, 3)
     }
 }
 

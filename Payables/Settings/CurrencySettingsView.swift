@@ -54,22 +54,23 @@ struct CurrencySettingsView: View {
                     Button {
                         defaultCurrency = option.code
                     } label: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                             Text(option.symbol)
-                                .font(.headline)
-                                .foregroundStyle(Color.accentColor)
-                                .frame(width: 40, height: 34)
-                                .background(Color.accentColor.opacity(0.12))
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.accentColor.contrastingForegroundColor)
+                                .frame(width: NativeMetrics.rowIconSize, height: NativeMetrics.rowIconSize)
+                                .background(Color.accentColor.gradient)
+                                .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.rowIconCornerRadius, style: .continuous))
 
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                                 Text(option.code)
-                                    .font(.body.weight(.semibold))
+                                    .font(.body)
                                     .foregroundStyle(.primary)
                                 Text(option.name)
-                                    .font(.caption)
+                                    .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
+                            .nativeSeparatorAlignedToText()
 
                             Spacer()
 
@@ -89,6 +90,7 @@ struct CurrencySettingsView: View {
                 Text("Choose the default currency used for totals, forecasts, and multi-currency conversions.")
             }
         }
+        .nativeGroupedListStyle()
         .searchable(text: $searchText, prompt: "Search currency...")
         .navigationTitle("Currency")
         #if os(iOS)

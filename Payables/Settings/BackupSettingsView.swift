@@ -24,20 +24,19 @@ struct BackupSettingsView: View {
     var body: some View {
         Form {
             Section {
-                HStack(spacing: 12) {
-                    Image(systemName: "icloud.fill")
-                        .font(.title3)
-                        .foregroundStyle(.blue)
+                HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
+                    NativeIconBadge(systemName: "icloud.fill", tint: .blue)
 
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                         Text("iCloud Sync (CloudKit)")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.body)
+                            .foregroundStyle(.primary)
                         Text("Automatically syncs your \(allPayables.count) payables across iOS, iPadOS, and macOS via SwiftData.")
-                            .font(.caption)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                    .nativeSeparatorAlignedToText()
                 }
-                .padding(.vertical, 4)
             } header: {
                 Text("Cloud Sync")
             }
@@ -46,34 +45,36 @@ struct BackupSettingsView: View {
                 Button {
                     prepareJSONExport()
                 } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                        NativeIconBadge(systemName: "square.and.arrow.up", tint: .accentColor)
+
+                        VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                             Text("JSON Export")
+                                .font(.body)
                                 .foregroundStyle(.primary)
                             Text("Save a full .json backup file")
-                                .font(.caption)
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
-                    } icon: {
-                        Image(systemName: "square.and.arrow.up")
-                            .foregroundStyle(Color.accentColor)
+                        .nativeSeparatorAlignedToText()
                     }
                 }
 
                 Button {
                     prepareCSVExport()
                 } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                        NativeIconBadge(systemName: "tablecells", tint: .accentColor)
+
+                        VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                             Text("Spreadsheet Export (CSV)")
+                                .font(.body)
                                 .foregroundStyle(.primary)
                             Text("Export payables as a .csv table")
-                                .font(.caption)
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
-                    } icon: {
-                        Image(systemName: "tablecells")
-                            .foregroundStyle(Color.accentColor)
+                        .nativeSeparatorAlignedToText()
                     }
                 }
             } header: {
@@ -86,17 +87,18 @@ struct BackupSettingsView: View {
                 Button {
                     showingSampleAlert = true
                 } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                        NativeIconBadge(systemName: "arrow.down.doc.fill", tint: .orange)
+
+                        VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                             Text("Load Sample Payables")
+                                .font(.body)
                                 .foregroundStyle(.primary)
                             Text("Add example subscriptions for testing")
-                                .font(.caption)
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
-                    } icon: {
-                        Image(systemName: "arrow.down.doc.fill")
-                            .foregroundStyle(.orange)
+                        .nativeSeparatorAlignedToText()
                     }
                 }
             } header: {

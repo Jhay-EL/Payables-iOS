@@ -25,17 +25,18 @@ struct RestoreSettingsView: View {
                 Button {
                     showingImportSheet = true
                 } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                        NativeIconBadge(systemName: "square.and.arrow.down", tint: .accentColor)
+
+                        VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                             Text("JSON Restore")
+                                .font(.body)
                                 .foregroundStyle(.primary)
                             Text("Select an iOS or Android Payables .json backup file")
-                                .font(.caption)
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
-                    } icon: {
-                        Image(systemName: "square.and.arrow.down")
-                            .foregroundStyle(Color.accentColor)
+                        .nativeSeparatorAlignedToText()
                     }
                 }
             } header: {
@@ -45,20 +46,19 @@ struct RestoreSettingsView: View {
             }
 
             Section {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "icloud.and.arrow.down")
-                        .font(.title3)
-                        .foregroundStyle(.blue)
+                HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
+                    NativeIconBadge(systemName: "icloud.and.arrow.down", tint: .blue)
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                         Text("Automatic iCloud Restore")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.body)
+                            .foregroundStyle(.primary)
                         Text("When signed into iCloud on a new Apple device, SwiftData automatically restores your Payables database without manual import.")
-                            .font(.caption)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                    .nativeSeparatorAlignedToText()
                 }
-                .padding(.vertical, 4)
             } header: {
                 Text("Cloud Sync")
             }

@@ -63,19 +63,21 @@ struct AppearanceSettingsView: View {
                             appThemeModeRaw = mode.rawValue
                         }
                     } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: mode.systemImage)
-                                .font(.body)
-                                .foregroundStyle(selectedTheme == mode ? Color.accentColor : .secondary)
-                                .frame(width: 24)
+                        HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                            NativeIconBadge(
+                                systemName: mode.systemImage,
+                                tint: selectedTheme == mode ? .accentColor : .gray
+                            )
 
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                                 Text(mode.displayName)
+                                    .font(.body)
                                     .foregroundStyle(.primary)
                                 Text(mode.subtitle)
-                                    .font(.caption)
+                                    .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
+                            .nativeSeparatorAlignedToText()
 
                             Spacer()
 

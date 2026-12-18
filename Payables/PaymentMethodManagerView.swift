@@ -32,34 +32,34 @@ struct PaymentMethodManagerView: View {
         List {
             Section("Payment Methods (\(paymentMethods.count))") {
                 ForEach(paymentMethods) { method in
-                    HStack(spacing: 12) {
-                        Image(systemName: method.iconName)
-                            .font(.title3)
-                            .foregroundStyle(method.color)
-                            .frame(width: 36, height: 36)
-                            .background(method.color.opacity(0.15))
-                            .clipShape(Circle())
+                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                        NativeIconBadge(systemName: method.iconName, tint: method.color)
 
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                             Text(method.name)
-                                .font(.headline)
+                                .font(.body)
+                                .foregroundStyle(.primary)
+
                             if let digits = method.lastFourDigits, !digits.isEmpty {
                                 Text("Ending in ••\(digits)")
-                                    .font(.caption)
+                                    .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
                         }
+                        .nativeSeparatorAlignedToText()
 
-                        Spacer()
+                        Spacer(minLength: 8)
 
-                        Text("\(method.payables?.count ?? 0) payables")
-                            .font(.caption)
+                        Text("\(method.payables?.count ?? 0)")
+                            .font(.body)
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
                 }
                 .onDelete(perform: deleteMethods)
             }
         }
+        .nativeGroupedListStyle()
         .navigationTitle("Payment Methods")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

@@ -35,31 +35,31 @@ struct IntegrationsSettingsView: View {
 
             Section("Voice Phrase Examples") {
                 ForEach(samplePhrases, id: \.self) { phrase in
-                    Label {
+                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                        NativeIconBadge(systemName: "waveform", tint: .indigo)
+
                         Text(phrase)
-                            .font(.subheadline)
-                    } icon: {
-                        Image(systemName: "waveform")
-                            .foregroundStyle(.indigo)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                            .nativeSeparatorAlignedToText()
                     }
                 }
             }
 
             Section {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "hand.raised.fill")
-                        .font(.title3)
-                        .foregroundStyle(.blue)
+                HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
+                    NativeIconBadge(systemName: "hand.raised.fill", tint: .blue)
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                         Text("On-Device Integration")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.body)
+                            .foregroundStyle(.primary)
                         Text("App Intents run directly on your Apple device through Siri and Shortcuts without exposing your full database to external servers.")
-                            .font(.caption)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                    .nativeSeparatorAlignedToText()
                 }
-                .padding(.vertical, 4)
             } header: {
                 Text("Privacy")
             }

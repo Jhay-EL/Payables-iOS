@@ -14,27 +14,24 @@ struct AiEngineSettingsView: View {
     var body: some View {
         Form {
             Section {
-                HStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(advisorService.isAppleIntelligenceAvailable ? Color.purple.opacity(0.16) : Color.accentColor.opacity(0.16))
-                            .frame(width: 40, height: 40)
-                        Image(systemName: advisorService.isAppleIntelligenceAvailable ? "apple.intelligence" : "cpu.fill")
-                            .font(.title3)
-                            .foregroundStyle(advisorService.isAppleIntelligenceAvailable ? .purple : Color.accentColor)
-                    }
+                HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                    NativeIconBadge(
+                        systemName: advisorService.isAppleIntelligenceAvailable ? "apple.intelligence" : "cpu.fill",
+                        tint: advisorService.isAppleIntelligenceAvailable ? .purple : .accentColor
+                    )
 
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                         Text(advisorService.activeEngineLabel)
-                            .font(.headline)
+                            .font(.body)
+                            .foregroundStyle(.primary)
                         Text(advisorService.isAppleIntelligenceAvailable
                              ? "On-device FoundationModels ready offline"
                              : "Deterministic on-device analyzer active")
-                            .font(.caption)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                    .nativeSeparatorAlignedToText()
                 }
-                .padding(.vertical, 4)
             } header: {
                 Text("Active Inference Engine")
             } footer: {
@@ -45,51 +42,54 @@ struct AiEngineSettingsView: View {
                 NavigationLink {
                     AiAdvisorView(embedInNavigationStack: false)
                 } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                        NativeIconBadge(systemName: "sparkles", tint: .purple)
+
+                        VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                             Text("AI Savings Advisor")
+                                .font(.body)
+                                .foregroundStyle(.primary)
                             Text("Analyze spending, spot overlaps & simulate cuts")
-                                .font(.caption)
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
-                    } icon: {
-                        Image(systemName: "sparkles")
-                            .foregroundStyle(.purple)
+                        .nativeSeparatorAlignedToText()
                     }
                 }
 
                 NavigationLink {
                     PriceIncreaseTrackerView(embedInNavigationStack: false)
                 } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                        NativeIconBadge(systemName: "chart.line.uptrend.xyaxis", tint: .orange)
+
+                        VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                             Text("Price Increase Tracker")
+                                .font(.body)
+                                .foregroundStyle(.primary)
                             Text("Scan public news & verify subscription hikes")
-                                .font(.caption)
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
-                    } icon: {
-                        Image(systemName: "chart.line.uptrend.xyaxis")
-                            .foregroundStyle(.orange)
+                        .nativeSeparatorAlignedToText()
                     }
                 }
             }
 
             Section {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "lock.shield.fill")
-                        .font(.title3)
-                        .foregroundStyle(.green)
+                HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
+                    NativeIconBadge(systemName: "lock.shield.fill", tint: .green)
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                         Text("100% On-Device & Private")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.body)
+                            .foregroundStyle(.primary)
                         Text("All AI Advisor summaries and Q&A run locally on your device. No prompts, notes, or financial records are sent to any developer server.")
-                            .font(.caption)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                    .nativeSeparatorAlignedToText()
                 }
-                .padding(.vertical, 4)
             } header: {
                 Text("Privacy Disclosure")
             }

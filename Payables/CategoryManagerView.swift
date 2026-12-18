@@ -32,27 +32,26 @@ struct CategoryManagerView: View {
         List {
             Section("Categories (\(categories.count))") {
                 ForEach(categories) { category in
-                    HStack(spacing: 12) {
-                        Image(systemName: category.iconName)
-                            .font(.title3)
-                            .foregroundStyle(category.color)
-                            .frame(width: 36, height: 36)
-                            .background(category.color.opacity(0.15))
-                            .clipShape(Circle())
+                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                        NativeIconBadge(systemName: category.iconName, tint: category.color)
 
                         Text(category.name)
-                            .font(.headline)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                            .nativeSeparatorAlignedToText()
 
-                        Spacer()
+                        Spacer(minLength: 8)
 
-                        Text("\(category.payables?.count ?? 0) payables")
-                            .font(.caption)
+                        Text("\(category.payables?.count ?? 0)")
+                            .font(.body)
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
                 }
                 .onDelete(perform: deleteCategories)
             }
         }
+        .nativeGroupedListStyle()
         .navigationTitle("Manage Categories")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

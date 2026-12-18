@@ -25,19 +25,8 @@ struct LanguageSettingsView: View {
     var body: some View {
         Form {
             Section {
-                HStack {
-                    Text("Current Language")
-                    Spacer()
-                    Text(Self.currentLanguageDisplayName)
-                        .foregroundStyle(.secondary)
-                }
-
-                HStack {
-                    Text("Region Format")
-                    Spacer()
-                    Text(Locale.current.region?.identifier ?? "System")
-                        .foregroundStyle(.secondary)
-                }
+                LabeledContent("Current Language", value: Self.currentLanguageDisplayName)
+                LabeledContent("Region Format", value: Locale.current.region?.identifier ?? "System")
             } header: {
                 Text("App Language")
             } footer: {

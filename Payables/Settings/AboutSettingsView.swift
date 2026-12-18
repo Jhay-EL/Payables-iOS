@@ -20,29 +20,12 @@ struct AboutSettingsView: View {
     var body: some View {
         Form {
             Section {
-                VStack(spacing: 10) {
-                    Image(systemName: "creditcard.and.123")
-                        .font(.system(size: 44))
-                        .foregroundStyle(Color.accentColor.gradient)
-                        .padding(14)
-                        .background(Color.accentColor.opacity(0.12))
-                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-
-                    Text("Payables")
-                        .font(.title2.bold())
-
-                    Text("Version \(appVersion)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-
-                    Text("A privacy-first companion built to give you complete clarity and control over every recurring bill, subscription, and upcoming payment.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 2)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
+                NativeSectionHeroCard(
+                    iconName: "creditcard.and.123",
+                    tint: .accentColor,
+                    title: "Payables",
+                    description: "A privacy-first companion built to give you complete clarity and control over every recurring bill, subscription, and upcoming payment."
+                )
             }
 
             Section("Key Features") {
@@ -73,53 +56,48 @@ struct AboutSettingsView: View {
             }
 
             Section("App Info") {
-                HStack {
-                    Text("Developer")
-                    Spacer()
-                    Text("Jhay EL")
-                        .foregroundStyle(.secondary)
-                }
-                HStack {
-                    Text("Platforms")
-                    Spacer()
-                    Text("iOS, iPadOS, macOS")
-                        .foregroundStyle(.secondary)
-                }
-                HStack {
-                    Text("Data Engine")
-                    Spacer()
-                    Text("SwiftData + CloudKit")
-                        .foregroundStyle(.secondary)
-                }
+                LabeledContent("Version", value: appVersion)
+                LabeledContent("Developer", value: "Jhay EL")
+                LabeledContent("Platforms", value: "iOS, iPadOS, macOS")
+                LabeledContent("Data Engine", value: "SwiftData + CloudKit")
+
                 Button {
                     showingPrivacySheet = true
                 } label: {
-                    HStack {
-                        Label("Privacy Policy", systemImage: "hand.raised.fill")
-                        Spacer()
+                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                        NativeIconBadge(systemName: "hand.raised.fill", tint: .blue)
+
+                        Text("Privacy Policy")
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                            .nativeSeparatorAlignedToText()
+
+                        Spacer(minLength: 8)
+
                         Image(systemName: "chevron.right")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.tertiary)
                     }
                 }
-                .foregroundStyle(.primary)
+                .buttonStyle(.plain)
             }
 
             Section {
                 NavigationLink {
                     EraseDataSettingsView()
                 } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                        NativeIconBadge(systemName: "trash.fill", tint: .red)
+
+                        VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                             Text("Erase Data")
+                                .font(.body)
                                 .foregroundStyle(.red)
                             Text("Remove payables, categories, or all app data")
-                                .font(.caption)
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
-                    } icon: {
-                        Image(systemName: "trash.fill")
-                            .foregroundStyle(.red)
+                        .nativeSeparatorAlignedToText()
                     }
                 }
             } header: {
@@ -180,23 +158,19 @@ struct AboutSettingsView: View {
     }
 
     private func featureRow(icon: String, color: Color, title: String, subtitle: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(color)
-                .frame(width: 28, height: 28)
-                .background(color.opacity(0.14))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
+            NativeIconBadge(systemName: icon, tint: color)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                 Text(title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.body)
+                    .foregroundStyle(.primary)
                 Text(subtitle)
-                    .font(.caption)
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            .nativeSeparatorAlignedToText()
         }
-        .padding(.vertical, 2)
     }
 
     private func policyBlock(title: String, body: String) -> some View {

@@ -72,20 +72,19 @@ struct SecuritySettingsView: View {
             }
 
             Section {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "checkmark.shield.fill")
-                        .font(.title3)
-                        .foregroundStyle(.green)
+                HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
+                    NativeIconBadge(systemName: "checkmark.shield.fill", tint: .green)
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                         Text("Local-First & Private")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.body)
+                            .foregroundStyle(.primary)
                         Text("Your data is stored locally in SwiftData and synced privately through your personal iCloud account. Payables has no developer backend servers or tracking.")
-                            .font(.caption)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                    .nativeSeparatorAlignedToText()
                 }
-                .padding(.vertical, 4)
             } header: {
                 Text("Privacy")
             }

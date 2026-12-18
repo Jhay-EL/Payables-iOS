@@ -41,9 +41,7 @@ struct NotificationSettingsView: View {
                         }
                     }
 
-                HStack {
-                    Text("Notification Permission")
-                    Spacer()
+                LabeledContent("Notification Permission") {
                     if notificationManager.isAuthorized {
                         Label("Enabled", systemImage: "checkmark.seal.fill")
                             .foregroundStyle(.green)
