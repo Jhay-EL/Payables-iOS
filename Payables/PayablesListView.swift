@@ -319,12 +319,12 @@ struct PayablesListView: View {
             }
         }
         .nativeGroupedListStyle()
+        .liquidGlassPullToSearch(text: $searchText, prompt: "Search payables")
         .animation(.spring(response: 0.42, dampingFraction: 0.82), value: displayedPayables.map(\.id))
         .navigationTitle(filter.title)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .searchable(text: $searchText, prompt: "Search payables")
         .sensoryFeedback(.success, trigger: paymentHapticTrigger)
         .toolbar {
             #if os(iOS)

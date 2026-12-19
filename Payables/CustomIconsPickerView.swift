@@ -202,49 +202,19 @@ struct CustomIconsPickerView: View {
     private var brandSearchContent: some View {
         VStack(spacing: 0) {
             // Search Input Bar
-            HStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-
-                    TextField("Brand name or domain (e.g., Spotify)", text: $searchQuery)
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.search)
-                        #endif
-                        .onSubmit {
-                            Task { await performBrandSearch() }
-                        }
-
-                    if !searchQuery.isEmpty {
-                        Button {
-                            searchQuery = ""
-                            searchResults = []
-                            errorMessage = nil
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                Button {
+            LiquidGlassSearchBar(
+                text: $searchQuery,
+                prompt: "Brand name or domain (e.g., Spotify)",
+                actionTitle: "Search",
+                actionDisabled: searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching || downloadingURL != nil,
+                onClear: {
+                    searchResults = []
+                    errorMessage = nil
+                },
+                onSubmit: {
                     Task { await performBrandSearch() }
-                } label: {
-                    Text("Search")
-                        .fontWeight(.semibold)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching || downloadingURL != nil)
-            }
+            )
             .padding(.horizontal, 16)
             .padding(.bottom, 12)
 
