@@ -11,6 +11,8 @@ import SwiftUI
 import SwiftData
 
 struct SettingsView: View {
+    @Environment(\.appAppearance) private var appearance
+
     @State private var notificationManager = NotificationManager.shared
     @State private var biometricAuthManager = BiometricAuthManager.shared
     @State private var advisorService = AiSavingsAdvisorService.shared
@@ -19,11 +21,6 @@ struct SettingsView: View {
     @AppStorage("reminderDaysBefore") private var reminderDaysBefore = 1
     @AppStorage("notificationsEnabled") private var notificationsEnabled = true
     @AppStorage("biometricLockEnabled") private var biometricLockEnabled = false
-    @AppStorage("appThemeMode") private var appThemeModeRaw = AppThemeMode.system.rawValue
-
-    private var selectedTheme: AppThemeMode {
-        AppThemeMode(rawValue: appThemeModeRaw) ?? .system
-    }
 
     var body: some View {
         NavigationStack {
@@ -46,9 +43,19 @@ struct SettingsView: View {
                     } label: {
                         SettingsMenuRow(
                             icon: "paintbrush.fill",
-                            tint: .purple,
+                            tint: appearance.effectiveAccentColor,
                             title: "Appearance",
-                            value: selectedTheme.displayName
+                            value: appearance.settingsSummaryLabel
+                        )
+                    }
+
+                    NavigationLink {
+                        WidgetSettingsView()
+                    } label: {
+                        SettingsMenuRow(
+                            icon: "rectangle.3.group.fill",
+                            tint: .indigo,
+                            title: "Widgets"
                         )
                     }
 
@@ -85,6 +92,7 @@ struct SettingsView: View {
                         )
                     }
                 }
+                .nativeAdaptiveRowBackground()
 
                 // MARK: - Data Management
                 Section("Data Management") {
@@ -128,6 +136,7 @@ struct SettingsView: View {
                         )
                     }
                 }
+                .nativeAdaptiveRowBackground()
 
                 // MARK: - AI & Integrations
                 Section("AI & Integrations") {
@@ -163,6 +172,7 @@ struct SettingsView: View {
                         )
                     }
                 }
+                .nativeAdaptiveRowBackground()
 
                 // MARK: - Support & Info
                 Section("Support & Info") {
@@ -176,6 +186,7 @@ struct SettingsView: View {
                         )
                     }
                 }
+                .nativeAdaptiveRowBackground()
             }
             .nativeGroupedListStyle()
             .navigationTitle("Settings")

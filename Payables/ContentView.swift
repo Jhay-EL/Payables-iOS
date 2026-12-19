@@ -13,16 +13,43 @@ struct ContentView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.appAppearance) private var appearance
 
     @State private var biometricAuthManager = BiometricAuthManager.shared
     @AppStorage("biometricLockEnabled") private var biometricLockEnabled = false
     @AppStorage("autoLockTimeoutSeconds") private var autoLockTimeoutSeconds = 0
     @State private var backgroundedAt: Date? = nil
 
-    @State private var selectedTab: TabItem = .dashboard
+    @State private var selectedTab: TabItem = Self.initialTab()
     @State private var dashboardResetTrigger: Int = 0
-    @State private var sidebarSelection: SidebarItem? = .dashboard
-    @State private var splitDestination: SplitDetailDestination = .payables(.all)
+    @State private var sidebarSelection: SidebarItem? = Self.initialSidebarItem()
+    @State private var splitDestination: SplitDetailDestination = Self.initialSplitDestination()
+    @State private var deepLinkedPayable: Payable? = nil
+    @State private var pendingDeepLink: WidgetDeepLink? = nil
+
+    private static func initialTab() -> TabItem {
+        switch AppAppearanceManager.shared.defaultLaunchTab {
+        case .dashboard: return .dashboard
+        case .payables: return .payables
+        case .insights: return .insights
+        }
+    }
+
+    private static func initialSidebarItem() -> SidebarItem {
+        switch AppAppearanceManager.shared.defaultLaunchTab {
+        case .dashboard: return .dashboard
+        case .payables: return .allPayables
+        case .insights: return .insights
+        }
+    }
+
+    private static func initialSplitDestination() -> SplitDetailDestination {
+        switch AppAppearanceManager.shared.defaultLaunchTab {
+        case .dashboard, .payables: return .payables(.all)
+        case .insights: return .insights
+        }
+    }
 
     enum SplitDetailDestination: Hashable {
         case payables(PayableFilter)
@@ -56,24 +83,83 @@ struct ContentView: View {
             }
         }
         .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .background && biometricLockEnabled {
-                backgroundedAt = Date()
-                if autoLockTimeoutSeconds == 0 {
-                    biometricAuthManager.isUnlocked = false
-                }
-            } else if newPhase == .active && biometricLockEnabled {
-                if let bgDate = backgroundedAt,
-                   autoLockTimeoutSeconds > 0,
-                   Date().timeIntervalSince(bgDate) >= TimeInterval(autoLockTimeoutSeconds) {
-                    biometricAuthManager.isUnlocked = false
-                }
-                backgroundedAt = nil
-
-                if !biometricAuthManager.isUnlocked {
-                    Task {
-                        _ = await biometricAuthManager.authenticate()
+            if newPhase == .background {
+                WidgetSyncCoordinator.shared.syncNow(modelContext: modelContext)
+                if biometricLockEnabled {
+                    backgroundedAt = Date()
+                    if autoLockTimeoutSeconds == 0 {
+                        biometricAuthManager.isUnlocked = false
                     }
                 }
+            } else if newPhase == .active {
+                AppIconManager.shared.syncActiveIconFromSystem()
+                WidgetSyncCoordinator.shared.syncNow(modelContext: modelContext)
+                if biometricLockEnabled {
+                    if let bgDate = backgroundedAt,
+                       autoLockTimeoutSeconds > 0,
+                       Date().timeIntervalSince(bgDate) >= TimeInterval(autoLockTimeoutSeconds) {
+                        biometricAuthManager.isUnlocked = false
+                    }
+                    backgroundedAt = nil
+
+                    if !biometricAuthManager.isUnlocked {
+                        Task {
+                            _ = await biometricAuthManager.authenticate()
+                        }
+                    }
+                }
+            }
+        }
+        .onOpenURL { url in
+            guard let link = WidgetDeepLink.parse(url) else { return }
+            if biometricLockEnabled && !biometricAuthManager.isUnlocked {
+                pendingDeepLink = link
+            } else {
+                applyDeepLink(link)
+            }
+        }
+        .onChange(of: biometricAuthManager.isUnlocked) { _, unlocked in
+            if unlocked, let pending = pendingDeepLink {
+                pendingDeepLink = nil
+                applyDeepLink(pending)
+            }
+        }
+        .sheet(item: $deepLinkedPayable) { payable in
+            NavigationStack {
+                PayableDetailView(payable: payable)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") {
+                                deepLinkedPayable = nil
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    private func applyDeepLink(_ link: WidgetDeepLink) {
+        switch link {
+        case .allPayables:
+            deepLinkedPayable = nil
+            #if os(macOS)
+            sidebarSelection = .allPayables
+            #else
+            if horizontalSizeClass == .regular {
+                splitDestination = .payables(.all)
+            } else {
+                selectedTab = .payables
+            }
+            #endif
+
+        case .payable(let id):
+            let descriptor = FetchDescriptor<Payable>(
+                predicate: #Predicate<Payable> { $0.id == id }
+            )
+            if let match = (try? modelContext.fetch(descriptor))?.first {
+                deepLinkedPayable = match
+            } else {
+                applyDeepLink(.allPayables)
             }
         }
     }
@@ -84,7 +170,7 @@ struct ContentView: View {
         VStack(spacing: 24) {
             Image(systemName: "lock.shield.fill")
                 .font(.system(size: 72))
-                .foregroundStyle(Color.accentColor.gradient)
+                .foregroundStyle(appearance.effectiveAccentColor.gradient)
 
             VStack(spacing: 8) {
                 Text("Payables is Locked")
@@ -111,7 +197,7 @@ struct ContentView: View {
             .padding(.top, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColorOrUIColor: .systemGroupedBackground))
+        .background(AppCanvasBackdropView())
         .onAppear {
             Task {
                 _ = await biometricAuthManager.authenticate()
