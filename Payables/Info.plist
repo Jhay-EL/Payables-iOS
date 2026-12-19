@@ -6,8 +6,17 @@
 	<false/>
 	<key>UIBackgroundModes</key>
 	<array>
+		<string>fetch</string>
 		<string>remote-notification</string>
 	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>jhay.el.Payables.aiSummaryRefresh</string>
+	</array>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Payables syncs upcoming subscription and bill due dates as all-day events in Apple Calendar and updates them automatically.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Payables syncs upcoming subscription and bill due dates as all-day events in Apple Calendar.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Protect your sensitive subscriptions and financial commitments with Face ID.</string>
 	<key>CFBundleURLTypes</key>
