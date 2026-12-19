@@ -11,6 +11,10 @@ import SwiftData
 @MainActor
 struct DataSeedHelper {
     static func seedDefaultCategoriesIfNeeded(modelContext: ModelContext) {
+        // Self-heal any duplicate categories or payment methods from earlier restores
+        BackupManager.deduplicateCategories(in: modelContext)
+        BackupManager.deduplicatePaymentMethods(in: modelContext)
+
         var descriptor = FetchDescriptor<Category>()
         descriptor.fetchLimit = 1
 

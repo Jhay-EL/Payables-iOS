@@ -406,6 +406,156 @@ struct PayablesTests {
         #expect((try context.fetch(FetchDescriptor<PaymentMethod>())).count == 1)
     }
 
+    @Test @MainActor func iosBackupRestoreDoesNotDuplicateSeededCategoriesOrPaymentMethods() throws {
+        let schema = Schema([Payable.self, Payables.Category.self, PaymentMethod.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = container.mainContext
+
+        // Simulate fresh install seeding default categories & payment methods with random UUIDs
+        DataSeedHelper.seedDefaultCategoriesIfNeeded(modelContext: context)
+        let initialCategoryCount = try context.fetch(FetchDescriptor<Payables.Category>()).count
+        let initialMethodCount = try context.fetch(FetchDescriptor<PaymentMethod>()).count
+        #expect(initialCategoryCount == 9)
+        #expect(initialMethodCount == 3)
+
+        // Build an iOS backup with different UUIDs for the same category & payment method names
+        let backupEntID = UUID()
+        let backupCloudID = UUID()
+        let backupCustomCatID = UUID()
+        let backupCardID = UUID()
+        let fixedDate = Date(timeIntervalSince1970: 1700000000)
+
+        let payload = BackupPayload(
+            version: 1,
+            appName: "Payables Apple",
+            exportedAt: fixedDate,
+            categories: [
+                CategoryDTO(id: backupEntID, name: "Entertainment", iconName: "tv.fill", hexColor: "#E50914", isDefault: true),
+                CategoryDTO(id: backupCloudID, name: "cloud & tech", iconName: "cloud.fill", hexColor: "#5AC8FA", isDefault: true),
+                CategoryDTO(id: backupCustomCatID, name: "Gaming", iconName: "gamecontroller.fill", hexColor: "#AF52DE", isDefault: false)
+            ],
+            paymentMethods: [
+                PaymentMethodDTO(id: backupCardID, name: "Credit Card", lastFourDigits: "8888", iconName: "creditcard.fill", hexColor: "#007AFF", isDefault: true)
+            ],
+            payables: [
+                PayableDTO(
+                    id: UUID(),
+                    title: "Netflix",
+                    planDetails: "4K",
+                    amount: 19.99,
+                    currencyCode: "USD",
+                    billingCycleRaw: "Monthly",
+                    startDate: fixedDate,
+                    nextDueDate: fixedDate,
+                    endDate: nil,
+                    isRecurring: true,
+                    isPaused: false,
+                    isFinished: false,
+                    notes: "",
+                    websiteURLString: "https://netflix.com",
+                    iconName: "film.fill",
+                    customIconFileName: nil,
+                    brandColorsCSV: nil,
+                    hexColor: "#E50914",
+                    categoryId: backupEntID,
+                    paymentMethodId: backupCardID
+                )
+            ]
+        )
+
+        try BackupManager.restoreBackup(payload, modelContext: context)
+
+        let categoriesAfter = try context.fetch(FetchDescriptor<Payables.Category>())
+        let methodsAfter = try context.fetch(FetchDescriptor<PaymentMethod>())
+        let payablesAfter = try context.fetch(FetchDescriptor<Payable>())
+
+        // 9 seeded + 1 new custom ("Gaming") = 10; NO duplicates of Entertainment or Cloud & Tech
+        #expect(categoriesAfter.count == initialCategoryCount + 1)
+        #expect(categoriesAfter.filter { $0.name.lowercased() == "entertainment" }.count == 1)
+        #expect(categoriesAfter.filter { $0.name.lowercased() == "cloud & tech" }.count == 1)
+        #expect(methodsAfter.count == initialMethodCount)
+        #expect(payablesAfter.count == 1)
+        #expect(payablesAfter.first?.category?.name == "Entertainment")
+        #expect(payablesAfter.first?.paymentMethod?.name == "Credit Card")
+        #expect(payablesAfter.first?.paymentMethod?.lastFourDigits == "8888")
+    }
+
+    @Test @MainActor func androidBackupRestorePrunesUnusedSeededDefaultCategories() throws {
+        let schema = Schema([Payable.self, Payables.Category.self, PaymentMethod.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = container.mainContext
+
+        // Simulate fresh install seeding 9 iOS default categories
+        DataSeedHelper.seedDefaultCategoriesIfNeeded(modelContext: context)
+        #expect(try context.fetch(FetchDescriptor<Payables.Category>()).count == 9)
+
+        let androidJSON = """
+        {
+          "payables": [
+            {
+              "id": "pay-1",
+              "title": "Spotify",
+              "amount": "10.99",
+              "isRecurring": true,
+              "billingCycle": "Monthly",
+              "currency": "EUR",
+              "category": "Entertainment"
+            },
+            {
+              "id": "pay-2",
+              "title": "HelloFresh",
+              "amount": "49.99",
+              "isRecurring": true,
+              "billingCycle": "Weekly",
+              "currency": "EUR",
+              "category": "Food & Drink"
+            }
+          ],
+          "categories": [
+            { "id": "default_entertainment", "name": "Entertainment", "isDefault": true },
+            { "id": "default_food_drink", "name": "Food & Drink", "isDefault": true }
+          ],
+          "customPaymentMethods": []
+        }
+        """
+
+        _ = try BackupManager.restoreFromJSONData(Data(androidJSON.utf8), modelContext: context)
+
+        let categoriesAfter = try context.fetch(FetchDescriptor<Payables.Category>())
+        let names = Set(categoriesAfter.map(\.name))
+        #expect(categoriesAfter.count == 2)
+        #expect(names == Set(["Entertainment", "Food & Drink"]))
+    }
+
+    @Test @MainActor func deduplicateCategoriesMergesDuplicatesAndPreservesPayables() throws {
+        let schema = Schema([Payable.self, Payables.Category.self, PaymentMethod.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = container.mainContext
+
+        let catA = Payables.Category(name: "Entertainment", iconName: "film.fill", hexColor: "#FF2D55", isDefault: true)
+        let catB = Payables.Category(name: "entertainment", iconName: "tv.fill", hexColor: "#E50914", isDefault: false)
+        context.insert(catA)
+        context.insert(catB)
+
+        let p1 = Payable(title: "Netflix", amount: 15.99, category: catA)
+        let p2 = Payable(title: "Disney+", amount: 10.99, category: catB)
+        context.insert(p1)
+        context.insert(p2)
+        try context.save()
+
+        let removed = BackupManager.deduplicateCategories(in: context)
+        #expect(removed == 1)
+
+        let categories = try context.fetch(FetchDescriptor<Payables.Category>())
+        #expect(categories.count == 1)
+        let payables = try context.fetch(FetchDescriptor<Payable>())
+        #expect(payables.count == 2)
+        #expect(payables.allSatisfy { $0.category?.id == categories.first?.id })
+    }
+
     // MARK: - Spending Insights Tests
 
     private func utcCalendar() -> Calendar {

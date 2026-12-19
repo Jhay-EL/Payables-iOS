@@ -240,50 +240,174 @@ public struct BackupManager {
         )
     }
 
+    /// Merges any duplicate categories sharing the same case-insensitive name, preserving all payable links.
+    @discardableResult
+    public static func deduplicateCategories(in modelContext: ModelContext) -> Int {
+        let allCategories = (try? modelContext.fetch(FetchDescriptor<Category>())) ?? []
+        guard allCategories.count > 1 else { return 0 }
+
+        let allPayables = (try? modelContext.fetch(FetchDescriptor<Payable>())) ?? []
+        var payableCountByCategoryID: [UUID: Int] = [:]
+        for payable in allPayables {
+            if let catID = payable.category?.id {
+                payableCountByCategoryID[catID, default: 0] += 1
+            }
+        }
+
+        let grouped = Dictionary(grouping: allCategories) {
+            $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+
+        var removedCount = 0
+        for (key, group) in grouped where !key.isEmpty && group.count > 1 {
+            // Keep the category with the most payables (breaking ties by most recently created/restored, then non-default)
+            let sorted = group.sorted { lhs, rhs in
+                let lhsCount = payableCountByCategoryID[lhs.id, default: 0]
+                let rhsCount = payableCountByCategoryID[rhs.id, default: 0]
+                if lhsCount != rhsCount { return lhsCount > rhsCount }
+                if lhs.isDefault != rhs.isDefault { return !lhs.isDefault }
+                return lhs.createdAt < rhs.createdAt
+            }
+
+            guard let keeper = sorted.first else { continue }
+            let duplicates = sorted.dropFirst()
+            let duplicateIDs = Set(duplicates.map(\.id))
+
+            for payable in allPayables where payable.category.map({ duplicateIDs.contains($0.id) }) == true {
+                payable.category = keeper
+            }
+
+            for dup in duplicates {
+                modelContext.delete(dup)
+                removedCount += 1
+            }
+        }
+
+        if removedCount > 0 {
+            try? modelContext.save()
+        }
+        return removedCount
+    }
+
+    /// Merges any duplicate payment methods sharing the same case-insensitive name, preserving all payable links.
+    @discardableResult
+    public static func deduplicatePaymentMethods(in modelContext: ModelContext) -> Int {
+        let allMethods = (try? modelContext.fetch(FetchDescriptor<PaymentMethod>())) ?? []
+        guard allMethods.count > 1 else { return 0 }
+
+        let allPayables = (try? modelContext.fetch(FetchDescriptor<Payable>())) ?? []
+        var payableCountByMethodID: [UUID: Int] = [:]
+        for payable in allPayables {
+            if let methodID = payable.paymentMethod?.id {
+                payableCountByMethodID[methodID, default: 0] += 1
+            }
+        }
+
+        let grouped = Dictionary(grouping: allMethods) {
+            $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+
+        var removedCount = 0
+        for (key, group) in grouped where !key.isEmpty && group.count > 1 {
+            let sorted = group.sorted { lhs, rhs in
+                let lhsCount = payableCountByMethodID[lhs.id, default: 0]
+                let rhsCount = payableCountByMethodID[rhs.id, default: 0]
+                if lhsCount != rhsCount { return lhsCount > rhsCount }
+                if lhs.isDefault != rhs.isDefault { return !lhs.isDefault }
+                return lhs.createdAt < rhs.createdAt
+            }
+
+            guard let keeper = sorted.first else { continue }
+            let duplicates = sorted.dropFirst()
+            let duplicateIDs = Set(duplicates.map(\.id))
+
+            for payable in allPayables where payable.paymentMethod.map({ duplicateIDs.contains($0.id) }) == true {
+                payable.paymentMethod = keeper
+            }
+
+            for dup in duplicates {
+                modelContext.delete(dup)
+                removedCount += 1
+            }
+        }
+
+        if removedCount > 0 {
+            try? modelContext.save()
+        }
+        return removedCount
+    }
+
     /// Restores database models from a BackupPayload.
     public static func restoreBackup(_ payload: BackupPayload, modelContext: ModelContext) throws {
-        // Build map of existing categories to prevent duplicates
+        // Clean up any pre-existing duplicate categories or payment methods first
+        deduplicateCategories(in: modelContext)
+        deduplicatePaymentMethods(in: modelContext)
+
+        // Build maps of existing categories by both ID and case-insensitive name to prevent duplicates
         var categoryMap: [UUID: Category] = [:]
+        var categoryByLowerName: [String: Category] = [:]
         let existingCategories = (try? modelContext.fetch(FetchDescriptor<Category>())) ?? []
         for cat in existingCategories {
             categoryMap[cat.id] = cat
+            let key = cat.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !key.isEmpty {
+                categoryByLowerName[key] = cat
+            }
         }
 
         for catDTO in payload.categories {
-            if let existing = categoryMap[catDTO.id] {
-                existing.name = catDTO.name
+            let trimmedName = catDTO.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedName.isEmpty else { continue }
+            let lowerName = trimmedName.lowercased()
+
+            if let existing = categoryMap[catDTO.id] ?? categoryByLowerName[lowerName] {
+                existing.name = trimmedName
                 existing.iconName = catDTO.iconName
                 existing.hexColor = catDTO.hexColor
+                categoryMap[catDTO.id] = existing
+                categoryByLowerName[lowerName] = existing
             } else {
                 let newCat = Category(
                     id: catDTO.id,
-                    name: catDTO.name,
+                    name: trimmedName,
                     iconName: catDTO.iconName,
                     hexColor: catDTO.hexColor,
                     isDefault: catDTO.isDefault
                 )
                 modelContext.insert(newCat)
                 categoryMap[catDTO.id] = newCat
+                categoryByLowerName[lowerName] = newCat
             }
         }
 
-        // Build map of existing payment methods
+        // Build maps of existing payment methods by both ID and case-insensitive name
         var methodMap: [UUID: PaymentMethod] = [:]
+        var methodByLowerName: [String: PaymentMethod] = [:]
         let existingMethods = (try? modelContext.fetch(FetchDescriptor<PaymentMethod>())) ?? []
         for meth in existingMethods {
             methodMap[meth.id] = meth
+            let key = meth.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !key.isEmpty {
+                methodByLowerName[key] = meth
+            }
         }
 
         for methDTO in payload.paymentMethods {
-            if let existing = methodMap[methDTO.id] {
-                existing.name = methDTO.name
+            let trimmedName = methDTO.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedName.isEmpty else { continue }
+            let lowerName = trimmedName.lowercased()
+
+            if let existing = methodMap[methDTO.id] ?? methodByLowerName[lowerName] {
+                existing.name = trimmedName
                 existing.lastFourDigits = methDTO.lastFourDigits
                 existing.iconName = methDTO.iconName
                 existing.hexColor = methDTO.hexColor
+                methodMap[methDTO.id] = existing
+                methodByLowerName[lowerName] = existing
             } else {
                 let newMeth = PaymentMethod(
                     id: methDTO.id,
-                    name: methDTO.name,
+                    name: trimmedName,
                     lastFourDigits: methDTO.lastFourDigits,
                     iconName: methDTO.iconName,
                     hexColor: methDTO.hexColor,
@@ -291,6 +415,7 @@ public struct BackupManager {
                 )
                 modelContext.insert(newMeth)
                 methodMap[methDTO.id] = newMeth
+                methodByLowerName[lowerName] = newMeth
             }
         }
 
@@ -438,7 +563,10 @@ public struct BackupManager {
             }
         }
 
-        // 2. Index existing Categories & PaymentMethods
+        // 2. Clean up any pre-existing duplicates & index existing Categories & PaymentMethods
+        deduplicateCategories(in: modelContext)
+        deduplicatePaymentMethods(in: modelContext)
+
         var categoryByID: [UUID: Category] = [:]
         var categoryByLowerName: [String: Category] = [:]
         let existingCategories = (try? modelContext.fetch(FetchDescriptor<Category>())) ?? []
@@ -682,6 +810,18 @@ public struct BackupManager {
                 newPayable.finishedAt = finishedAt
                 modelContext.insert(newPayable)
                 payableByID[payUUID] = newPayable
+            }
+        }
+
+        // 4. Prune unused iOS-seeded default categories when the Android backup supplied its own categories
+        if !touchedCategoryIDs.isEmpty {
+            let allPayablesAfterRestore = (try? modelContext.fetch(FetchDescriptor<Payable>())) ?? []
+            let referencedCategoryIDs = Set(allPayablesAfterRestore.compactMap { $0.category?.id })
+            let allCategoriesAfterRestore = (try? modelContext.fetch(FetchDescriptor<Category>())) ?? []
+            for cat in allCategoriesAfterRestore {
+                if cat.isDefault && !touchedCategoryIDs.contains(cat.id) && !referencedCategoryIDs.contains(cat.id) {
+                    modelContext.delete(cat)
+                }
             }
         }
 
