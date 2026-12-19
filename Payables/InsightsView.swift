@@ -441,8 +441,11 @@ struct InsightsView: View {
             }
         }
         .task(id: defaultCurrency) {
-            if unconvertedCount > 0 {
-                await exchangeService.ensureRatesLoaded()
+            if unconvertedCount > 0 || exchangeService.cachedBaseCurrency != defaultCurrency {
+                await exchangeService.ensureRatesLoaded(
+                    mainCurrency: defaultCurrency,
+                    hasForeignPayables: unconvertedCount > 0
+                )
             }
         }
         .sensoryFeedback(.selection, trigger: avgCostTimeframe)
@@ -493,7 +496,7 @@ struct InsightsView: View {
             if unconvertedCount > 0 {
                 ToolbarItem(placement: .automatic) {
                     Button {
-                        Task { await exchangeService.refreshRates() }
+                        Task { await exchangeService.refreshRates(baseCurrency: defaultCurrency) }
                     } label: {
                         if exchangeService.isRefreshing {
                             ProgressView()
@@ -820,7 +823,7 @@ struct InsightsView: View {
             .nativeSeparatorAlignedToText()
 
             Button {
-                Task { await exchangeService.refreshRates() }
+                Task { await exchangeService.refreshRates(baseCurrency: defaultCurrency) }
             } label: {
                 Text(exchangeService.isRefreshing ? "Refreshing…" : "Retry")
                     .font(.caption.weight(.semibold))

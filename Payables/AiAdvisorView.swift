@@ -17,6 +17,7 @@ struct AiAdvisorView: View {
     var embedInNavigationStack: Bool = true
 
     @State private var advisorService = AiSavingsAdvisorService.shared
+    @State private var exchangeService = CurrencyExchangeService.shared
     @State private var report: AiAdvisorReport?
     @State private var isAnalyzing = false
     @State private var showingSimulator = false
@@ -33,8 +34,8 @@ struct AiAdvisorView: View {
         allPayables
             .filter { $0.isActive }
             .sorted {
-                $0.convertedMonthlyEquivalent(targetCurrency: defaultCurrency) >
-                    $1.convertedMonthlyEquivalent(targetCurrency: defaultCurrency)
+                ($0.convertedMonthlyEquivalentIfAvailable(targetCurrency: defaultCurrency, rateTable: exchangeService.rateTable) ?? 0) >
+                    ($1.convertedMonthlyEquivalentIfAvailable(targetCurrency: defaultCurrency, rateTable: exchangeService.rateTable) ?? 0)
             }
     }
 
@@ -42,7 +43,8 @@ struct AiAdvisorView: View {
         AiSavingsAdvisorService.calculateWhatIfSavings(
             activePayables: activePayables,
             selectedIDs: simulatedCancelIDs,
-            mainCurrency: defaultCurrency
+            mainCurrency: defaultCurrency,
+            rateTable: exchangeService.rateTable
         )
     }
 
@@ -60,7 +62,8 @@ struct AiAdvisorView: View {
             WhatIfSimulatorSheet(
                 activePayables: activePayables,
                 selectedIDs: $simulatedCancelIDs,
-                defaultCurrency: defaultCurrency
+                defaultCurrency: defaultCurrency,
+                rateTable: exchangeService.rateTable
             )
             .macOSSheetFrame(minWidth: 520, idealWidth: 560, minHeight: 460, idealHeight: 540)
         }
@@ -592,7 +595,11 @@ struct AiAdvisorView: View {
         guard !isAnalyzing, !activePayables.isEmpty else { return }
         isAnalyzing = true
         defer { isAnalyzing = false }
-        report = await advisorService.generateReport(activePayables: activePayables, mainCurrency: defaultCurrency)
+        report = await advisorService.generateReport(
+            activePayables: activePayables,
+            mainCurrency: defaultCurrency,
+            rateTable: exchangeService.rateTable
+        )
     }
 
     private func submitQuestion() async {
@@ -601,7 +608,12 @@ struct AiAdvisorView: View {
         questionText = ""
         isAsking = true
         defer { isAsking = false }
-        let response = await advisorService.answerQuestion(trimmed, activePayables: activePayables, mainCurrency: defaultCurrency)
+        let response = await advisorService.answerQuestion(
+            trimmed,
+            activePayables: activePayables,
+            mainCurrency: defaultCurrency,
+            rateTable: exchangeService.rateTable
+        )
         withAnimation {
             qaHistory.insert(response, at: 0)
         }
@@ -616,12 +628,14 @@ private struct WhatIfSimulatorSheet: View {
     let activePayables: [Payable]
     @Binding var selectedIDs: Set<UUID>
     let defaultCurrency: String
+    let rateTable: CachedExchangeRateTable?
 
     private var result: WhatIfSavingsResult {
         AiSavingsAdvisorService.calculateWhatIfSavings(
             activePayables: activePayables,
             selectedIDs: selectedIDs,
-            mainCurrency: defaultCurrency
+            mainCurrency: defaultCurrency,
+            rateTable: rateTable
         )
     }
 
@@ -689,9 +703,15 @@ private struct WhatIfSimulatorSheet: View {
 
                                 Spacer()
 
-                                Text(payable.convertedMonthlyEquivalent(targetCurrency: defaultCurrency).formatted(.currency(code: defaultCurrency)) + "/mo")
-                                    .appAmountFont(.subheadline, weight: .semibold)
-                                    .foregroundStyle(isSelected ? .green : .primary)
+                                if let monthly = payable.convertedMonthlyEquivalentIfAvailable(targetCurrency: defaultCurrency, rateTable: rateTable) {
+                                    Text(monthly.formatted(.currency(code: defaultCurrency)) + "/mo")
+                                        .appAmountFont(.subheadline, weight: .semibold)
+                                        .foregroundStyle(isSelected ? .green : .primary)
+                                } else {
+                                    Text(payable.monthlyEquivalentAmount.formatted(.currency(code: payable.currencyCode)) + "/mo")
+                                        .appAmountFont(.subheadline, weight: .semibold)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                         .buttonStyle(.plain)

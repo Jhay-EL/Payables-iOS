@@ -30,6 +30,7 @@ struct AddEditPayableSheet: View {
     @AppStorage("defaultCurrency") private var defaultCurrency = "USD"
     @AppStorage("notificationsEnabled") private var notificationsEnabled = true
     @AppStorage("reminderDaysBefore") private var reminderDaysBefore = 1
+    @State private var exchangeService = CurrencyExchangeService.shared
 
     var payableToEdit: Payable?
     var initialCategory: Category? = nil
@@ -206,6 +207,7 @@ struct AddEditPayableSheet: View {
                     amount: parsedAmount,
                     currencyCode: currencyCode,
                     defaultCurrency: defaultCurrency,
+                    rateTable: exchangeService.rateTable,
                     iconName: selectedIcon,
                     customIconFileName: customIconFileName,
                     billingCycleLabel: isRecurring ? billingCycle.displayName : "One-time",
@@ -251,9 +253,22 @@ struct AddEditPayableSheet: View {
                             ForEach(currencies) { option in
                                 Text("\(option.code) (\(option.symbol))").tag(option.code)
                             }
+                            if !CurrencyOption.isSupported(currencyCode) {
+                                Text(currencyCode).tag(currencyCode)
+                            }
                         }
                         .pickerStyle(.menu)
                         .labelsHidden()
+                        .onChange(of: currencyCode) { _, newCode in
+                            if newCode.uppercased() != defaultCurrency.uppercased() {
+                                Task {
+                                    await exchangeService.ensureRatesLoaded(
+                                        mainCurrency: defaultCurrency,
+                                        hasForeignPayables: true
+                                    )
+                                }
+                            }
+                        }
                     }
                     if let amountError {
                         Text(amountError)
@@ -903,19 +918,29 @@ private struct PayableLivePreviewCard: View {
     let amount: Decimal
     let currencyCode: String
     let defaultCurrency: String
+    let rateTable: CachedExchangeRateTable?
     let iconName: String
     let customIconFileName: String?
     let billingCycleLabel: String
     let backgroundColor: Color
 
     private var hasDifferentCurrency: Bool {
-        currencyCode != defaultCurrency
+        currencyCode.uppercased() != defaultCurrency.uppercased()
+    }
+
+    private var convertedAmount: Decimal? {
+        guard hasDifferentCurrency else { return nil }
+        return CurrencyConverter.convertDecimalIfAvailable(
+            amount: amount,
+            from: currencyCode,
+            to: defaultCurrency,
+            rateTable: rateTable
+        )
     }
 
     private var formattedPrimaryAmount: String {
-        if hasDifferentCurrency {
-            let converted = CurrencyConverter.convert(amount: amount, from: currencyCode, to: defaultCurrency)
-            return converted.formatted(.currency(code: defaultCurrency))
+        if let convertedAmount {
+            return convertedAmount.formatted(.currency(code: defaultCurrency))
         }
         return amount.formatted(.currency(code: currencyCode))
     }
@@ -953,7 +978,7 @@ private struct PayableLivePreviewCard: View {
                     .monospacedDigit()
                     .foregroundStyle(.primary)
 
-                if hasDifferentCurrency {
+                if convertedAmount != nil {
                     Text(formattedOriginalAmount)
                         .font(.caption)
                         .monospacedDigit()

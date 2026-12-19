@@ -150,11 +150,15 @@ final class AiSavingsAdvisorService {
 
     // MARK: - Report Generation
 
-    func generateReport(activePayables: [Payable], mainCurrency: String) async -> AiAdvisorReport {
+    func generateReport(
+        activePayables: [Payable],
+        mainCurrency: String,
+        rateTable: CachedExchangeRateTable? = nil
+    ) async -> AiAdvisorReport {
         // Compute deterministic flags (overlaps & high-cost items) first so savings math is always exact
-        let flags = computeDeterministicFlags(activePayables: activePayables, mainCurrency: mainCurrency)
+        let flags = computeDeterministicFlags(activePayables: activePayables, mainCurrency: mainCurrency, rateTable: rateTable)
         let totalMonthly = activePayables.reduce(Decimal(0)) {
-            $0 + $1.convertedMonthlyEquivalent(targetCurrency: mainCurrency)
+            $0 + ($1.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0)
         }
         let totalMonthlyDouble = (totalMonthly as NSDecimalNumber).doubleValue
         let potentialMonthly = flags.reduce(0.0) { $0 + $1.monthlySavings }
@@ -165,7 +169,7 @@ final class AiSavingsAdvisorService {
            case .available = SystemLanguageModel.default.availability {
             do {
                 let summaryLines = activePayables.prefix(15).map { payable -> String in
-                    let monthly = payable.convertedMonthlyEquivalent(targetCurrency: mainCurrency)
+                    let monthly = payable.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0
                     let cat = payable.category?.name ?? "Uncategorized"
                     return "- \(payable.title): \(monthly.formatted(.currency(code: mainCurrency)))/mo (\(payable.billingCycle.displayName), \(cat))"
                 }.joined(separator: "\n")
@@ -197,7 +201,7 @@ final class AiSavingsAdvisorService {
                     executiveSummary: generated.executiveSummary,
                     spendingVerdict: generated.spendingVerdict,
                     flaggedSubscriptions: flags,
-                    savingTips: tips.isEmpty ? buildHeuristicTips(activePayables: activePayables, mainCurrency: mainCurrency) : tips,
+                    savingTips: tips.isEmpty ? buildHeuristicTips(activePayables: activePayables, mainCurrency: mainCurrency, rateTable: rateTable) : tips,
                     potentialMonthlySavings: potentialMonthly,
                     potentialYearlySavings: potentialYearly
                 )
@@ -238,7 +242,7 @@ final class AiSavingsAdvisorService {
             executiveSummary: executiveSummary,
             spendingVerdict: verdict,
             flaggedSubscriptions: flags,
-            savingTips: buildHeuristicTips(activePayables: activePayables, mainCurrency: mainCurrency),
+            savingTips: buildHeuristicTips(activePayables: activePayables, mainCurrency: mainCurrency, rateTable: rateTable),
             potentialMonthlySavings: potentialMonthly,
             potentialYearlySavings: potentialYearly
         )
@@ -248,9 +252,14 @@ final class AiSavingsAdvisorService {
 
     // MARK: - Ask AI Q&A
 
-    func answerQuestion(_ question: String, activePayables: [Payable], mainCurrency: String) async -> AiQuestionAnswer {
+    func answerQuestion(
+        _ question: String,
+        activePayables: [Payable],
+        mainCurrency: String,
+        rateTable: CachedExchangeRateTable? = nil
+    ) async -> AiQuestionAnswer {
         let totalMonthly = activePayables.reduce(Decimal(0)) {
-            $0 + $1.convertedMonthlyEquivalent(targetCurrency: mainCurrency)
+            $0 + ($1.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0)
         }
 
         #if canImport(FoundationModels)
@@ -258,7 +267,7 @@ final class AiSavingsAdvisorService {
            case .available = SystemLanguageModel.default.availability {
             do {
                 let contextLines = activePayables.prefix(15).map { payable -> String in
-                    let monthly = payable.convertedMonthlyEquivalent(targetCurrency: mainCurrency)
+                    let monthly = payable.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0
                     return "- \(payable.title): \(monthly.formatted(.currency(code: mainCurrency)))/mo, \(payable.billingCycle.displayName), due \(payable.relativeDueDateString), category: \(payable.category?.name ?? "None")"
                 }.joined(separator: "\n")
 
@@ -292,10 +301,11 @@ final class AiSavingsAdvisorService {
             answer = "You don't have any active payables yet. Add subscriptions or bills to get personalized spending answers."
         } else if q.contains("expensive") || q.contains("highest") || q.contains("most") {
             let sorted = activePayables.sorted {
-                $0.convertedMonthlyEquivalent(targetCurrency: mainCurrency) > $1.convertedMonthlyEquivalent(targetCurrency: mainCurrency)
+                ($0.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0) >
+                    ($1.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0)
             }
             let top = sorted.prefix(3).map {
-                "\($0.title) (\($0.convertedMonthlyEquivalent(targetCurrency: mainCurrency).formatted(.currency(code: mainCurrency)))/mo)"
+                "\($0.title) (\(($0.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0).formatted(.currency(code: mainCurrency)))/mo)"
             }.joined(separator: ", ")
             answer = "Your highest monthly commitments are: \(top)."
         } else if q.contains("year") || q.contains("annual") {
@@ -303,10 +313,11 @@ final class AiSavingsAdvisorService {
             answer = "At your current pace, your \(activePayables.count) active payables total \(yearly) per year (\(totalMonthly.formatted(.currency(code: mainCurrency)))/month)."
         } else if q.contains("save") || q.contains("cut") || q.contains("cancel") {
             let sorted = activePayables.sorted {
-                $0.convertedMonthlyEquivalent(targetCurrency: mainCurrency) > $1.convertedMonthlyEquivalent(targetCurrency: mainCurrency)
+                ($0.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0) >
+                    ($1.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0)
             }
             if let biggest = sorted.first {
-                let annual = (biggest.convertedMonthlyEquivalent(targetCurrency: mainCurrency) * 12).formatted(.currency(code: mainCurrency))
+                let annual = ((biggest.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0) * 12).formatted(.currency(code: mainCurrency))
                 answer = "Cancelling or downgrading \(biggest.title) alone would save \(annual)/year. Try the What-If Simulator below to test combinations."
             } else {
                 answer = "Use the What-If Simulator below to see how much you can save by cancelling or pausing subscriptions."
@@ -325,14 +336,17 @@ final class AiSavingsAdvisorService {
     static func calculateWhatIfSavings(
         activePayables: [Payable],
         selectedIDs: Set<UUID>,
-        mainCurrency: String
+        mainCurrency: String,
+        rateTable: CachedExchangeRateTable? = nil
     ) -> WhatIfSavingsResult {
         let currentMonthly = activePayables.reduce(Decimal(0)) {
-            $0 + $1.convertedMonthlyEquivalent(targetCurrency: mainCurrency)
+            $0 + ($1.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0)
         }
         let savedMonthly = activePayables
             .filter { selectedIDs.contains($0.id) }
-            .reduce(Decimal(0)) { $0 + $1.convertedMonthlyEquivalent(targetCurrency: mainCurrency) }
+            .reduce(Decimal(0)) {
+                $0 + ($1.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0)
+            }
         let projectedMonthly = max(Decimal(0), currentMonthly - savedMonthly)
         let currentDouble = (currentMonthly as NSDecimalNumber).doubleValue
         let savedDouble = (savedMonthly as NSDecimalNumber).doubleValue
@@ -350,13 +364,17 @@ final class AiSavingsAdvisorService {
 
     // MARK: - Heuristic Flagging & Tips
 
-    private func computeDeterministicFlags(activePayables: [Payable], mainCurrency: String) -> [AiSubscriptionFlag] {
+    private func computeDeterministicFlags(
+        activePayables: [Payable],
+        mainCurrency: String,
+        rateTable: CachedExchangeRateTable? = nil
+    ) -> [AiSubscriptionFlag] {
         guard !activePayables.isEmpty else { return [] }
         var flags: [AiSubscriptionFlag] = []
         var flaggedIDs = Set<UUID>()
 
         let totalMonthly = activePayables.reduce(Decimal(0)) {
-            $0 + $1.convertedMonthlyEquivalent(targetCurrency: mainCurrency)
+            $0 + ($1.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0)
         }
         let totalDouble = (totalMonthly as NSDecimalNumber).doubleValue
 
@@ -364,10 +382,11 @@ final class AiSavingsAdvisorService {
         let grouped = Dictionary(grouping: activePayables) { $0.category?.name ?? "" }
         for (catName, items) in grouped where !catName.isEmpty && items.count >= 2 {
             let sorted = items.sorted {
-                $0.convertedMonthlyEquivalent(targetCurrency: mainCurrency) > $1.convertedMonthlyEquivalent(targetCurrency: mainCurrency)
+                ($0.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0) >
+                    ($1.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0)
             }
             if let candidate = sorted.last {
-                let monthly = (candidate.convertedMonthlyEquivalent(targetCurrency: mainCurrency) as NSDecimalNumber).doubleValue
+                let monthly = ((candidate.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0) as NSDecimalNumber).doubleValue
                 if monthly > 0 && !flaggedIDs.contains(candidate.id) {
                     flaggedIDs.insert(candidate.id)
                     flags.append(AiSubscriptionFlag(
@@ -384,7 +403,7 @@ final class AiSavingsAdvisorService {
 
         // 2. High-Cost Commitment (> 30% of total monthly spend and >= 20/mo)
         for payable in activePayables where !flaggedIDs.contains(payable.id) {
-            let monthly = (payable.convertedMonthlyEquivalent(targetCurrency: mainCurrency) as NSDecimalNumber).doubleValue
+            let monthly = ((payable.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0) as NSDecimalNumber).doubleValue
             if totalDouble > 0 && (monthly / totalDouble) >= 0.30 && monthly >= 20 {
                 flaggedIDs.insert(payable.id)
                 let pct = Int((monthly / totalDouble) * 100)
@@ -402,13 +421,17 @@ final class AiSavingsAdvisorService {
         return Array(flags.prefix(5))
     }
 
-    private func buildHeuristicTips(activePayables: [Payable], mainCurrency: String) -> [AiSavingTip] {
+    private func buildHeuristicTips(
+        activePayables: [Payable],
+        mainCurrency: String,
+        rateTable: CachedExchangeRateTable? = nil
+    ) -> [AiSavingTip] {
         var tips: [AiSavingTip] = []
 
         let monthlyItems = activePayables.filter { $0.billingCycle == .monthly && $0.isRecurring }
         if !monthlyItems.isEmpty {
             let monthlySum = monthlyItems.reduce(Decimal(0)) {
-                $0 + $1.convertedMonthlyEquivalent(targetCurrency: mainCurrency)
+                $0 + ($1.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0)
             }
             let estSwitchSavings = ((monthlySum as NSDecimalNumber).doubleValue) * 0.15
             tips.append(AiSavingTip(
@@ -419,10 +442,11 @@ final class AiSavingsAdvisorService {
         }
 
         let pausedCandidate = activePayables.max {
-            $0.convertedMonthlyEquivalent(targetCurrency: mainCurrency) < $1.convertedMonthlyEquivalent(targetCurrency: mainCurrency)
+            ($0.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0) <
+                ($1.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0)
         }
         if let top = pausedCandidate {
-            let monthly = (top.convertedMonthlyEquivalent(targetCurrency: mainCurrency) as NSDecimalNumber).doubleValue
+            let monthly = ((top.convertedMonthlyEquivalentIfAvailable(targetCurrency: mainCurrency, rateTable: rateTable) ?? 0) as NSDecimalNumber).doubleValue
             tips.append(AiSavingTip(
                 title: "Audit Your Top Expense",
                 detail: "\(top.title) is your largest recurring commitment. Check for lower tiers, family sharing, or promotional retention rates.",

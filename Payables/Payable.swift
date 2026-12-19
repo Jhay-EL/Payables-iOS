@@ -141,14 +141,48 @@ final class Payable {
     }
 
     /// Converts monthly equivalent into user's primary/target currency.
-    func convertedMonthlyEquivalent(targetCurrency: String) -> Decimal {
-        CurrencyConverter.convert(amount: monthlyEquivalentAmount, from: currencyCode, to: targetCurrency)
+    func convertedMonthlyEquivalent(
+        targetCurrency: String,
+        rateTable: CachedExchangeRateTable? = nil
+    ) -> Decimal {
+        CurrencyConverter.convert(
+            amount: monthlyEquivalentAmount,
+            from: currencyCode,
+            to: targetCurrency,
+            rateTable: rateTable
+        )
     }
 
-    /// Returns converted amount string if the payable currency differs from target currency.
-    func convertedAmountString(targetCurrency: String) -> String? {
-        guard currencyCode != targetCurrency else { return nil }
-        let converted = CurrencyConverter.convert(amount: amount, from: currencyCode, to: targetCurrency)
+    /// Converts monthly equivalent into target currency, returning `nil` when no rate is available.
+    func convertedMonthlyEquivalentIfAvailable(
+        targetCurrency: String,
+        rateTable: CachedExchangeRateTable? = nil
+    ) -> Decimal? {
+        CurrencyConverter.convertDecimalIfAvailable(
+            amount: monthlyEquivalentAmount,
+            from: currencyCode,
+            to: targetCurrency,
+            rateTable: rateTable
+        )
+    }
+
+    /// Returns converted amount string if the payable currency differs from target currency and a rate exists.
+    func convertedAmountString(
+        targetCurrency: String,
+        rateTable: CachedExchangeRateTable? = nil
+    ) -> String? {
+        guard currencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() !=
+              targetCurrency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() else {
+            return nil
+        }
+        guard let converted = CurrencyConverter.convertDecimalIfAvailable(
+            amount: amount,
+            from: currencyCode,
+            to: targetCurrency,
+            rateTable: rateTable
+        ) else {
+            return nil
+        }
         return "≈ \(converted.formatted(.currency(code: targetCurrency)))"
     }
 

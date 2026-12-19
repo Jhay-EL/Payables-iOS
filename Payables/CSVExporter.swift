@@ -87,7 +87,7 @@ struct CSVExporter {
                 status,
                 escapeCSV(payable.category?.name ?? "None"),
                 escapeCSV(payable.paymentMethod?.displayTitle ?? "None"),
-                "\(payable.convertedMonthlyEquivalent(targetCurrency: "USD"))",
+                "\(payable.convertedMonthlyEquivalent(targetCurrency: "USD", rateTable: CurrencyExchangeService.loadCachedRateTable()))",
                 escapeCSV(payable.websiteURLString),
                 escapeCSV(payable.notes)
             ]

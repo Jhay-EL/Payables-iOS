@@ -126,6 +126,12 @@ struct DashboardView: View {
                 }
             }
         }
+        .task(id: "\(defaultCurrency)-\(activePayables.contains { $0.currencyCode.uppercased() != defaultCurrency.uppercased() })") {
+            let hasForeign = activePayables.contains { $0.currencyCode.uppercased() != defaultCurrency.uppercased() }
+            if hasForeign {
+                await exchangeService.ensureRatesLoaded(mainCurrency: defaultCurrency, hasForeignPayables: true)
+            }
+        }
         .sheet(isPresented: $showingAddPayableSheet) {
             NavigationStack {
                 AddEditPayableSheet()
@@ -281,11 +287,15 @@ struct DashboardView: View {
 
     #if os(macOS)
     private var macThisWeekTotal: Decimal {
-        payablesDueThisWeek.reduce(Decimal(0)) { $0 + $1.convertedAmount(targetCurrency: defaultCurrency) }
+        payablesDueThisWeek.reduce(Decimal(0)) {
+            $0 + ($1.convertedAmountIfAvailable(targetCurrency: defaultCurrency, rateTable: exchangeService.rateTable) ?? 0)
+        }
     }
 
     private var macThisMonthTotal: Decimal {
-        payablesDueThisMonth.reduce(Decimal(0)) { $0 + $1.convertedAmount(targetCurrency: defaultCurrency) }
+        payablesDueThisMonth.reduce(Decimal(0)) {
+            $0 + ($1.convertedAmountIfAvailable(targetCurrency: defaultCurrency, rateTable: exchangeService.rateTable) ?? 0)
+        }
     }
 
     private var macOSDashboardContent: some View {
@@ -386,7 +396,8 @@ struct DashboardView: View {
                                 ForEach(upcomingPayments) { payable in
                                     UpcomingPaymentCardView(
                                         payable: payable,
-                                        defaultCurrency: defaultCurrency
+                                        defaultCurrency: defaultCurrency,
+                                        rateTable: exchangeService.rateTable
                                     ) {
                                         selectedPayableForDetail = payable
                                     }
@@ -754,7 +765,8 @@ struct DashboardView: View {
                         ForEach(upcomingPayments) { payable in
                             UpcomingPaymentCardView(
                                 payable: payable,
-                                defaultCurrency: defaultCurrency
+                                defaultCurrency: defaultCurrency,
+                                rateTable: exchangeService.rateTable
                             ) {
                                 selectedPayableForDetail = payable
                             }
@@ -1053,6 +1065,7 @@ private struct UpcomingPaymentCardView: View {
 
     let payable: Payable
     let defaultCurrency: String
+    let rateTable: CachedExchangeRateTable?
     let onTap: () -> Void
 
     private var dayString: String {
@@ -1064,8 +1077,8 @@ private struct UpcomingPaymentCardView: View {
     }
 
     private var displayPrice: String {
-        if payable.currencyCode != defaultCurrency {
-            let converted = payable.convertedAmount(targetCurrency: defaultCurrency)
+        if payable.currencyCode.uppercased() != defaultCurrency.uppercased(),
+           let converted = payable.convertedAmountIfAvailable(targetCurrency: defaultCurrency, rateTable: rateTable) {
             return converted.formatted(.currency(code: defaultCurrency))
         }
         return payable.formattedAmount

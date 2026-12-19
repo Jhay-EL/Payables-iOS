@@ -10,6 +10,7 @@
 import Foundation
 import Observation
 import SwiftData
+import CoreData
 import UserNotifications
 #if canImport(FoundationModels)
 import FoundationModels
@@ -76,6 +77,7 @@ final class AiSummaryNotificationService {
     private let center = UNUserNotificationCenter.current()
     private weak var observedContainer: ModelContainer?
     private var didSaveObserver: NSObjectProtocol?
+    private var remoteChangeObserver: NSObjectProtocol?
     private var debounceTask: Task<Void, Never>?
     private var isBackgroundTaskRegistered = false
 
@@ -99,6 +101,9 @@ final class AiSummaryNotificationService {
             if let existing = didSaveObserver {
                 NotificationCenter.default.removeObserver(existing)
             }
+            if let existing = remoteChangeObserver {
+                NotificationCenter.default.removeObserver(existing)
+            }
             didSaveObserver = NotificationCenter.default.addObserver(
                 forName: ModelContext.didSave,
                 object: nil,
@@ -106,6 +111,15 @@ final class AiSummaryNotificationService {
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.scheduleRefreshIfEnabled()
+                }
+            }
+            remoteChangeObserver = NotificationCenter.default.addObserver(
+                forName: .NSPersistentStoreRemoteChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.scheduleRefreshIfEnabled(delayMilliseconds: 700)
                 }
             }
         }
@@ -238,6 +252,7 @@ final class AiSummaryNotificationService {
         var weeklyIndex = 0
         var monthlyIndex = 0
 
+        let cachedRateTable = CurrencyExchangeService.loadCachedRateTable()
         for slot in slots {
             let stats = Self.computePeriodStats(
                 payables: payables,
@@ -245,7 +260,8 @@ final class AiSummaryNotificationService {
                 periodEnd: slot.periodEnd,
                 mainCurrency: mainCurrency,
                 periodLabel: slot.kind.periodLabel,
-                calendar: calendar
+                calendar: calendar,
+                rateTable: cachedRateTable
             )
 
             // Use Apple Intelligence for the immediate upcoming period and fast deterministic copy for further-out slots
@@ -438,7 +454,8 @@ final class AiSummaryNotificationService {
         periodEnd: Date,
         mainCurrency: String,
         periodLabel: String,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        rateTable: CachedExchangeRateTable? = nil
     ) -> AiPeriodSummaryStats {
         let startDay = calendar.startOfDay(for: periodStart)
         let endDay = calendar.startOfDay(for: periodEnd)
@@ -455,11 +472,12 @@ final class AiSummaryNotificationService {
         for payable in payables {
             if payable.isPaused { continue }
 
-            let convertedAmount = CurrencyConverter.convert(
+            let convertedAmount = CurrencyConverter.convertDecimalIfAvailable(
                 amount: payable.amount,
                 from: payable.currencyCode,
-                to: mainCurrency
-            )
+                to: mainCurrency,
+                rateTable: rateTable
+            ) ?? 0
             let endDateDay = payable.endDate.map { calendar.startOfDay(for: $0) }
 
             if payable.isFinished {

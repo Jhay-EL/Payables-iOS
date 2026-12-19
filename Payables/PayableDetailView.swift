@@ -20,6 +20,8 @@ struct PayableDetailView: View {
 
     @AppStorage("notificationsEnabled") private var notificationsEnabled = true
     @AppStorage("reminderDaysBefore") private var reminderDaysBefore = 1
+    @AppStorage("defaultCurrency") private var defaultCurrency = "USD"
+    @State private var exchangeService = CurrencyExchangeService.shared
 
     @Bindable var payable: Payable
     var presentationStyle: PresentationStyle = .page
@@ -36,6 +38,51 @@ struct PayableDetailView: View {
 
     private var trimmedNotes: String {
         payable.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var hasDifferentDefaultCurrency: Bool {
+        payable.currencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() !=
+            defaultCurrency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    }
+
+    private var convertedDetailAmountText: String? {
+        guard hasDifferentDefaultCurrency,
+              let converted = payable.convertedAmountIfAvailable(
+                  targetCurrency: defaultCurrency,
+                  rateTable: exchangeService.rateTable
+              ) else {
+            return nil
+        }
+        return converted.formatted(.currency(code: defaultCurrency))
+    }
+
+    private var exchangeRateLabelText: String? {
+        guard hasDifferentDefaultCurrency else { return nil }
+        let amountDouble = NSDecimalNumber(decimal: payable.amount).doubleValue
+        if let live = exchangeService.resolveConversion(
+            amount: amountDouble,
+            from: payable.currencyCode,
+            to: defaultCurrency
+        ) {
+            return CurrencyConverter.formatExchangeRate(
+                payableCurrency: payable.currencyCode,
+                mainCurrency: defaultCurrency,
+                displayRate: live.displayRate
+            )
+        }
+        if let fallback = CurrencyConverter.convertIfAvailable(
+            amount: 1.0,
+            from: payable.currencyCode,
+            to: defaultCurrency,
+            rateTable: exchangeService.rateTable
+        ) {
+            return CurrencyConverter.formatExchangeRate(
+                payableCurrency: payable.currencyCode,
+                mainCurrency: defaultCurrency,
+                displayRate: fallback
+            )
+        }
+        return nil
     }
 
     private var statusInfo: (text: String, icon: String, color: Color) {
@@ -60,6 +107,11 @@ struct PayableDetailView: View {
         }
         .sensoryFeedback(.success, trigger: paymentTrigger)
         .sensoryFeedback(.selection, trigger: statusTrigger)
+        .task(id: "\(payable.currencyCode)-\(defaultCurrency)") {
+            if payable.currencyCode.uppercased() != defaultCurrency.uppercased() {
+                await exchangeService.ensureRatesLoaded(mainCurrency: defaultCurrency, hasForeignPayables: true)
+            }
+        }
         .sheet(isPresented: $showingEditSheet) {
             NavigationStack {
                 AddEditPayableSheet(payableToEdit: payable)
@@ -478,6 +530,19 @@ struct PayableDetailView: View {
             macOSKeyValueRow("End Date", value: endDate.formatted(date: .long, time: .omitted))
         }
 
+        if hasDifferentDefaultCurrency {
+            Divider()
+            macOSKeyValueRow(
+                "In \(defaultCurrency.uppercased())",
+                value: convertedDetailAmountText ?? "Rate unavailable",
+                monospaced: convertedDetailAmountText != nil
+            )
+            if let exchangeRateLabelText {
+                Divider()
+                macOSKeyValueRow("Exchange Rate", value: exchangeRateLabelText, monospaced: true)
+            }
+        }
+
         if payable.isRecurring {
             Divider()
             macOSKeyValueRow(
@@ -777,6 +842,22 @@ struct PayableDetailView: View {
 
             if let endDate = payable.endDate {
                 LabeledContent("End Date", value: endDate.formatted(date: .long, time: .omitted))
+            }
+
+            if hasDifferentDefaultCurrency {
+                LabeledContent("In \(defaultCurrency.uppercased())") {
+                    Text(convertedDetailAmountText ?? "Rate unavailable")
+                        .appAmountFont(.body, weight: .regular)
+                        .foregroundStyle(convertedDetailAmountText != nil ? .primary : .secondary)
+                }
+
+                if let exchangeRateLabelText {
+                    LabeledContent("Exchange Rate") {
+                        Text(exchangeRateLabelText)
+                            .appAmountFont(.footnote, weight: .regular)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
 
             if payable.isRecurring {

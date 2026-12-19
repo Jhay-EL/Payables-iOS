@@ -117,8 +117,29 @@ extension Payable {
     }
 
     /// Converts the raw bill amount into the target currency.
-    func convertedAmount(targetCurrency: String) -> Decimal {
-        CurrencyConverter.convert(amount: amount, from: currencyCode, to: targetCurrency)
+    func convertedAmount(
+        targetCurrency: String,
+        rateTable: CachedExchangeRateTable? = nil
+    ) -> Decimal {
+        CurrencyConverter.convert(
+            amount: amount,
+            from: currencyCode,
+            to: targetCurrency,
+            rateTable: rateTable
+        )
+    }
+
+    /// Converts the raw bill amount into the target currency, returning `nil` when no rate is available.
+    func convertedAmountIfAvailable(
+        targetCurrency: String,
+        rateTable: CachedExchangeRateTable? = nil
+    ) -> Decimal? {
+        CurrencyConverter.convertDecimalIfAvailable(
+            amount: amount,
+            from: currencyCode,
+            to: targetCurrency,
+            rateTable: rateTable
+        )
     }
 
     /// Previews what the next due date will be if marked as paid (returns nil if this payment finishes the payable).

@@ -372,7 +372,7 @@ struct WidgetSettingsView: View {
                 customTextPickerColor = WidgetColorHelper.color(fromHex: textHex)
             }
             Task {
-                await exchangeService.ensureRatesLoaded()
+                await exchangeService.ensureRatesLoaded(mainCurrency: defaultCurrency, hasForeignPayables: true)
             }
         }
         .onChange(of: selectedPhotoItem) { _, newItem in

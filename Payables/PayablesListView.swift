@@ -15,6 +15,7 @@ struct PayablesListView: View {
     @AppStorage("defaultCurrency") private var defaultCurrency = "USD"
     @AppStorage("reminderDaysBefore") private var reminderDaysBefore = 1
     @AppStorage("notificationsEnabled") private var notificationsEnabled = true
+    @State private var exchangeService = CurrencyExchangeService.shared
 
     @Query(sort: \Payable.nextDueDate) private var allPayables: [Payable]
     @Query(sort: \Category.name) private var categories: [Category]
@@ -115,7 +116,9 @@ struct PayablesListView: View {
             case .name:
                 ascendingResult = lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
             case .amount:
-                ascendingResult = lhs.convertedAmount(targetCurrency: defaultCurrency) < rhs.convertedAmount(targetCurrency: defaultCurrency)
+                let lhsVal = lhs.convertedAmountIfAvailable(targetCurrency: defaultCurrency, rateTable: exchangeService.rateTable) ?? lhs.amount
+                let rhsVal = rhs.convertedAmountIfAvailable(targetCurrency: defaultCurrency, rateTable: exchangeService.rateTable) ?? rhs.amount
+                ascendingResult = lhsVal < rhsVal
             case .dueDate:
                 if filter.isFinishedList {
                     ascendingResult = (lhs.finishedAt ?? lhs.createdAt) > (rhs.finishedAt ?? rhs.createdAt)
@@ -133,14 +136,22 @@ struct PayablesListView: View {
         return list
     }
 
-    /// Total displayed amount in the user's default currency.
+    /// Total displayed amount in the user's default currency (excludes unconverted foreign entries).
     private var totalDisplayAmount: Decimal {
         displayedPayables.reduce(Decimal(0)) { partial, payable in
             switch filter {
             case .all, .category, .paused, .finished:
-                return partial + payable.convertedMonthlyEquivalent(targetCurrency: defaultCurrency)
+                let converted = payable.convertedMonthlyEquivalentIfAvailable(
+                    targetCurrency: defaultCurrency,
+                    rateTable: exchangeService.rateTable
+                ) ?? 0
+                return partial + converted
             case .thisWeek, .thisMonth:
-                return partial + payable.convertedAmount(targetCurrency: defaultCurrency)
+                let converted = payable.convertedAmountIfAvailable(
+                    targetCurrency: defaultCurrency,
+                    rateTable: exchangeService.rateTable
+                ) ?? 0
+                return partial + converted
             }
         }
     }
@@ -213,6 +224,12 @@ struct PayablesListView: View {
                 }
             } else {
                 listContent
+            }
+        }
+        .task(id: "\(defaultCurrency)-\(allPayables.contains { $0.currencyCode.uppercased() != defaultCurrency.uppercased() })") {
+            let hasForeign = allPayables.contains { $0.currencyCode.uppercased() != defaultCurrency.uppercased() }
+            if hasForeign {
+                await exchangeService.ensureRatesLoaded(mainCurrency: defaultCurrency, hasForeignPayables: true)
             }
         }
         .sheet(isPresented: $showingAddSheet) {
@@ -454,7 +471,8 @@ struct PayablesListView: View {
                         } label: {
                             NativePayableRow(
                                 payable: payable,
-                                defaultCurrency: defaultCurrency
+                                defaultCurrency: defaultCurrency,
+                                rateTable: exchangeService.rateTable
                             )
                             .appRowDensity()
                         }
@@ -622,10 +640,13 @@ struct PayablesListView: View {
                     .width(min: 98, ideal: 120)
 
                     TableColumn("Amount", value: \.amount) { payable in
-                        let hasDiff = payable.currencyCode != defaultCurrency
-                        let primaryText = hasDiff
-                            ? payable.convertedAmount(targetCurrency: defaultCurrency).formatted(.currency(code: defaultCurrency))
-                            : payable.formattedAmount
+                        let hasDiff = payable.currencyCode.uppercased() != defaultCurrency.uppercased()
+                        let converted = hasDiff
+                            ? payable.convertedAmountIfAvailable(targetCurrency: defaultCurrency, rateTable: exchangeService.rateTable)
+                            : payable.amount
+                        let primaryText = (converted ?? payable.amount).formatted(
+                            .currency(code: converted != nil ? defaultCurrency : payable.currencyCode)
+                        )
 
                         VStack(alignment: .trailing, spacing: 1) {
                             Text(primaryText)
@@ -633,7 +654,7 @@ struct PayablesListView: View {
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
 
-                            if hasDiff {
+                            if hasDiff && converted != nil {
                                 Text(payable.formattedAmount)
                                     .appAmountFont(.caption2, weight: .regular)
                                     .foregroundStyle(.secondary)
@@ -961,6 +982,7 @@ struct PayablesListView: View {
 private struct NativePayableRow: View {
     let payable: Payable
     let defaultCurrency: String
+    let rateTable: CachedExchangeRateTable?
 
     private var subtitleText: String {
         let trimmedPlan = payable.planDetails.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -974,13 +996,17 @@ private struct NativePayableRow: View {
     }
 
     private var hasDifferentCurrency: Bool {
-        payable.currencyCode != defaultCurrency
+        payable.currencyCode.uppercased() != defaultCurrency.uppercased()
+    }
+
+    private var convertedAmount: Decimal? {
+        guard hasDifferentCurrency else { return nil }
+        return payable.convertedAmountIfAvailable(targetCurrency: defaultCurrency, rateTable: rateTable)
     }
 
     private var primaryAmountText: String {
-        if hasDifferentCurrency {
-            return payable.convertedAmount(targetCurrency: defaultCurrency)
-                .formatted(.currency(code: defaultCurrency))
+        if let convertedAmount {
+            return convertedAmount.formatted(.currency(code: defaultCurrency))
         }
         return payable.formattedAmount
     }
@@ -1013,7 +1039,7 @@ private struct NativePayableRow: View {
                     .appAmountFont(.body, weight: .medium)
                     .foregroundStyle(.primary)
 
-                if hasDifferentCurrency {
+                if convertedAmount != nil {
                     Text(payable.formattedAmount)
                         .appAmountFont(.caption, weight: .regular)
                         .foregroundStyle(.secondary)
