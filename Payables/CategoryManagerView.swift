@@ -43,13 +43,14 @@ struct CategoryManagerView: View {
                         Spacer(minLength: 8)
 
                         Text("\(category.payables?.count ?? 0)")
-                            .font(.body)
-                            .monospacedDigit()
+                            .appAmountFont(.body, weight: .regular)
                             .foregroundStyle(.secondary)
                     }
+                    .appRowDensity()
                 }
                 .onDelete(perform: deleteCategories)
             }
+            .nativeAdaptiveRowBackground()
         }
         .nativeGroupedListStyle()
         .navigationTitle("Manage Categories")

@@ -11,6 +11,7 @@ import SwiftData
 
 struct PriceIncreaseTrackerView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.appAppearance) private var appearance
     @Query(sort: \Payable.nextDueDate) private var allPayables: [Payable]
 
     var embedInNavigationStack: Bool = true
@@ -103,7 +104,7 @@ struct PriceIncreaseTrackerView: View {
         VStack(alignment: .leading, spacing: 14) {
             NativeHeroIconBadge(
                 systemName: "chart.line.uptrend.xyaxis",
-                tint: trackerService.activeAlertCount > 0 ? .red : .accentColor
+                tint: trackerService.activeAlertCount > 0 ? .red : appearance.effectiveAccentColor
             )
 
             VStack(alignment: .leading, spacing: 4) {

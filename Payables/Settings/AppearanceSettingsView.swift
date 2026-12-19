@@ -4,7 +4,6 @@
 //
 //  Apple-native per-user Appearance & Custom App Icon customization screen for
 //  iOS 26, iPadOS 26, and macOS 26:
-//  - Live interactive preview stage
 //  - Visual Light / Dark / System selector
 //  - 12 native Liquid Glass App Icons (8 Android parity + 4 Accent Match)
 //  - App Accent Color (Default + 8 swatches + native ColorPicker)
@@ -28,7 +27,6 @@ struct AppearanceSettingsView: View {
     @AppStorage("dashboardHideInsights") private var hideInsights = false
     @AppStorage("dashboardHidePausedFinished") private var hidePausedFinished = false
 
-    @State private var customColorPickerValue: Color = AppAppearanceManager.shared.effectiveAccentColor
     @State private var showingResetConfirmation = false
     @State private var selectionHapticTrigger = 0
 
@@ -56,14 +54,7 @@ struct AppearanceSettingsView: View {
 
     var body: some View {
         Form {
-            // MARK: - 1. Live Interactive Preview Stage
-            Section {
-                livePreviewStage
-                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
-                    .listRowBackground(Color.clear)
-            }
-
-            // MARK: - 2. Theme (Visual Display Selector)
+            // MARK: - 1. Theme (Visual Display Selector)
             Section {
                 themeVisualSelector
                     .padding(.vertical, 4)
@@ -108,7 +99,6 @@ struct AppearanceSettingsView: View {
                         Button("Default") {
                             withAnimation(.easeInOut(duration: 0.2)) {
                                 appearance.accentMode = .systemDefault
-                                customColorPickerValue = appearance.effectiveAccentColor
                                 selectionHapticTrigger += 1
                             }
                         }
@@ -358,7 +348,6 @@ struct AppearanceSettingsView: View {
         }
         .onAppear {
             iconManager.syncActiveIconFromSystem()
-            customColorPickerValue = appearance.effectiveAccentColor
         }
         .confirmationDialog(
             "Reset Appearance to Defaults?",
@@ -385,108 +374,6 @@ struct AppearanceSettingsView: View {
         } message: {
             Text(iconManager.lastErrorMessage ?? "Please try selecting another icon.")
         }
-    }
-
-    // MARK: - Live Interactive Preview Stage
-
-    private var livePreviewStage: some View {
-        ZStack {
-            // Preview canvas backdrop
-            Group {
-                if appearance.useMeshBackdrop && !reduceTransparency {
-                    MeshGradient(
-                        width: 3,
-                        height: 3,
-                        points: AppGradientPreset.meshPoints,
-                        colors: appearance.gradientPreset.meshColors(
-                            for: effectiveColorScheme,
-                            accentColor: appearance.effectiveAccentColor,
-                            forSwatchPreview: true
-                        ),
-                        smoothsColors: true
-                    )
-                } else {
-                    Color(nsColorOrUIColor: .systemGroupedBackground)
-                }
-            }
-
-            VStack(spacing: appearance.listDensity == .compact ? 10 : 13) {
-                // Header strip with active App Icon thumbnail + monthly run-rate
-                HStack(spacing: 12) {
-                    Image(iconManager.activeIcon.previewAssetName)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 44, height: 44)
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6)
-                        )
-                        .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Monthly Total")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                        Text("$149.99")
-                            .appAmountFont(size: 22, weight: .bold)
-                            .foregroundStyle(.primary)
-                            .contentTransition(.numericText())
-                    }
-
-                    Spacer()
-
-                    Text(appearance.surfaceStyle.displayName)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(appearance.effectiveAccentColor)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(appearance.effectiveAccentColor.opacity(0.15))
-                        .clipShape(Capsule())
-                }
-                .padding(appearance.listDensity == .compact ? 11 : 14)
-                .nativeSurfaceCard(cornerRadius: 18)
-
-                // Mini sample row showing badge style, accent tint, density & number font
-                HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-                    NativeIconBadge(
-                        systemName: "icloud.fill",
-                        tint: appearance.effectiveAccentColor
-                    )
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("iCloud+ 2TB")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                        Text("Due in 3 days")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Spacer()
-
-                    Text("$9.99")
-                        .appAmountFont(.subheadline, weight: .semibold)
-                        .foregroundStyle(.primary)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, appearance.listDensity == .compact ? 9 : 12)
-                .nativeSurfaceCard(cornerRadius: 16)
-            }
-            .padding(16)
-        }
-        .frame(maxWidth: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-        )
-        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: appearance.useMeshBackdrop)
-        .animation(.easeInOut(duration: 0.25), value: appearance.gradientPreset)
-        .animation(.easeInOut(duration: 0.22), value: appearance.surfaceStyle)
-        .animation(.easeInOut(duration: 0.22), value: appearance.badgeStyle)
-        .animation(.easeInOut(duration: 0.22), value: appearance.listDensity)
-        .animation(.easeInOut(duration: 0.22), value: iconManager.activeIcon)
     }
 
     // MARK: - Visual Theme Selector (iOS Settings Display Style)
@@ -683,7 +570,6 @@ struct AppearanceSettingsView: View {
                     ) {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             appearance.accentMode = .systemDefault
-                            customColorPickerValue = appearance.effectiveAccentColor
                         }
                         selectionHapticTrigger += 1
                     }
@@ -696,7 +582,6 @@ struct AppearanceSettingsView: View {
                         ) {
                             withAnimation(.easeInOut(duration: 0.2)) {
                                 appearance.selectPresetAccent(preset)
-                                customColorPickerValue = preset.color
                             }
                             selectionHapticTrigger += 1
                         }
@@ -704,22 +589,25 @@ struct AppearanceSettingsView: View {
 
                     // Native SwiftUI ColorPicker (Spectrum / Grid / Sliders / Hex / Eyedropper)
                     VStack(spacing: 4) {
-                        ColorPicker("", selection: $customColorPickerValue, supportsOpacity: false)
-                            .labelsHidden()
-                            .frame(width: 36, height: 36)
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(
-                                        appearance.accentMode == .custom ? appearance.effectiveAccentColor : Color.clear,
-                                        lineWidth: 2.5
-                                    )
-                            )
-                            .onChange(of: customColorPickerValue) { _, newColor in
-                                let hex = newColor.toHex()
-                                if appearance.effectiveAccentColor.toHex().uppercased() != hex.uppercased() {
-                                    appearance.selectCustomAccent(hex: hex)
+                        ColorPicker(
+                            "",
+                            selection: Binding(
+                                get: { appearance.effectiveAccentColor },
+                                set: { newColor in
+                                    appearance.selectCustomAccent(hex: newColor.toHex())
                                 }
-                            }
+                            ),
+                            supportsOpacity: false
+                        )
+                        .labelsHidden()
+                        .frame(width: 36, height: 36)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(
+                                    appearance.accentMode == .custom ? appearance.effectiveAccentColor : Color.clear,
+                                    lineWidth: 2.5
+                                )
+                        )
 
                         Text("Custom")
                             .font(.caption2.weight(appearance.accentMode == .custom ? .semibold : .regular))
@@ -836,7 +724,6 @@ struct AppearanceSettingsView: View {
             hideCategories = false
             hideInsights = false
             hidePausedFinished = false
-            customColorPickerValue = appearance.effectiveAccentColor
         }
         selectionHapticTrigger += 1
         if iconManager.activeIcon != .default {

@@ -97,19 +97,23 @@ struct AiAdvisorView: View {
                 Section {
                     whatIfEntryCard
                 }
+                .nativeAdaptiveRowBackground()
 
                 // Flagged Subscriptions
                 if let flags = report?.flaggedSubscriptions, !flags.isEmpty {
                     flaggedSection(flags: flags)
+                        .nativeAdaptiveRowBackground()
                 }
 
                 // Saving Tips
                 if let tips = report?.savingTips, !tips.isEmpty {
                     tipsSection(tips: tips)
+                        .nativeAdaptiveRowBackground()
                 }
 
                 // Ask AI Q&A Section
                 askAiSection
+                    .nativeAdaptiveRowBackground()
             }
         }
         .nativeGroupedListStyle()
@@ -177,8 +181,7 @@ struct AiAdvisorView: View {
 
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(Decimal(report.potentialYearlySavings).formatted(.currency(code: defaultCurrency)))
-                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                        .monospacedDigit()
+                        .appAmountFont(.largeTitle, weight: .bold)
                         .foregroundStyle(.white)
                     Text("/ year")
                         .font(.subheadline.weight(.medium))
@@ -409,8 +412,7 @@ private struct WhatIfSimulatorSheet: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 Text(result.projectedMonthlyTotal.formatted(.currency(code: defaultCurrency)))
-                                    .font(.title2.bold())
-                                    .monospacedDigit()
+                                    .appAmountFont(.title2, weight: .bold)
                             }
 
                             Spacer()
@@ -420,8 +422,7 @@ private struct WhatIfSimulatorSheet: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 Text(result.yearlySavings.formatted(.currency(code: defaultCurrency)))
-                                    .font(.title2.bold())
-                                    .monospacedDigit()
+                                    .appAmountFont(.title2, weight: .bold)
                                     .foregroundStyle(.green)
                             }
                         }
@@ -465,8 +466,7 @@ private struct WhatIfSimulatorSheet: View {
                                 Spacer()
 
                                 Text(payable.convertedMonthlyEquivalent(targetCurrency: defaultCurrency).formatted(.currency(code: defaultCurrency)) + "/mo")
-                                    .font(.subheadline.weight(.semibold))
-                                    .monospacedDigit()
+                                    .appAmountFont(.subheadline, weight: .semibold)
                                     .foregroundStyle(isSelected ? .green : .primary)
                             }
                         }

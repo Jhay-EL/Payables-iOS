@@ -545,7 +545,7 @@ struct AddEditPayableSheet: View {
                     .lineLimit(3...6)
             }
         }
-        .formStyle(.grouped)
+        .nativeGroupedFormStyle()
         .navigationTitle(isEditing ? "Edit Payable" : "New Payable")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

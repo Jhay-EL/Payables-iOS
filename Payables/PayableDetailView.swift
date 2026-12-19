@@ -295,13 +295,13 @@ struct PayableDetailView: View {
             if payable.isRecurring {
                 LabeledContent("Monthly Equivalent") {
                     Text(payable.monthlyEquivalentAmount.formatted(.currency(code: payable.currencyCode)))
-                        .monospacedDigit()
+                        .appAmountFont(.body, weight: .regular)
                         .foregroundStyle(.secondary)
                 }
 
                 LabeledContent("Yearly Estimate") {
                     Text((payable.monthlyEquivalentAmount * 12).formatted(.currency(code: payable.currencyCode)))
-                        .monospacedDigit()
+                        .appAmountFont(.body, weight: .regular)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -399,12 +399,7 @@ struct PayableDetailView: View {
 
 private struct DetailActionGlassModifier: ViewModifier {
     func body(content: Content) -> some View {
-        #if os(visionOS)
         content
-            .glassBackgroundEffect(in: .rect(cornerRadius: 16))
-        #else
-        content
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
-        #endif
+            .nativeSurfaceCard(cornerRadius: 16, interactive: true)
     }
 }

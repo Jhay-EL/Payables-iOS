@@ -38,6 +38,7 @@ struct DashboardView: View {
     @State private var showingPriceTrackerPush = false
     @State private var showingAddPayableSheet = false
     @State private var showingAddCategorySheet = false
+    @State private var showingEmailScannerSheet = false
     @State private var showingCategoryManager = false
 
     // MARK: - Derived Data (Matching Android Dashboard Logic)
@@ -125,6 +126,18 @@ struct DashboardView: View {
         .sheet(isPresented: $showingAddCategorySheet) {
             QuickAddCategorySheet()
         }
+        .sheet(isPresented: $showingEmailScannerSheet) {
+            NavigationStack {
+                EmailScannerSettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") {
+                                showingEmailScannerSheet = false
+                            }
+                        }
+                    }
+            }
+        }
         .onChange(of: resetNavigationTrigger) { _, _ in
             navigationFilter = nil
             selectedPayableForDetail = nil
@@ -180,6 +193,12 @@ struct DashboardView: View {
                         showingAddCategorySheet = true
                     } label: {
                         Label("Add Category", systemImage: "folder.badge.plus")
+                    }
+
+                    Button {
+                        showingEmailScannerSheet = true
+                    } label: {
+                        Label("Scan Email for Payables", systemImage: "envelope.badge.shield.half.filled.fill")
                     }
                 } label: {
                     Label("Add", systemImage: "plus")
@@ -442,8 +461,7 @@ struct DashboardView: View {
                     Spacer(minLength: 8)
 
                     Text("\(count)")
-                        .font(.body)
-                        .monospacedDigit()
+                        .appAmountFont(.body, weight: .regular)
                         .foregroundStyle(.secondary)
 
                     Image(systemName: "chevron.right")
@@ -453,7 +471,8 @@ struct DashboardView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .listRowBackground(isSelected ? tint.opacity(0.12) : nil)
+            .appRowDensity()
+            .nativeAdaptiveRowBackground(highlight: isSelected ? tint.opacity(0.12) : nil)
         } else {
             NavigationLink {
                 PayablesListView(filter: filter, embedInNavigationStack: false)
@@ -470,11 +489,11 @@ struct DashboardView: View {
                     Spacer(minLength: 8)
 
                     Text("\(count)")
-                        .font(.body)
-                        .monospacedDigit()
+                        .appAmountFont(.body, weight: .regular)
                         .foregroundStyle(.secondary)
                 }
             }
+            .appRowDensity()
         }
     }
 
@@ -531,12 +550,14 @@ struct DashboardView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .appRowDensity()
         } else {
             NavigationLink {
                 destination()
             } label: {
                 rowContent
             }
+            .appRowDensity()
         }
     }
 }
@@ -544,6 +565,8 @@ struct DashboardView: View {
 // MARK: - Upcoming Payment Card (Native Apple Grouped Surface)
 
 private struct UpcomingPaymentCardView: View {
+    @Environment(\.appAppearance) private var appearance
+
     let payable: Payable
     let defaultCurrency: String
     let onTap: () -> Void
@@ -564,24 +587,62 @@ private struct UpcomingPaymentCardView: View {
         return payable.formattedAmount
     }
 
+    @ViewBuilder
+    private var dateBadge: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let accent = appearance.effectiveAccentColor
+
+        switch appearance.badgeStyle {
+        case .gradient:
+            VStack(spacing: 0) {
+                Text(dayString)
+                    .appAmountFont(.headline, weight: .bold)
+                    .foregroundStyle(payable.color.contrastingForegroundColor)
+
+                Text(monthString)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(payable.color.secondaryContrastingForegroundColor)
+            }
+            .frame(width: 42, height: 44)
+            .background(payable.color.gradient)
+            .clipShape(shape)
+
+        case .tintedGlass:
+            VStack(spacing: 0) {
+                Text(dayString)
+                    .appAmountFont(.headline, weight: .bold)
+                    .foregroundStyle(payable.color)
+
+                Text(monthString)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(payable.color.opacity(0.85))
+            }
+            .frame(width: 42, height: 44)
+            .background(shape.fill(payable.color.opacity(0.16)))
+            .overlay(shape.strokeBorder(payable.color.opacity(0.32), lineWidth: 0.75))
+
+        case .monochrome:
+            VStack(spacing: 0) {
+                Text(dayString)
+                    .appAmountFont(.headline, weight: .bold)
+                    .foregroundStyle(accent)
+
+                Text(monthString)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(accent.opacity(0.82))
+            }
+            .frame(width: 42, height: 44)
+            .background(shape.fill(accent.opacity(0.15)))
+            .overlay(shape.strokeBorder(accent.opacity(0.28), lineWidth: 0.75))
+        }
+    }
+
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 0) {
                 // Top Row: Date Badge + Title & Relative Due Date
                 HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
-                    VStack(spacing: 0) {
-                        Text(dayString)
-                            .font(.headline.bold())
-                            .monospacedDigit()
-                            .foregroundStyle(payable.color.contrastingForegroundColor)
-
-                        Text(monthString)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(payable.color.secondaryContrastingForegroundColor)
-                    }
-                    .frame(width: 42, height: 44)
-                    .background(payable.color.gradient)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    dateBadge
 
                     VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                         Text(payable.title)

@@ -30,6 +30,7 @@ private struct FlattenedLogoVariation: Identifiable {
 
 struct CustomIconsPickerView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appAppearance) private var appearance
     @Environment(\.colorScheme) private var colorScheme
 
     var initialQuery: String = ""
@@ -339,11 +340,11 @@ struct CustomIconsPickerView: View {
                 VStack(spacing: 12) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(Color.accentColor.opacity(0.14))
+                            .fill(appearance.effectiveAccentColor.opacity(0.14))
                             .frame(width: 64, height: 64)
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 28, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(appearance.effectiveAccentColor)
                     }
 
                     Text("Search Brand Logos")
@@ -379,8 +380,8 @@ struct CustomIconsPickerView: View {
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
-                    .background(Color.accentColor.opacity(0.14))
-                    .foregroundStyle(Color.accentColor)
+                    .background(appearance.effectiveAccentColor.opacity(0.14))
+                    .foregroundStyle(appearance.effectiveAccentColor)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -445,13 +446,13 @@ struct CustomIconsPickerView: View {
                                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                                .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: isSelected ? 2.5 : 1)
+                                                .strokeBorder(isSelected ? appearance.effectiveAccentColor : Color.primary.opacity(0.08), lineWidth: isSelected ? 2.5 : 1)
                                         )
 
                                         if isSelectionMode {
                                             Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                                                 .font(.title3)
-                                                .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                                                .foregroundStyle(isSelected ? appearance.effectiveAccentColor : .secondary)
                                                 .padding(6)
                                         }
                                     }

@@ -9,6 +9,7 @@ import SwiftUI
 
 struct BrandfetchSettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appAppearance) private var appearance
 
     var isPresentedInSheet: Bool = false
 
@@ -155,7 +156,7 @@ struct BrandfetchSettingsView: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 ProgressView(value: min(Double(used), Double(limit)), total: Double(limit))
-                                    .tint(Double(used) / Double(limit) > 0.85 ? .orange : .accentColor)
+                                    .tint(Double(used) / Double(limit) > 0.85 ? .orange : appearance.effectiveAccentColor)
                             }
                             .padding(.vertical, 2)
                         }

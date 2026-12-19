@@ -57,12 +57,11 @@ struct CurrencySettingsView: View {
                         WidgetSyncCoordinator.shared.syncNow()
                     } label: {
                         HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-                            Text(option.symbol)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(appearance.effectiveAccentColor.contrastingForegroundColor)
-                                .frame(width: NativeMetrics.rowIconSize, height: NativeMetrics.rowIconSize)
-                                .background(appearance.effectiveAccentColor.gradient)
-                                .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.rowIconCornerRadius, style: .continuous))
+                            NativeTextBadge(
+                                text: option.symbol,
+                                tint: .blue,
+                                useAppAccent: true
+                            )
 
                             VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                                 Text(option.code)
@@ -85,12 +84,14 @@ struct CurrencySettingsView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .appRowDensity()
                 }
             } header: {
                 Text("All Currencies")
             } footer: {
                 Text("Choose the default currency used for totals, forecasts, and multi-currency conversions.")
             }
+            .nativeAdaptiveRowBackground()
         }
         .nativeGroupedListStyle()
         .liquidGlassPullToSearch(text: $searchText, prompt: "Search currency...")

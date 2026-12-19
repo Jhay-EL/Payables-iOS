@@ -51,13 +51,14 @@ struct PaymentMethodManagerView: View {
                         Spacer(minLength: 8)
 
                         Text("\(method.payables?.count ?? 0)")
-                            .font(.body)
-                            .monospacedDigit()
+                            .appAmountFont(.body, weight: .regular)
                             .foregroundStyle(.secondary)
                     }
+                    .appRowDensity()
                 }
                 .onDelete(perform: deleteMethods)
             }
+            .nativeAdaptiveRowBackground()
         }
         .nativeGroupedListStyle()
         .navigationTitle("Payment Methods")

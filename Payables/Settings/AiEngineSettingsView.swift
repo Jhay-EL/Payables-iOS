@@ -36,7 +36,7 @@ struct AiEngineSettingsView: View {
             } header: {
                 Text("Active Inference Engine")
             } footer: {
-                Text("Payables runs AI analysis 100% on-device using Apple Intelligence when supported, with an automatic deterministic on-device fallback so no subscription data ever leaves your device.")
+                Text("Payables runs AI analysis and summaries 100% on-device using Apple Intelligence when supported, with an automatic deterministic on-device fallback so your financial records are never sent to cloud AI or developer servers.")
             }
 
             Section("Powered Features") {
@@ -51,6 +51,24 @@ struct AiEngineSettingsView: View {
                                 .font(.body)
                                 .foregroundStyle(.primary)
                             Text("Analyze spending, spot overlaps & simulate cuts")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .nativeSeparatorAlignedToText()
+                    }
+                }
+
+                NavigationLink {
+                    EmailScannerSettingsView()
+                } label: {
+                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                        NativeIconBadge(systemName: "envelope.badge.shield.half.filled.fill", tint: .blue)
+
+                        VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
+                            Text("AI Email Scanner")
+                                .font(.body)
+                                .foregroundStyle(.primary)
+                            Text("Scan iCloud Mail, Gmail (IMAP), custom IMAP, or .eml 100% on-device")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -85,7 +103,7 @@ struct AiEngineSettingsView: View {
                         Text("100% On-Device & Private")
                             .font(.body)
                             .foregroundStyle(.primary)
-                        Text("All AI Advisor summaries and Q&A run locally on your device. No prompts, notes, or financial records are sent to any developer server.")
+                        Text("All AI Advisor summaries, Q&A, and AI Email Scanner extraction run locally on your device via Apple Intelligence. No emails, prompts, notes, or financial records are sent to any developer server.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }

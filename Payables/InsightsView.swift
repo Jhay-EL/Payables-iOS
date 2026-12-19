@@ -208,11 +208,13 @@ struct InsightsView: View {
                 summaryHeroSection
                     .padding(.vertical, 4)
             }
+            .nativeAdaptiveRowBackground()
 
             if unconvertedCount > 0 {
                 Section {
                     unconvertedRatesBanner
                 }
+                .nativeAdaptiveRowBackground()
             }
 
             Section {
@@ -239,6 +241,7 @@ struct InsightsView: View {
             } header: {
                 spendingBreakdownHeader
             }
+            .nativeAdaptiveRowBackground()
 
             Section("Spending Forecast") {
                 if activePayables.isEmpty {
@@ -251,6 +254,7 @@ struct InsightsView: View {
                         .padding(.vertical, 4)
                 }
             }
+            .nativeAdaptiveRowBackground()
 
             Section("Spending History") {
                 historySummaryBody
@@ -266,6 +270,7 @@ struct InsightsView: View {
                     }
                 }
             }
+            .nativeAdaptiveRowBackground()
 
             if pausedAndExpiring.pausedCount > 0 || !pausedAndExpiring.expiringSoon.isEmpty {
                 Section("Savings & Expiring Soon") {
@@ -281,6 +286,7 @@ struct InsightsView: View {
                         }
                     }
                 }
+                .nativeAdaptiveRowBackground()
             }
 
             Section("Top 5 Most Expensive") {
@@ -299,6 +305,7 @@ struct InsightsView: View {
                     }
                 }
             }
+            .nativeAdaptiveRowBackground()
         }
         .nativeGroupedListStyle()
     }
@@ -756,8 +763,7 @@ struct InsightsView: View {
                 .lineLimit(1)
 
             Text(CurrencyConverter.format(double: amount, currencyCode: defaultCurrency))
-                .font(.headline)
-                .monospacedDigit()
+                .appAmountFont(.headline, weight: .semibold)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -817,8 +823,7 @@ struct InsightsView: View {
             trendBadge(for: trend)
 
             Text(CurrencyConverter.format(double: amount, currencyCode: defaultCurrency))
-                .font(.body)
-                .monospacedDigit()
+                .appAmountFont(.body, weight: .regular)
                 .foregroundStyle(.secondary)
         }
     }
@@ -1035,8 +1040,7 @@ struct InsightsView: View {
                 .lineLimit(1)
 
             Text(CurrencyConverter.format(double: amount, currencyCode: defaultCurrency))
-                .font(.subheadline.weight(.semibold))
-                .monospacedDigit()
+                .appAmountFont(.subheadline, weight: .semibold)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)

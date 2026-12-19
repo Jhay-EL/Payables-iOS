@@ -104,6 +104,63 @@ struct NativeHeroIconBadge: View {
     }
 }
 
+struct NativeTextBadge: View {
+    @Environment(\.appAppearance) private var appearance
+
+    let text: String
+    let tint: Color
+    var size: CGFloat = NativeMetrics.rowIconSize
+    var cornerRadius: CGFloat = NativeMetrics.rowIconCornerRadius
+    var useAppAccent: Bool = false
+
+    private var resolvedTint: Color {
+        useAppAccent ? appearance.effectiveAccentColor : tint
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+
+        ZStack {
+            switch appearance.badgeStyle {
+            case .gradient:
+                shape
+                    .fill(resolvedTint.gradient)
+
+                Text(text)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(resolvedTint.contrastingForegroundColor)
+
+            case .tintedGlass:
+                shape
+                    .fill(resolvedTint.opacity(0.16))
+                    .overlay(
+                        shape
+                            .strokeBorder(resolvedTint.opacity(0.32), lineWidth: 0.75)
+                    )
+
+                Text(text)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(resolvedTint)
+
+            case .monochrome:
+                let accent = appearance.effectiveAccentColor
+                shape
+                    .fill(accent.opacity(0.15))
+                    .overlay(
+                        shape
+                            .strokeBorder(accent.opacity(0.28), lineWidth: 0.75)
+                    )
+
+                Text(text)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(accent)
+            }
+        }
+        .frame(width: size, height: size)
+        .animation(.easeInOut(duration: 0.2), value: appearance.badgeStyle)
+    }
+}
+
 struct NativePayableIconBadge: View {
     let iconName: String
     let customIconFileName: String?
@@ -243,29 +300,34 @@ struct NativeSurfaceCardModifier: ViewModifier {
         } else if appearance.surfaceStyle == .translucentGlass {
             content
                 .background(
-                    shape.fill(.thinMaterial)
+                    ZStack {
+                        shape.fill(.regularMaterial)
+                        if !appearance.useMeshBackdrop {
+                            shape.fill(
+                                colorScheme == .dark
+                                    ? Color.white.opacity(0.025)
+                                    : Color.white.opacity(0.30)
+                            )
+                        }
+                    }
                 )
                 .overlay(
                     shape.strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(colorScheme == .dark ? 0.22 : 0.65),
-                                Color.white.opacity(colorScheme == .dark ? 0.05 : 0.15)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.85
+                        Color.white.opacity(colorScheme == .dark ? 0.14 : 0.55),
+                        lineWidth: 0.75
                     )
                 )
         } else {
+            let tintOverlay = appearance.effectiveAccentColor.opacity(colorScheme == .dark ? 0.16 : 0.09)
             #if os(visionOS)
             content
+                .background(shape.fill(tintOverlay))
                 .glassBackgroundEffect(in: .rect(cornerRadius: cornerRadius))
             #else
+            let glass: Glass = .regular.tint(tintOverlay)
             content
                 .glassEffect(
-                    interactive ? .regular.interactive() : .regular,
+                    interactive ? glass.interactive() : glass,
                     in: .rect(cornerRadius: cornerRadius)
                 )
             #endif
@@ -273,25 +335,70 @@ struct NativeSurfaceCardModifier: ViewModifier {
     }
 }
 
-/// Applies subtle frosted translucency to grouped List / Form rows when the user chooses
-/// Translucent or Liquid Glass surfaces (while respecting Reduce Transparency).
+/// Unified, vertically-uniform list row background so grouped sections render as a single
+/// cohesive Apple surface with zero per-row banding across Standard, Translucent, and Liquid Glass.
+private struct AdaptiveListRowSurface: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.appAppearance) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
+
+    let customHighlight: Color?
+
+    var body: some View {
+        if let customHighlight {
+            Rectangle().fill(customHighlight)
+        } else if reduceTransparency || appearance.surfaceStyle == .standard {
+            Rectangle().fill(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
+        } else if appearance.surfaceStyle == .translucentGlass {
+            // Smooth, uniform frosted Apple material across the entire grouped section
+            ZStack {
+                Rectangle().fill(.regularMaterial)
+                if !appearance.useMeshBackdrop {
+                    Rectangle().fill(
+                        colorScheme == .dark
+                            ? Color.white.opacity(0.025)
+                            : Color.white.opacity(0.30)
+                    )
+                }
+            }
+        } else {
+            // Liquid Glass: seamless crystalline ultra-thin material with a whisper-soft uniform
+            // accent refraction and zero vertical gradient so consecutive rows merge cleanly
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Rectangle().fill(
+                    appearance.effectiveAccentColor.opacity(colorScheme == .dark ? 0.07 : 0.045)
+                )
+                Rectangle().fill(
+                    colorScheme == .dark
+                        ? Color.white.opacity(0.03)
+                        : Color.white.opacity(0.48)
+                )
+            }
+        }
+    }
+}
+
+/// Applies seamless Standard / Translucent / Liquid Glass backgrounds and refined hairline
+/// separators to grouped List / Form sections (respecting Reduce Transparency).
 struct NativeAdaptiveRowBackgroundModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.appAppearance) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
 
     var customHighlight: Color? = nil
 
+    private var separatorTint: Color? {
+        guard !reduceTransparency, appearance.surfaceStyle != .standard else { return nil }
+        return colorScheme == .dark
+            ? Color.white.opacity(0.11)
+            : Color.black.opacity(0.08)
+    }
+
     func body(content: Content) -> some View {
-        if let customHighlight {
-            content.listRowBackground(customHighlight)
-        } else if !reduceTransparency && appearance.surfaceStyle != .standard {
-            content.listRowBackground(
-                Rectangle()
-                    .fill(appearance.surfaceStyle == .liquidGlass ? .ultraThinMaterial : .thinMaterial)
-            )
-        } else {
-            content
-        }
+        content
+            .listRowBackground(AdaptiveListRowSurface(customHighlight: customHighlight))
+            .listRowSeparatorTint(separatorTint)
     }
 }
 
@@ -325,8 +432,14 @@ private struct AppRowDensityModifier: ViewModifier {
     @Environment(\.appAppearance) private var appearance
 
     func body(content: Content) -> some View {
+        #if os(iOS)
+        let vInset: CGFloat = appearance.listDensity == .compact ? 6 : 11
+        content
+            .listRowInsets(EdgeInsets(top: vInset, leading: 16, bottom: vInset, trailing: 16))
+        #else
         content
             .padding(.vertical, appearance.listDensity.rowVerticalPadding)
+        #endif
     }
 }
 
