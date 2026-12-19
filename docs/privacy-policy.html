@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Payables — Privacy Policy</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f5f7;
+      --card: #ffffff;
+      --text: #1d1d1f;
+      --muted: #515154;
+      --accent: #007aff;
+      --border: #e5e5ea;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #000000;
+        --card: #1c1c1e;
+        --text: #f5f5f7;
+        --muted: #aeaeb2;
+        --accent: #0a84ff;
+        --border: #2c2c2e;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 40px 20px 64px;
+    }
+    header {
+      margin-bottom: 24px;
+    }
+    h1 {
+      font-size: 2rem;
+      margin: 0 0 6px;
+      letter-spacing: -0.02em;
+    }
+    .updated {
+      color: var(--muted);
+      font-size: 0.92rem;
+      margin: 0;
+    }
+    section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px 22px;
+      margin-bottom: 14px;
+    }
+    h2 {
+      font-size: 1.1rem;
+      margin: 0 0 8px;
+    }
+    p, li {
+      color: var(--muted);
+      margin: 0 0 10px;
+      font-size: 0.96rem;
+    }
+    p:last-child, ul:last-child { margin-bottom: 0; }
+    ul {
+      padding-left: 20px;
+      margin: 6px 0 0;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.88em;
+      background: var(--bg);
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+    footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.86rem;
+      margin-top: 28px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Privacy Policy for Payables</h1>
+      <p class="updated">Effective date: December 19, 2026 · Developer: Jhay EL</p>
+    </header>
+
+    <section>
+      <h2>Overview</h2>
+      <p>
+        Payables is built with a privacy-first architecture. We do not operate developer servers,
+        do not require an account with us, do not include third-party advertising or analytics SDKs,
+        and do not track you across apps or websites.
+      </p>
+    </section>
+
+    <section>
+      <h2>1. Local &amp; iCloud Storage</h2>
+      <p>
+        Your subscriptions, bills, categories, payment methods, and settings are stored locally on
+        your device using Apple SwiftData. When iCloud is enabled on your Apple Account, data may
+        sync across your own Apple devices through your private Apple iCloud (CloudKit) database.
+        We have no access to your iCloud data.
+      </p>
+      <p>
+        Home Screen widgets and the Share Extension share limited local snapshots and queued email
+        text strictly on-device through an encrypted Apple App Group container.
+      </p>
+    </section>
+
+    <section>
+      <h2>2. On-Device AI Processing</h2>
+      <p>
+        AI Savings Advisor, spending Q&amp;A, and AI Email Scanner run locally on your device using
+        Apple Intelligence (<code>FoundationModels</code>), with a deterministic on-device fallback
+        when Apple Intelligence is unavailable. Your emails, prompts, notes, and financial records
+        are never sent to cloud AI services or developer servers.
+      </p>
+    </section>
+
+    <section>
+      <h2>3. Direct Email Connections (Read-Only IMAP &amp; Share Extension)</h2>
+      <p>
+        If you choose to scan emails for recurring billing receipts, Payables connects directly from
+        your device to the email server you configure (such as iCloud Mail, Gmail, or another IMAP
+        SSL provider) over TLS in strict read-only mode (<code>EXAMINE</code> + <code>BODY.PEEK</code>).
+        Payables never sends, modifies, or deletes emails, and never alters unread status.
+      </p>
+      <p>
+        App Passwords and credentials are stored exclusively in the Apple Keychain on your device.
+        Before on-device analysis runs, HTML/scripts are stripped, non-billing alerts (such as OTPs
+        and password resets) are dropped, and card numbers, IBANs, and verification codes are
+        redacted locally. You can also scan individual receipts with zero login using the
+        <em>Scan with Payables</em> Share Extension, paste, or <code>.eml</code> import.
+      </p>
+    </section>
+
+    <section>
+      <h2>4. Public &amp; Optional Network Requests</h2>
+      <p>Certain optional features contact external public services directly from your device:</p>
+      <ul>
+        <li>
+          <strong>Currency Exchange Rates:</strong> Fetches public currency rate tables from
+          <code>cdn.jsdelivr.net</code> (with fallback to <code>api.frankfurter.dev</code>). No
+          personal or subscription data is transmitted.
+        </li>
+        <li>
+          <strong>Price Increase Tracker:</strong> When you initiate a scan, Payables queries public
+          Google News RSS feeds using only cleaned subscription service names (generic personal bills
+          such as rent, utilities, or taxes are skipped).
+        </li>
+        <li>
+          <strong>Brandfetch Logo Lookup:</strong> When you search for a custom merchant logo or
+          configure a Brandfetch API key, the requested brand name or domain is sent directly to
+          <code>api.brandfetch.io</code>.
+        </li>
+      </ul>
+      <p>
+        Each external service receives standard network request metadata (such as your IP address)
+        under its own privacy policy.
+      </p>
+    </section>
+
+    <section>
+      <h2>5. Full Control, Export &amp; Erasure</h2>
+      <p>
+        You can export your data at any time as JSON or CSV, disconnect email accounts, or
+        permanently erase individual data categories or all app data from
+        <strong>Settings → About Payables → Erase Data</strong>.
+      </p>
+    </section>
+
+    <section>
+      <h2>6. Children's Privacy</h2>
+      <p>
+        Payables does not knowingly collect personal information from children under 13 (or the
+        applicable minimum age in your jurisdiction).
+      </p>
+    </section>
+
+    <section>
+      <h2>7. Contact &amp; Support</h2>
+      <p>
+        If you have questions about this Privacy Policy or need help with Payables, please contact:
+        <!-- TODO: Replace placeholder email before hosting and submitting to App Store Connect -->
+        <a href="mailto:support@payables.app">support@payables.app</a>.
+      </p>
+    </section>
+
+    <footer>
+      <p>&copy; 2026 Jhay EL. All rights reserved.</p>
+    </footer>
+  </main>
+</body>
+</html>

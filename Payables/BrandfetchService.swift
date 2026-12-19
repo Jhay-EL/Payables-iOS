@@ -145,9 +145,13 @@ public nonisolated enum BrandfetchKeyStore {
                 return sanitized
             }
         }
+        #if DEBUG
         // Fallback for unsigned Simulator builds where Keychain returns errSecMissingEntitlement (-34018)
         let fallback = UserDefaults.standard.string(forKey: fallbackDefaultsKey)
         return BrandfetchService.sanitizeApiKey(fallback)
+        #else
+        return ""
+        #endif
     }
 
     public static func saveCustomApiKey(_ rawKey: String) {
@@ -182,8 +186,10 @@ public nonisolated enum BrandfetchKeyStore {
             // Keychain succeeded; remove any plaintext fallback copy
             UserDefaults.standard.removeObject(forKey: fallbackDefaultsKey)
         } else {
+            #if DEBUG
             // Keychain unavailable (e.g. unsigned simulator build without keychain entitlement)
             UserDefaults.standard.set(sanitized, forKey: fallbackDefaultsKey)
+            #endif
         }
         UserDefaults.standard.set(true, forKey: hasKeyFlagKey)
     }
