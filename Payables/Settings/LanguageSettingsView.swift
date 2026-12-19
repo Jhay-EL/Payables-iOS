@@ -37,11 +37,15 @@ struct LanguageSettingsView: View {
                 Button {
                     openLanguageSettings()
                 } label: {
+                    #if os(iOS)
+                    Label("Open Settings", systemImage: "arrow.up.forward.app")
+                    #else
                     Label("Open System Language Settings", systemImage: "arrow.up.forward.app")
+                    #endif
                 }
             } footer: {
                 #if os(iOS)
-                Text("You can choose a preferred language specifically for Payables in the iOS Settings app.")
+                Text("Payables currently supports English only, so no per-app Language option appears in Settings. To change your device language or region format, go to Settings → General → Language & Region.")
                 #else
                 Text("You can configure per-app languages in System Settings → General → Language & Region.")
                 #endif
