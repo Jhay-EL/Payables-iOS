@@ -26,6 +26,7 @@ struct InsightsView: View {
     @Query(sort: \PaymentMethod.name) private var paymentMethods: [PaymentMethod]
 
     var embedInNavigationStack: Bool = true
+    var onBack: (() -> Void)? = nil
 
     @State private var exchangeService = CurrencyExchangeService.shared
     @State private var avgCostTimeframe: SpendingTimeframe = .monthly
@@ -185,6 +186,18 @@ struct InsightsView: View {
         .navigationTitle("Insights")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            if let onBack {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        onBack()
+                    } label: {
+                        Label("Dashboard", systemImage: "chevron.backward")
+                    }
+                    .accessibilityLabel("Back to Dashboard")
+                }
+            }
+        }
         #endif
     }
 

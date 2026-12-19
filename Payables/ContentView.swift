@@ -20,6 +20,7 @@ struct ContentView: View {
     @State private var backgroundedAt: Date? = nil
 
     @State private var selectedTab: TabItem = .dashboard
+    @State private var dashboardResetTrigger: Int = 0
     @State private var sidebarSelection: SidebarItem? = .dashboard
     @State private var splitDestination: SplitDetailDestination = .payables(.all)
 
@@ -135,22 +136,29 @@ struct ContentView: View {
 
     // MARK: - iPhone Compact Layout (TabView)
 
+    private func navigateBackToDashboard() {
+        dashboardResetTrigger += 1
+        withAnimation {
+            selectedTab = .dashboard
+        }
+    }
+
     @ViewBuilder
     private var iOSCompactLayout: some View {
         TabView(selection: $selectedTab) {
-            DashboardView()
+            DashboardView(resetNavigationTrigger: dashboardResetTrigger)
                 .tabItem {
                     Label("Dashboard", systemImage: "square.grid.2x2.fill")
                 }
                 .tag(TabItem.dashboard)
 
-            PayablesListView()
+            PayablesListView(filter: .all, onBack: navigateBackToDashboard)
                 .tabItem {
                     Label("Payables", systemImage: "list.bullet.rectangle.portrait.fill")
                 }
                 .tag(TabItem.payables)
 
-            InsightsView()
+            InsightsView(onBack: navigateBackToDashboard)
                 .tabItem {
                     Label("Insights", systemImage: "chart.pie.fill")
                 }

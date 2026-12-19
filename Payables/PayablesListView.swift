@@ -21,6 +21,7 @@ struct PayablesListView: View {
 
     var filter: PayableFilter = .all
     var embedInNavigationStack: Bool = true
+    var onBack: (() -> Void)? = nil
 
     @State private var searchText: String = ""
     @State private var selectedBillingCycle: BillingCycle? = nil
@@ -326,6 +327,19 @@ struct PayablesListView: View {
         .searchable(text: $searchText, prompt: "Search payables")
         .sensoryFeedback(.success, trigger: paymentHapticTrigger)
         .toolbar {
+            #if os(iOS)
+            if let onBack {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        onBack()
+                    } label: {
+                        Label("Dashboard", systemImage: "chevron.backward")
+                    }
+                    .accessibilityLabel("Back to Dashboard")
+                }
+            }
+            #endif
+
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
                     showingFilterSheet = true

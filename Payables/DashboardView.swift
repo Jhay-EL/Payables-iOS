@@ -27,6 +27,7 @@ struct DashboardView: View {
     var onOpenInsights: (() -> Void)? = nil
     var onOpenAiAdvisor: (() -> Void)? = nil
     var onOpenPriceTracker: (() -> Void)? = nil
+    var resetNavigationTrigger: Int = 0
 
     @State private var priceTrackerService = PriceIncreaseTrackerService.shared
     @State private var exchangeService = CurrencyExchangeService.shared
@@ -124,6 +125,14 @@ struct DashboardView: View {
         }
         .sheet(isPresented: $showingAddCategorySheet) {
             QuickAddCategorySheet()
+        }
+        .onChange(of: resetNavigationTrigger) { _, _ in
+            navigationFilter = nil
+            selectedPayableForDetail = nil
+            showingInsightsPush = false
+            showingAiAdvisorPush = false
+            showingPriceTrackerPush = false
+            showingCategoryManager = false
         }
         .alert(
             "Delete Category",
