@@ -1136,6 +1136,60 @@ enum SpendingInsightsCalculator {
         return results.sorted { $0.annualizedDeltaMain > $1.annualizedDeltaMain }
     }
 
+    // MARK: - Chart Display Helpers
+
+    /// Maps full display names to concise horizontal-axis tick labels while preserving distinctness on collisions.
+    static func compactAxisLabels(for displayNames: [String]) -> [String: String] {
+        var uniqueNames: [String] = []
+        var seen = Set<String>()
+        for name in displayNames {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !seen.contains(trimmed) {
+                seen.insert(trimmed)
+                uniqueNames.append(trimmed)
+            }
+        }
+
+        var candidates: [String: String] = [:]
+        var candidateCounts: [String: Int] = [:]
+
+        for name in uniqueNames {
+            let candidate = shortenAxisLabelCandidate(name)
+            candidates[name] = candidate
+            candidateCounts[candidate.lowercased(), default: 0] += 1
+        }
+
+        var result: [String: String] = [:]
+        for original in displayNames {
+            let trimmed = original.trimmingCharacters(in: .whitespacesAndNewlines)
+            let candidate = candidates[trimmed] ?? trimmed
+            if (candidateCounts[candidate.lowercased()] ?? 0) == 1 && !candidate.isEmpty {
+                result[original] = candidate
+            } else {
+                result[original] = trimmed
+            }
+        }
+        return result
+    }
+
+    private static func shortenAxisLabelCandidate(_ name: String) -> String {
+        guard !name.isEmpty else { return "" }
+        let separators = ["&", "/", " - ", " – ", " — "]
+        var firstSegment = name
+        for sep in separators {
+            if let range = firstSegment.range(of: sep) {
+                firstSegment = String(firstSegment[..<range.lowerBound])
+            }
+        }
+        if let andRange = firstSegment.range(of: " and ", options: .caseInsensitive) {
+            firstSegment = String(firstSegment[..<andRange.lowerBound])
+        }
+        let cleaned = firstSegment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return name }
+        let firstWord = cleaned.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? cleaned
+        return firstWord.isEmpty ? name : firstWord
+    }
+
     // MARK: - Private Helpers
 
     private static func computeTrend(

@@ -1047,6 +1047,29 @@ struct PayablesTests {
         #expect(abs(dash.topCategoryAmount - 20.0) < 0.01)
     }
 
+    @Test func insightsCompactAxisLabelsShortenCleanlyAndAvoidCollisions() {
+        let names = [
+            "Software & Productivity",
+            "Entertainment",
+            "Health & Wellness",
+            "Food & Drink",
+            "Retail and E-commerce"
+        ]
+        let compact = SpendingInsightsCalculator.compactAxisLabels(for: names)
+        #expect(compact["Software & Productivity"] == "Software")
+        #expect(compact["Entertainment"] == "Entertainment")
+        #expect(compact["Health & Wellness"] == "Health")
+        #expect(compact["Food & Drink"] == "Food")
+        #expect(compact["Retail and E-commerce"] == "Retail")
+
+        // Colliding first words fall back to full distinct names
+        let colliding = ["Apple Music", "Apple TV+", "Streaming & Media"]
+        let resolvedColliding = SpendingInsightsCalculator.compactAxisLabels(for: colliding)
+        #expect(resolvedColliding["Apple Music"] == "Apple Music")
+        #expect(resolvedColliding["Apple TV+"] == "Apple TV+")
+        #expect(resolvedColliding["Streaming & Media"] == "Streaming")
+    }
+
     // MARK: - Home Screen & Lock Screen Widget Tests
 
     @Test func widgetDueTextFormattingMatchesAndroid() {
