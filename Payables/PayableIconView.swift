@@ -11,13 +11,24 @@ import SwiftUI
 struct PayableIconView: View {
     let iconName: String
     let customIconFileName: String?
+    var customIconData: Data? = nil
     var size: CGFloat = 44
     var symbolFontSize: CGFloat? = nil
     var foregroundColor: Color = .white
     var cornerRadius: CGFloat = 10
 
+    private var resolvedImage: PlatformImage? {
+        if let cached = CustomIconsStore.shared.loadImage(fileName: customIconFileName) {
+            return cached
+        }
+        if let customIconData, let image = PlatformImage(data: customIconData) {
+            return image
+        }
+        return nil
+    }
+
     var body: some View {
-        if let image = CustomIconsStore.shared.loadImage(fileName: customIconFileName) {
+        if let image = resolvedImage {
             platformImage(image)
                 .resizable()
                 .scaledToFit()

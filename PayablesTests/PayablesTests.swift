@@ -556,6 +556,115 @@ struct PayablesTests {
         #expect(payables.allSatisfy { $0.category?.id == categories.first?.id })
     }
 
+    @Test @MainActor func seededDefaultsUseDeterministicUUIDsAcrossInstalls() throws {
+        let schema = Schema([Payable.self, Payables.Category.self, PaymentMethod.self])
+
+        let containerA = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let containerB = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+
+        DataSeedHelper.seedDefaultCategoriesIfNeeded(modelContext: containerA.mainContext)
+        DataSeedHelper.seedDefaultCategoriesIfNeeded(modelContext: containerB.mainContext)
+
+        let catsA = try containerA.mainContext.fetch(FetchDescriptor<Payables.Category>()).sorted { $0.name < $1.name }
+        let catsB = try containerB.mainContext.fetch(FetchDescriptor<Payables.Category>()).sorted { $0.name < $1.name }
+        #expect(catsA.count == DataSeedHelper.defaultCategories.count)
+        #expect(catsA.map(\.id) == catsB.map(\.id))
+
+        let methodsA = try containerA.mainContext.fetch(FetchDescriptor<PaymentMethod>()).sorted { $0.name < $1.name }
+        let methodsB = try containerB.mainContext.fetch(FetchDescriptor<PaymentMethod>()).sorted { $0.name < $1.name }
+        #expect(methodsA.count == DataSeedHelper.defaultPaymentMethods.count)
+        #expect(methodsA.map(\.id) == methodsB.map(\.id))
+    }
+
+    @Test @MainActor func deduplicateCategoriesHandlesIdenticalUUIDCloudKitConflicts() throws {
+        let schema = Schema([Payable.self, Payables.Category.self, PaymentMethod.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = container.mainContext
+
+        // Simulate two devices concurrently seeding the exact same deterministic UUID before CloudKit sync
+        let canonicalID = DataSeedHelper.defaultCategories[1].id // Entertainment
+        let catFromDeviceA = Payables.Category(id: canonicalID, name: "Entertainment", iconName: "film.fill", hexColor: "#FF2D55", isDefault: true)
+        let catFromDeviceB = Payables.Category(id: canonicalID, name: "Entertainment", iconName: "film.fill", hexColor: "#FF2D55", isDefault: true)
+        context.insert(catFromDeviceA)
+        context.insert(catFromDeviceB)
+
+        let payable = Payable(title: "Apple TV+", amount: 9.99, category: catFromDeviceB)
+        context.insert(payable)
+        try context.save()
+
+        let removed = BackupManager.deduplicateCategories(in: context)
+        #expect(removed == 1)
+
+        let remaining = try context.fetch(FetchDescriptor<Payables.Category>())
+        #expect(remaining.count == 1)
+        let fetchedPayables = try context.fetch(FetchDescriptor<Payable>())
+        #expect(fetchedPayables.count == 1)
+        #expect(fetchedPayables.first?.category?.persistentModelID == remaining.first?.persistentModelID)
+    }
+
+    @Test @MainActor func cloudKitCustomIconBackfillAndHydrationRoundTrip() throws {
+        let schema = Schema([Payable.self, Payables.Category.self, PaymentMethod.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = container.mainContext
+
+        // Valid 1x1 PNG
+        let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+        let pngData = try #require(Data(base64Encoded: pngBase64))
+        let testFileName = "test_cloudkit_sync_icon_999.png"
+
+        let savedName = try #require(
+            CustomIconsStore.shared.saveRestoredImageData(
+                pngData,
+                preferredFileName: testFileName,
+                brandName: "CloudTest",
+                brandColorHexes: ["#007AFF"]
+            )
+        )
+        defer {
+            CustomIconsStore.shared.deleteIcons(fileNames: [savedName])
+        }
+
+        // 1. Device A backfill: existing Payable with filename on disk but nil customIconData
+        let payable = Payable(title: "CloudTest", amount: 5.99, customIconFileName: savedName)
+        payable.customIconData = nil
+        context.insert(payable)
+        try context.save()
+
+        let backfillResult = CloudKitSyncCoordinator.shared.syncCustomIconsWithDisk(in: context)
+        #expect(backfillResult.backfilledCount == 1)
+        #expect(backfillResult.hydratedCount == 0)
+        #expect(payable.customIconData != nil)
+
+        // 2. Device B hydration: local PNG does not exist yet, only CloudKit customIconData arrived
+        CustomIconsStore.shared.deleteIcons(fileNames: [savedName])
+        #expect(CustomIconsStore.shared.loadImage(fileName: savedName) == nil)
+
+        let hydrateResult = CloudKitSyncCoordinator.shared.syncCustomIconsWithDisk(in: context)
+        #expect(hydrateResult.backfilledCount == 0)
+        #expect(hydrateResult.hydratedCount == 1)
+        #expect(CustomIconsStore.shared.loadImage(fileName: savedName) != nil)
+    }
+
+    @Test @MainActor func cloudKitSyncCoordinatorLocalOnlyConfiguration() {
+        let coordinator = CloudKitSyncCoordinator.shared
+        let previousActive = coordinator.isCloudKitContainerActive
+        let previousStatus = coordinator.status
+        defer {
+            if previousActive {
+                coordinator.configure(cloudKitActive: true)
+            } else if case .localOnly(let reason) = previousStatus {
+                coordinator.configure(cloudKitActive: false, fallbackReason: reason)
+            }
+        }
+
+        coordinator.configure(cloudKitActive: false, fallbackReason: "Unsigned simulator build")
+        #expect(coordinator.isCloudKitContainerActive == false)
+        #expect(coordinator.status == .localOnly(reason: "Unsigned simulator build"))
+        #expect(coordinator.status.shortLabel == "Local Only")
+    }
+
     // MARK: - Spending Insights Tests
 
     private func utcCalendar() -> Calendar {

@@ -727,6 +727,42 @@ public nonisolated final class CustomIconsStore: @unchecked Sendable {
         return image
     }
 
+    /// Reads the raw PNG bytes for a cached icon filename (used to persist icons into CloudKit CKAsset storage).
+    public func loadPNGData(fileName: String?) -> Data? {
+        guard let fileName, !fileName.isEmpty else { return nil }
+        let url = fileURL(for: fileName)
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+            return nil
+        }
+        return data
+    }
+
+    /// Hydrates a CloudKit-synced icon PNG onto local disk if it is not already cached.
+    @discardableResult
+    public func ensureIconCachedOnDisk(
+        data: Data,
+        fileName: String,
+        brandName: String,
+        brandColorHexes: [String] = []
+    ) -> String? {
+        guard !data.isEmpty else { return nil }
+        let existingURL = fileURL(for: fileName)
+        if FileManager.default.fileExists(atPath: existingURL.path) {
+            if imageCache.object(forKey: fileName as NSString) == nil,
+               let image = PlatformImage(data: data) {
+                imageCache.setObject(image, forKey: fileName as NSString)
+            }
+            return fileName
+        }
+
+        return saveRestoredImageData(
+            data,
+            preferredFileName: fileName,
+            brandName: brandName,
+            brandColorHexes: brandColorHexes
+        )
+    }
+
     public func deleteIcons(fileNames: Set<String>) {
         guard !fileNames.isEmpty else { return }
         lock.lock()

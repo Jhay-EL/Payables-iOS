@@ -8,6 +8,7 @@
 
 import Foundation
 import SwiftData
+import CoreData
 import WidgetKit
 
 @MainActor
@@ -16,6 +17,7 @@ final class WidgetSyncCoordinator {
 
     private weak var observedContainer: ModelContainer?
     private var didSaveObserver: NSObjectProtocol?
+    private var remoteChangeObserver: NSObjectProtocol?
     private var debounceTask: Task<Void, Never>?
 
     private init() {}
@@ -28,6 +30,9 @@ final class WidgetSyncCoordinator {
             if let existing = didSaveObserver {
                 NotificationCenter.default.removeObserver(existing)
             }
+            if let existing = remoteChangeObserver {
+                NotificationCenter.default.removeObserver(existing)
+            }
             didSaveObserver = NotificationCenter.default.addObserver(
                 forName: ModelContext.didSave,
                 object: nil,
@@ -35,6 +40,15 @@ final class WidgetSyncCoordinator {
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.scheduleSync()
+                }
+            }
+            remoteChangeObserver = NotificationCenter.default.addObserver(
+                forName: .NSPersistentStoreRemoteChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.scheduleSync(delayMilliseconds: 450)
                 }
             }
         }

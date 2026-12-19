@@ -866,6 +866,7 @@ struct AddEditPayableSheet: View {
             payable.paymentMethod = selectedPaymentMethod
             payable.iconName = selectedIcon
             payable.customIconFileName = customIconFileName
+            payable.customIconData = CustomIconsStore.shared.loadPNGData(fileName: customIconFileName)
             payable.brandColorHexes = brandColorHexes
             payable.hexColor = selectedColorHex
             payable.websiteURLString = websiteCheck.normalized

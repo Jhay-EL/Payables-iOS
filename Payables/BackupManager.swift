@@ -241,16 +241,18 @@ public struct BackupManager {
     }
 
     /// Merges any duplicate categories sharing the same case-insensitive name, preserving all payable links.
+    /// Uses `persistentModelID` so even identical-UUID records created concurrently on separate CloudKit
+    /// devices converge cleanly onto a single canonical keeper.
     @discardableResult
     public static func deduplicateCategories(in modelContext: ModelContext) -> Int {
         let allCategories = (try? modelContext.fetch(FetchDescriptor<Category>())) ?? []
         guard allCategories.count > 1 else { return 0 }
 
         let allPayables = (try? modelContext.fetch(FetchDescriptor<Payable>())) ?? []
-        var payableCountByCategoryID: [UUID: Int] = [:]
+        var payableCountByModelID: [PersistentIdentifier: Int] = [:]
         for payable in allPayables {
-            if let catID = payable.category?.id {
-                payableCountByCategoryID[catID, default: 0] += 1
+            if let catModelID = payable.category?.persistentModelID {
+                payableCountByModelID[catModelID, default: 0] += 1
             }
         }
 
@@ -260,20 +262,31 @@ public struct BackupManager {
 
         var removedCount = 0
         for (key, group) in grouped where !key.isEmpty && group.count > 1 {
-            // Keep the category with the most payables (breaking ties by most recently created/restored, then non-default)
+            // Deterministic keeper order so multiple CloudKit devices converge on the exact same record:
+            // 1. Most payables attached
+            // 2. Canonical default UUID (if seeded via DataSeedHelper)
+            // 3. Non-default (user-customized) over default
+            // 4. Earliest createdAt
+            // 5. Lowest UUID string
             let sorted = group.sorted { lhs, rhs in
-                let lhsCount = payableCountByCategoryID[lhs.id, default: 0]
-                let rhsCount = payableCountByCategoryID[rhs.id, default: 0]
+                let lhsCount = payableCountByModelID[lhs.persistentModelID, default: 0]
+                let rhsCount = payableCountByModelID[rhs.persistentModelID, default: 0]
                 if lhsCount != rhsCount { return lhsCount > rhsCount }
+
+                let lhsCanonical = DataSeedHelper.defaultCategoryIDs.contains(lhs.id)
+                let rhsCanonical = DataSeedHelper.defaultCategoryIDs.contains(rhs.id)
+                if lhsCanonical != rhsCanonical { return lhsCanonical }
+
                 if lhs.isDefault != rhs.isDefault { return !lhs.isDefault }
-                return lhs.createdAt < rhs.createdAt
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+                return lhs.id.uuidString < rhs.id.uuidString
             }
 
             guard let keeper = sorted.first else { continue }
             let duplicates = sorted.dropFirst()
-            let duplicateIDs = Set(duplicates.map(\.id))
+            let duplicateModelIDs = Set(duplicates.map(\.persistentModelID))
 
-            for payable in allPayables where payable.category.map({ duplicateIDs.contains($0.id) }) == true {
+            for payable in allPayables where payable.category.map({ duplicateModelIDs.contains($0.persistentModelID) }) == true {
                 payable.category = keeper
             }
 
@@ -290,16 +303,18 @@ public struct BackupManager {
     }
 
     /// Merges any duplicate payment methods sharing the same case-insensitive name, preserving all payable links.
+    /// Uses `persistentModelID` so even identical-UUID records created concurrently on separate CloudKit
+    /// devices converge cleanly onto a single canonical keeper.
     @discardableResult
     public static func deduplicatePaymentMethods(in modelContext: ModelContext) -> Int {
         let allMethods = (try? modelContext.fetch(FetchDescriptor<PaymentMethod>())) ?? []
         guard allMethods.count > 1 else { return 0 }
 
         let allPayables = (try? modelContext.fetch(FetchDescriptor<Payable>())) ?? []
-        var payableCountByMethodID: [UUID: Int] = [:]
+        var payableCountByModelID: [PersistentIdentifier: Int] = [:]
         for payable in allPayables {
-            if let methodID = payable.paymentMethod?.id {
-                payableCountByMethodID[methodID, default: 0] += 1
+            if let methodModelID = payable.paymentMethod?.persistentModelID {
+                payableCountByModelID[methodModelID, default: 0] += 1
             }
         }
 
@@ -310,18 +325,24 @@ public struct BackupManager {
         var removedCount = 0
         for (key, group) in grouped where !key.isEmpty && group.count > 1 {
             let sorted = group.sorted { lhs, rhs in
-                let lhsCount = payableCountByMethodID[lhs.id, default: 0]
-                let rhsCount = payableCountByMethodID[rhs.id, default: 0]
+                let lhsCount = payableCountByModelID[lhs.persistentModelID, default: 0]
+                let rhsCount = payableCountByModelID[rhs.persistentModelID, default: 0]
                 if lhsCount != rhsCount { return lhsCount > rhsCount }
+
+                let lhsCanonical = DataSeedHelper.defaultPaymentMethodIDs.contains(lhs.id)
+                let rhsCanonical = DataSeedHelper.defaultPaymentMethodIDs.contains(rhs.id)
+                if lhsCanonical != rhsCanonical { return lhsCanonical }
+
                 if lhs.isDefault != rhs.isDefault { return !lhs.isDefault }
-                return lhs.createdAt < rhs.createdAt
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+                return lhs.id.uuidString < rhs.id.uuidString
             }
 
             guard let keeper = sorted.first else { continue }
             let duplicates = sorted.dropFirst()
-            let duplicateIDs = Set(duplicates.map(\.id))
+            let duplicateModelIDs = Set(duplicates.map(\.persistentModelID))
 
-            for payable in allPayables where payable.paymentMethod.map({ duplicateIDs.contains($0.id) }) == true {
+            for payable in allPayables where payable.paymentMethod.map({ duplicateModelIDs.contains($0.persistentModelID) }) == true {
                 payable.paymentMethod = keeper
             }
 
@@ -446,6 +467,7 @@ public struct BackupManager {
                 existing.websiteURLString = payDTO.websiteURLString
                 existing.iconName = payDTO.iconName
                 existing.customIconFileName = payDTO.customIconFileName
+                existing.customIconData = CustomIconsStore.shared.loadPNGData(fileName: payDTO.customIconFileName)
                 existing.brandColorsCSV = payDTO.brandColorsCSV
                 existing.hexColor = payDTO.hexColor
                 existing.category = cat
@@ -774,6 +796,7 @@ public struct BackupManager {
                 existing.websiteURLString = resolvedWebsite
                 existing.iconName = resolvedSymbol
                 existing.customIconFileName = resolvedCustomIconFile
+                existing.customIconData = CustomIconsStore.shared.loadPNGData(fileName: resolvedCustomIconFile)
                 existing.brandColorsCSV = brandColorsCSV
                 existing.hexColor = resolvedHex
                 existing.priceHistoryData = encodedHistoryData

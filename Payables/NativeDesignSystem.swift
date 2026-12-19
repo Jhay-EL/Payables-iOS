@@ -123,6 +123,9 @@ struct NativeTextBadge: View {
 
                 Text(text)
                     .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+                    .padding(.horizontal, 2)
                     .foregroundStyle(resolvedTint.contrastingForegroundColor)
 
             case .tintedGlass:
@@ -135,6 +138,9 @@ struct NativeTextBadge: View {
 
                 Text(text)
                     .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+                    .padding(.horizontal, 2)
                     .foregroundStyle(resolvedTint)
 
             case .monochrome:
@@ -143,6 +149,9 @@ struct NativeTextBadge: View {
 
                 Text(text)
                     .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+                    .padding(.horizontal, 2)
                     .foregroundStyle(.primary.opacity(0.88))
             }
         }
@@ -154,9 +163,14 @@ struct NativeTextBadge: View {
 struct NativePayableIconBadge: View {
     let iconName: String
     let customIconFileName: String?
+    var customIconData: Data? = nil
     let tint: Color
     var size: CGFloat = NativeMetrics.payableRowIconSize
     var cornerRadius: CGFloat = NativeMetrics.payableRowIconCornerRadius
+
+    private var hasCustomIcon: Bool {
+        customIconFileName != nil || customIconData != nil
+    }
 
     var body: some View {
         ZStack {
@@ -166,7 +180,8 @@ struct NativePayableIconBadge: View {
             PayableIconView(
                 iconName: iconName,
                 customIconFileName: customIconFileName,
-                size: customIconFileName != nil ? size : size * 0.62,
+                customIconData: customIconData,
+                size: hasCustomIcon ? size : size * 0.62,
                 symbolFontSize: size * 0.48,
                 foregroundColor: tint.contrastingForegroundColor,
                 cornerRadius: cornerRadius

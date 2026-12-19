@@ -74,15 +74,23 @@ struct PayablesApp: App {
             Category.self,
             PaymentMethod.self,
         ])
+        var cloudKitFallbackReason: String? = nil
+
         if PayablesApp.hasCloudKitEntitlement {
             let cloudConfiguration = ModelConfiguration(
                 schema: schema,
                 isStoredInMemoryOnly: false,
-                cloudKitDatabase: .private("iCloud.jhay.el.Payables")
+                cloudKitDatabase: .private(CloudKitSyncCoordinator.containerIdentifier)
             )
-            if let container = try? ModelContainer(for: schema, configurations: [cloudConfiguration]) {
+            do {
+                let container = try ModelContainer(for: schema, configurations: [cloudConfiguration])
+                CloudKitSyncCoordinator.shared.configure(cloudKitActive: true)
                 return container
+            } catch {
+                cloudKitFallbackReason = error.localizedDescription
             }
+        } else {
+            cloudKitFallbackReason = "iCloud entitlement not present in this build"
         }
 
         let localConfiguration = ModelConfiguration(
@@ -91,7 +99,12 @@ struct PayablesApp: App {
             cloudKitDatabase: .none
         )
         do {
-            return try ModelContainer(for: schema, configurations: [localConfiguration])
+            let container = try ModelContainer(for: schema, configurations: [localConfiguration])
+            CloudKitSyncCoordinator.shared.configure(
+                cloudKitActive: false,
+                fallbackReason: cloudKitFallbackReason
+            )
+            return container
         } catch {
             fatalError("Could not create ModelContainer: \(error)")
         }
@@ -100,6 +113,15 @@ struct PayablesApp: App {
     init() {
         NotificationManager.shared.configure(modelContainer: sharedModelContainer)
         AiSummaryNotificationService.shared.registerBackgroundTask(modelContainer: sharedModelContainer)
+    }
+
+    private func hasForeignCurrencyPayables(for mainCurrency: String, in context: ModelContext) -> Bool {
+        let normalizedMain = mainCurrency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let descriptor = FetchDescriptor<Payable>()
+        let payables = (try? context.fetch(descriptor)) ?? []
+        return payables.contains {
+            $0.currencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() != normalizedMain
+        }
     }
 
     var body: some Scene {
@@ -115,18 +137,24 @@ struct PayablesApp: App {
                 .onAppear {
                     iconManager.restoreMacIconIfNeeded()
                     DataSeedHelper.seedDefaultCategoriesIfNeeded(modelContext: sharedModelContainer.mainContext)
+                    CloudKitSyncCoordinator.shared.startObserving(container: sharedModelContainer)
                     WidgetSyncCoordinator.shared.start(container: sharedModelContainer)
                     CalendarSyncManager.shared.startObserving(container: sharedModelContainer)
                     AiSummaryNotificationService.shared.startObserving(container: sharedModelContainer)
                     AiSummaryNotificationService.shared.scheduleBackgroundRefreshIfNeeded()
                     Task {
                         await NotificationManager.shared.checkAuthorizationStatus()
-                        await exchangeService.ensureRatesLoaded()
+                        let hasForeign = hasForeignCurrencyPayables(for: defaultCurrency, in: sharedModelContainer.mainContext)
+                        await exchangeService.ensureRatesLoaded(mainCurrency: defaultCurrency, hasForeignPayables: hasForeign)
                         WidgetSyncCoordinator.shared.syncNow(modelContext: sharedModelContainer.mainContext)
                     }
                 }
-                .onChange(of: defaultCurrency) { _, _ in
-                    WidgetSyncCoordinator.shared.syncNow(modelContext: sharedModelContainer.mainContext)
+                .onChange(of: defaultCurrency) { _, newCurrency in
+                    let hasForeign = hasForeignCurrencyPayables(for: newCurrency, in: sharedModelContainer.mainContext)
+                    Task {
+                        await exchangeService.handleDefaultCurrencyChanged(to: newCurrency, hasForeignPayables: hasForeign)
+                        WidgetSyncCoordinator.shared.syncNow(modelContext: sharedModelContainer.mainContext)
+                    }
                 }
                 .onChange(of: appearance.themeMode) { _, _ in
                     WidgetSyncCoordinator.shared.reloadWidgetTimelines()
@@ -134,7 +162,7 @@ struct PayablesApp: App {
                 .onChange(of: appearance.activeAccentLabel) { _, _ in
                     WidgetSyncCoordinator.shared.reloadWidgetTimelines()
                 }
-                .onChange(of: exchangeService.lastUpdated) { _, _ in
+                .onChange(of: exchangeService.rateTable) { _, _ in
                     WidgetSyncCoordinator.shared.syncNow(modelContext: sharedModelContainer.mainContext)
                 }
         }

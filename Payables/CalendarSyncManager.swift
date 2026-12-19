@@ -12,6 +12,7 @@ import EventKit
 import Foundation
 import Observation
 import SwiftData
+import CoreData
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
@@ -92,6 +93,7 @@ final class CalendarSyncManager {
     private let eventStore = EKEventStore()
     private weak var observedContainer: ModelContainer?
     private var didSaveObserver: NSObjectProtocol?
+    private var remoteChangeObserver: NSObjectProtocol?
     private var debounceTask: Task<Void, Never>?
     private var needsFollowUpSync = false
 
@@ -112,6 +114,9 @@ final class CalendarSyncManager {
             if let existing = didSaveObserver {
                 NotificationCenter.default.removeObserver(existing)
             }
+            if let existing = remoteChangeObserver {
+                NotificationCenter.default.removeObserver(existing)
+            }
             didSaveObserver = NotificationCenter.default.addObserver(
                 forName: ModelContext.didSave,
                 object: nil,
@@ -119,6 +124,15 @@ final class CalendarSyncManager {
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.scheduleSyncIfEnabled()
+                }
+            }
+            remoteChangeObserver = NotificationCenter.default.addObserver(
+                forName: .NSPersistentStoreRemoteChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.scheduleSyncIfEnabled(delayMilliseconds: 700)
                 }
             }
         }

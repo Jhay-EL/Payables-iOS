@@ -10,8 +10,32 @@ import SwiftData
 
 @MainActor
 struct DataSeedHelper {
+    /// Stable, deterministic UUIDs for default seeded categories so multiple devices
+    /// syncing via CloudKit converge cleanly when deduplicating initial seeds.
+    static let defaultCategories: [(id: UUID, name: String, icon: String, color: String)] = [
+        (UUID(uuidString: "00000000-0000-4000-8000-000000000101")!, "Subscriptions", "sparkles", "#007AFF"),
+        (UUID(uuidString: "00000000-0000-4000-8000-000000000102")!, "Entertainment", "film.fill", "#FF2D55"),
+        (UUID(uuidString: "00000000-0000-4000-8000-000000000103")!, "Utilities", "bolt.fill", "#FF9500"),
+        (UUID(uuidString: "00000000-0000-4000-8000-000000000104")!, "Housing", "house.fill", "#5856D6"),
+        (UUID(uuidString: "00000000-0000-4000-8000-000000000105")!, "Cloud & Tech", "cloud.fill", "#5AC8FA"),
+        (UUID(uuidString: "00000000-0000-4000-8000-000000000106")!, "Health & Fitness", "heart.fill", "#FF3B30"),
+        (UUID(uuidString: "00000000-0000-4000-8000-000000000107")!, "Transportation", "car.fill", "#34C759"),
+        (UUID(uuidString: "00000000-0000-4000-8000-000000000108")!, "Food & Dining", "fork.knife", "#FF9500"),
+        (UUID(uuidString: "00000000-0000-4000-8000-000000000109")!, "Education", "graduationcap.fill", "#AF52DE")
+    ]
+
+    /// Stable, deterministic UUIDs for default seeded payment methods.
+    static let defaultPaymentMethods: [(id: UUID, name: String, digits: String?, icon: String, color: String)] = [
+        (UUID(uuidString: "00000000-0000-4000-8000-000000000201")!, "Apple Pay", nil, "apple.logo", "#1C1C1E"),
+        (UUID(uuidString: "00000000-0000-4000-8000-000000000202")!, "Credit Card", "4242", "creditcard.fill", "#007AFF"),
+        (UUID(uuidString: "00000000-0000-4000-8000-000000000203")!, "Bank Account", "9876", "building.columns.fill", "#34C759")
+    ]
+
+    static let defaultCategoryIDs: Set<UUID> = Set(defaultCategories.map(\.id))
+    static let defaultPaymentMethodIDs: Set<UUID> = Set(defaultPaymentMethods.map(\.id))
+
     static func seedDefaultCategoriesIfNeeded(modelContext: ModelContext) {
-        // Self-heal any duplicate categories or payment methods from earlier restores
+        // Self-heal any duplicate categories or payment methods from earlier restores or CloudKit sync
         BackupManager.deduplicateCategories(in: modelContext)
         BackupManager.deduplicatePaymentMethods(in: modelContext)
 
@@ -21,20 +45,9 @@ struct DataSeedHelper {
         let existingCategoriesCount = (try? modelContext.fetchCount(descriptor)) ?? 0
         guard existingCategoriesCount == 0 else { return }
 
-        let defaults: [(name: String, icon: String, color: String)] = [
-            ("Subscriptions", "sparkles", "#007AFF"),
-            ("Entertainment", "film.fill", "#FF2D55"),
-            ("Utilities", "bolt.fill", "#FF9500"),
-            ("Housing", "house.fill", "#5856D6"),
-            ("Cloud & Tech", "cloud.fill", "#5AC8FA"),
-            ("Health & Fitness", "heart.fill", "#FF3B30"),
-            ("Transportation", "car.fill", "#34C759"),
-            ("Food & Dining", "fork.knife", "#FF9500"),
-            ("Education", "graduationcap.fill", "#AF52DE")
-        ]
-
-        for item in defaults {
+        for item in defaultCategories {
             let category = Category(
+                id: item.id,
                 name: item.name,
                 iconName: item.icon,
                 hexColor: item.color,
@@ -48,13 +61,9 @@ struct DataSeedHelper {
         methodDescriptor.fetchLimit = 1
         let existingMethodsCount = (try? modelContext.fetchCount(methodDescriptor)) ?? 0
         if existingMethodsCount == 0 {
-            let methods: [(name: String, digits: String?, icon: String, color: String)] = [
-                ("Apple Pay", nil, "apple.logo", "#1C1C1E"),
-                ("Credit Card", "4242", "creditcard.fill", "#007AFF"),
-                ("Bank Account", "9876", "building.columns.fill", "#34C759")
-            ]
-            for method in methods {
+            for method in defaultPaymentMethods {
                 let pm = PaymentMethod(
+                    id: method.id,
                     name: method.name,
                     lastFourDigits: method.digits,
                     iconName: method.icon,

@@ -36,6 +36,7 @@ final class Payable {
     var websiteURLString: String = ""
     var iconName: String = "creditcard.fill"
     var customIconFileName: String? = nil
+    @Attribute(.externalStorage) var customIconData: Data? = nil
     var brandColorsCSV: String? = nil
     var hexColor: String = "#007AFF"
     var priceHistoryData: Data? = nil
@@ -61,6 +62,7 @@ final class Payable {
         websiteURLString: String = "",
         iconName: String = "creditcard.fill",
         customIconFileName: String? = nil,
+        customIconData: Data? = nil,
         brandColorsCSV: String? = nil,
         hexColor: String = "#007AFF",
         priceHistoryData: Data? = nil,
@@ -84,6 +86,7 @@ final class Payable {
         self.websiteURLString = websiteURLString
         self.iconName = iconName
         self.customIconFileName = customIconFileName
+        self.customIconData = customIconData ?? CustomIconsStore.shared.loadPNGData(fileName: customIconFileName)
         self.brandColorsCSV = brandColorsCSV
         self.hexColor = hexColor
         self.priceHistoryData = priceHistoryData
