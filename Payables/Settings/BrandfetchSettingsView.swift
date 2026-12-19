@@ -198,7 +198,7 @@ struct BrandfetchSettingsView: View {
                 }
             }
         }
-        .formStyle(.grouped)
+        .nativeGroupedFormStyle()
         .navigationTitle("Brandfetch API")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

@@ -22,9 +22,10 @@ struct AboutSettingsView: View {
             Section {
                 NativeSectionHeroCard(
                     iconName: "creditcard.and.123",
-                    tint: .accentColor,
+                    tint: .blue,
                     title: "Payables",
-                    description: "A privacy-first companion built to give you complete clarity and control over every recurring bill, subscription, and upcoming payment."
+                    description: "A privacy-first companion built to give you complete clarity and control over every recurring bill, subscription, and upcoming payment.",
+                    useAppAccent: true
                 )
             }
 
@@ -104,7 +105,7 @@ struct AboutSettingsView: View {
                 Text("Danger Zone")
             }
         }
-        .formStyle(.grouped)
+        .nativeGroupedFormStyle()
         .navigationTitle("About Payables")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -303,7 +304,7 @@ struct EraseDataSettingsView: View {
                 Text("Deleted items cannot be recovered unless you have a JSON backup.")
             }
         }
-        .formStyle(.grouped)
+        .nativeGroupedFormStyle()
         .navigationTitle("Erase Data")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

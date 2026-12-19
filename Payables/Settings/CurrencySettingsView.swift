@@ -34,6 +34,7 @@ struct CurrencyOption: Identifiable, Hashable {
 }
 
 struct CurrencySettingsView: View {
+    @Environment(\.appAppearance) private var appearance
     @AppStorage("defaultCurrency") private var defaultCurrency = "USD"
     @State private var searchText = ""
 
@@ -53,13 +54,14 @@ struct CurrencySettingsView: View {
                 ForEach(filteredCurrencies) { option in
                     Button {
                         defaultCurrency = option.code
+                        WidgetSyncCoordinator.shared.syncNow()
                     } label: {
                         HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                             Text(option.symbol)
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.accentColor.contrastingForegroundColor)
+                                .foregroundStyle(appearance.effectiveAccentColor.contrastingForegroundColor)
                                 .frame(width: NativeMetrics.rowIconSize, height: NativeMetrics.rowIconSize)
-                                .background(Color.accentColor.gradient)
+                                .background(appearance.effectiveAccentColor.gradient)
                                 .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.rowIconCornerRadius, style: .continuous))
 
                             VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
@@ -77,7 +79,7 @@ struct CurrencySettingsView: View {
                             if defaultCurrency == option.code {
                                 Image(systemName: "checkmark")
                                     .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(Color.accentColor)
+                                    .foregroundStyle(appearance.effectiveAccentColor)
                             }
                         }
                         .contentShape(Rectangle())

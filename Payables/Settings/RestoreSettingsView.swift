@@ -26,7 +26,7 @@ struct RestoreSettingsView: View {
                     showingImportSheet = true
                 } label: {
                     HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-                        NativeIconBadge(systemName: "square.and.arrow.down", tint: .accentColor)
+                        NativeIconBadge(systemName: "square.and.arrow.down", tint: .blue, useAppAccent: true)
 
                         VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                             Text("JSON Restore")
@@ -63,7 +63,7 @@ struct RestoreSettingsView: View {
                 Text("Cloud Sync")
             }
         }
-        .formStyle(.grouped)
+        .nativeGroupedFormStyle()
         .navigationTitle("Restore")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

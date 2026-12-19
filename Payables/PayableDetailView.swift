@@ -60,18 +60,22 @@ struct PayableDetailView: View {
 
             // Billing & Schedule
             scheduleSection
+                .nativeAdaptiveRowBackground()
 
             // Category & Payment
             categorizationSection
+                .nativeAdaptiveRowBackground()
 
             // Notes
             if !trimmedNotes.isEmpty {
                 notesSection
+                    .nativeAdaptiveRowBackground()
             }
 
             // Website
             if !payable.websiteURLString.isEmpty, let url = URL(string: payable.websiteURLString) {
                 websiteSection(url: url)
+                    .nativeAdaptiveRowBackground()
             }
 
             // Safe Bottom Destructive Action (Apple HIG)
@@ -84,13 +88,14 @@ struct PayableDetailView: View {
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
             }
+            .nativeAdaptiveRowBackground()
         }
         .nativeGroupedListStyle()
-        .listSectionSpacing(18)
-        .navigationTitle("")
         #if os(iOS)
+        .listSectionSpacing(18)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .navigationTitle("")
         .sensoryFeedback(.success, trigger: paymentTrigger)
         .sensoryFeedback(.selection, trigger: statusTrigger)
         .toolbar {
@@ -146,8 +151,7 @@ struct PayableDetailView: View {
             }
 
             Text(payable.formattedAmount)
-                .font(.system(size: 38, weight: .bold, design: .rounded))
-                .monospacedDigit()
+                .appAmountFont(size: 38, weight: .bold)
                 .foregroundStyle(.primary)
                 .contentTransition(.numericText())
                 .padding(.top, 2)

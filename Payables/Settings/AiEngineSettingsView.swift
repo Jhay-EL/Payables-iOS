@@ -17,7 +17,8 @@ struct AiEngineSettingsView: View {
                 HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                     NativeIconBadge(
                         systemName: advisorService.isAppleIntelligenceAvailable ? "apple.intelligence" : "cpu.fill",
-                        tint: advisorService.isAppleIntelligenceAvailable ? .purple : .accentColor
+                        tint: advisorService.isAppleIntelligenceAvailable ? .purple : .blue,
+                        useAppAccent: !advisorService.isAppleIntelligenceAvailable
                     )
 
                     VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
@@ -103,7 +104,7 @@ struct AiEngineSettingsView: View {
                 }
             }
         }
-        .formStyle(.grouped)
+        .nativeGroupedFormStyle()
         .navigationTitle("AI Engine")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

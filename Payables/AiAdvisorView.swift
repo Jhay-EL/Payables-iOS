@@ -10,6 +10,7 @@ import SwiftUI
 import SwiftData
 
 struct AiAdvisorView: View {
+    @Environment(\.appAppearance) private var appearance
     @AppStorage("defaultCurrency") private var defaultCurrency = "USD"
     @Query(sort: \Payable.nextDueDate) private var allPayables: [Payable]
 
@@ -278,7 +279,7 @@ struct AiAdvisorView: View {
         Section("Saving Tips") {
             ForEach(tips) { tip in
                 HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
-                    NativeIconBadge(systemName: "lightbulb.fill", tint: .accentColor)
+                    NativeIconBadge(systemName: "lightbulb.fill", tint: appearance.effectiveAccentColor)
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text(tip.title)
@@ -317,7 +318,7 @@ struct AiAdvisorView: View {
                     } else {
                         Image(systemName: "arrow.up.circle.fill")
                             .font(.system(size: 28))
-                            .foregroundStyle(questionText.trimmingCharacters(in: .whitespaces).isEmpty ? Color.secondary : Color.accentColor)
+                            .foregroundStyle(questionText.trimmingCharacters(in: .whitespaces).isEmpty ? Color.secondary : appearance.effectiveAccentColor)
                     }
                 }
                 .buttonStyle(.plain)
@@ -335,8 +336,8 @@ struct AiAdvisorView: View {
                         .font(.caption.weight(.medium))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 6)
-                        .background(Color.accentColor.opacity(0.12))
-                        .foregroundStyle(Color.accentColor)
+                        .background(appearance.effectiveAccentColor.opacity(0.12))
+                        .foregroundStyle(appearance.effectiveAccentColor)
                         .clipShape(Capsule())
                         .buttonStyle(.plain)
                     }

@@ -207,6 +207,7 @@ struct PayablesListView: View {
             Section {
                 heroTotalHeader
             }
+            .nativeAdaptiveRowBackground()
 
             // Active Filter Chips Summary (if filter sheet has criteria)
             if hasFilterCriteria {
@@ -234,6 +235,7 @@ struct PayablesListView: View {
                                 payable: payable,
                                 defaultCurrency: defaultCurrency
                             )
+                            .appRowDensity()
                         }
                         .swipeActions(edge: .leading, allowsFullSwipe: true) {
                             if payable.isActive {
@@ -320,6 +322,7 @@ struct PayablesListView: View {
                         }
                     }
                 }
+                .nativeAdaptiveRowBackground()
             }
         }
         .nativeGroupedListStyle()
@@ -401,8 +404,7 @@ struct PayablesListView: View {
                 .foregroundStyle(.secondary)
 
             Text(totalDisplayAmount.formatted(.currency(code: defaultCurrency)))
-                .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                .monospacedDigit()
+                .appAmountFont(.largeTitle, weight: .bold)
                 .foregroundStyle(.primary)
                 .contentTransition(.numericText())
 
@@ -554,14 +556,12 @@ private struct NativePayableRow: View {
 
             VStack(alignment: .trailing, spacing: 2) {
                 Text(primaryAmountText)
-                    .font(.body)
-                    .monospacedDigit()
+                    .appAmountFont(.body, weight: .medium)
                     .foregroundStyle(.primary)
 
                 if hasDifferentCurrency {
                     Text(payable.formattedAmount)
-                        .font(.caption)
-                        .monospacedDigit()
+                        .appAmountFont(.caption, weight: .regular)
                         .foregroundStyle(.secondary)
                 } else {
                     Text(payable.isRecurring ? payable.billingCycle.displayName : "One-time")
@@ -576,6 +576,7 @@ private struct NativePayableRow: View {
 // MARK: - Active Filter Chip
 
 private struct FilterActiveChip: View {
+    @Environment(\.appAppearance) private var appearance
     let label: String
     let onRemove: () -> Void
 
@@ -591,8 +592,8 @@ private struct FilterActiveChip: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
-        .background(Color.accentColor.opacity(0.15))
-        .foregroundStyle(Color.accentColor)
+        .background(appearance.effectiveAccentColor.opacity(0.15))
+        .foregroundStyle(appearance.effectiveAccentColor)
         .clipShape(Capsule())
     }
 }
@@ -601,6 +602,7 @@ private struct FilterActiveChip: View {
 
 private struct PayablesFilterSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appAppearance) private var appearance
 
     @Binding var selectedBillingCycle: BillingCycle?
     @Binding var selectedPaymentMethodIDs: Set<UUID>
@@ -629,7 +631,7 @@ private struct PayablesFilterSheet: View {
                                 if selectedBillingCycle == cycle {
                                     Image(systemName: "checkmark")
                                         .fontWeight(.semibold)
-                                        .foregroundStyle(Color.accentColor)
+                                        .foregroundStyle(appearance.effectiveAccentColor)
                                 }
                             }
                         }
@@ -653,7 +655,7 @@ private struct PayablesFilterSheet: View {
                                     if selectedPaymentMethodIDs.contains(method.id) {
                                         Image(systemName: "checkmark")
                                             .fontWeight(.semibold)
-                                            .foregroundStyle(Color.accentColor)
+                                            .foregroundStyle(appearance.effectiveAccentColor)
                                     }
                                 }
                             }

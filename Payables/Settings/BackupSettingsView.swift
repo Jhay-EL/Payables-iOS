@@ -46,7 +46,7 @@ struct BackupSettingsView: View {
                     prepareJSONExport()
                 } label: {
                     HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-                        NativeIconBadge(systemName: "square.and.arrow.up", tint: .accentColor)
+                        NativeIconBadge(systemName: "square.and.arrow.up", tint: .blue, useAppAccent: true)
 
                         VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                             Text("JSON Export")
@@ -64,7 +64,7 @@ struct BackupSettingsView: View {
                     prepareCSVExport()
                 } label: {
                     HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-                        NativeIconBadge(systemName: "tablecells", tint: .accentColor)
+                        NativeIconBadge(systemName: "tablecells", tint: .blue, useAppAccent: true)
 
                         VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                             Text("Spreadsheet Export (CSV)")
@@ -105,7 +105,7 @@ struct BackupSettingsView: View {
                 Text("Sample Data")
             }
         }
-        .formStyle(.grouped)
+        .nativeGroupedFormStyle()
         .navigationTitle("Backup & Export")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

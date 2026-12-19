@@ -89,7 +89,7 @@ struct SecuritySettingsView: View {
                 Text("Privacy")
             }
         }
-        .formStyle(.grouped)
+        .nativeGroupedFormStyle()
         .navigationTitle("Security")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

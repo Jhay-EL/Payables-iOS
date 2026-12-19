@@ -10,7 +10,7 @@ import SwiftUI
 import SwiftData
 
 struct DashboardView: View {
-    @Environment(\.modelContext) private var modelContext
+    @Environment(\.appAppearance) private var appearance
 
     @AppStorage("defaultCurrency") private var defaultCurrency = "USD"
     @AppStorage("dashboardHideUpcoming") private var hideUpcomingPayments = false
@@ -39,7 +39,6 @@ struct DashboardView: View {
     @State private var showingAddPayableSheet = false
     @State private var showingAddCategorySheet = false
     @State private var showingCategoryManager = false
-    @State private var categoryToDelete: Category?
 
     // MARK: - Derived Data (Matching Android Dashboard Logic)
 
@@ -134,27 +133,6 @@ struct DashboardView: View {
             showingPriceTrackerPush = false
             showingCategoryManager = false
         }
-        .alert(
-            "Delete Category",
-            isPresented: Binding(
-                get: { categoryToDelete != nil },
-                set: { if !$0 { categoryToDelete = nil } }
-            ),
-            presenting: categoryToDelete
-        ) { category in
-            Button("Delete", role: .destructive) {
-                withAnimation {
-                    modelContext.delete(category)
-                    try? modelContext.save()
-                }
-                categoryToDelete = nil
-            }
-            Button("Cancel", role: .cancel) {
-                categoryToDelete = nil
-            }
-        } message: { category in
-            Text("Delete '\(category.name)'? Payables in this category won't be deleted.")
-        }
     }
 
     // MARK: - Main Scroll Content
@@ -233,7 +211,7 @@ struct DashboardView: View {
                 title: "All",
                 count: activePayables.count,
                 iconName: "square.grid.2x2.fill",
-                tint: .accentColor,
+                tint: appearance.effectiveAccentColor,
                 filter: .all
             )
 
@@ -253,6 +231,7 @@ struct DashboardView: View {
                 filter: .thisMonth
             )
         }
+        .nativeAdaptiveRowBackground()
     }
 
     // MARK: - 2. Upcoming Payments Carousel
@@ -324,20 +303,6 @@ struct DashboardView: View {
                         tint: category.color,
                         filter: filter
                     )
-                    .contextMenu {
-                        Button(role: .destructive) {
-                            categoryToDelete = category
-                        } label: {
-                            Label("Delete Category", systemImage: "trash")
-                        }
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button(role: .destructive) {
-                            categoryToDelete = category
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
-                    }
                 }
             }
         } header: {
@@ -353,6 +318,7 @@ struct DashboardView: View {
                 }
             }
         }
+        .nativeAdaptiveRowBackground()
     }
 
     // MARK: - 4. Insights, AI Savings Advisor & Price Increase Tracker Section
@@ -364,7 +330,7 @@ struct DashboardView: View {
                 title: "Spending Insights",
                 subtitle: insightsSubtitle,
                 iconName: "chart.bar.xaxis",
-                tint: .accentColor,
+                tint: appearance.effectiveAccentColor,
                 destination: { InsightsView(embedInNavigationStack: false) },
                 splitAction: onOpenInsights
             )
@@ -395,6 +361,7 @@ struct DashboardView: View {
                 splitAction: onOpenPriceTracker
             )
         }
+        .nativeAdaptiveRowBackground()
     }
 
     private func priceTrackerSubtitle(alertCount: Int) -> String {
@@ -444,6 +411,7 @@ struct DashboardView: View {
                 filter: .finished
             )
         }
+        .nativeAdaptiveRowBackground()
     }
 
     // MARK: - Native Row Builders
@@ -641,15 +609,13 @@ private struct UpcomingPaymentCardView: View {
                     Spacer()
 
                     Text(displayPrice)
-                        .font(.headline)
-                        .monospacedDigit()
+                        .appAmountFont(.headline, weight: .semibold)
                         .foregroundStyle(.primary)
                 }
             }
             .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardCornerRadius, style: .continuous))
+            .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius, interactive: true)
         }
         .buttonStyle(.plain)
     }

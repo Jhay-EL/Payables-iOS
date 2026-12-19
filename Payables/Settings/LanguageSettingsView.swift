@@ -47,7 +47,7 @@ struct LanguageSettingsView: View {
                 #endif
             }
         }
-        .formStyle(.grouped)
+        .nativeGroupedFormStyle()
         .navigationTitle("Language")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

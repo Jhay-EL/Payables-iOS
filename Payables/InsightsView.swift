@@ -19,6 +19,7 @@ private struct BreakdownDisplayItem: Identifiable {
 }
 
 struct InsightsView: View {
+    @Environment(\.appAppearance) private var appearance
     @AppStorage("defaultCurrency") private var defaultCurrency = "USD"
 
     @Query(sort: \Payable.nextDueDate) private var allPayables: [Payable]
@@ -182,7 +183,7 @@ struct InsightsView: View {
         } action: { newWidth in
             containerWidth = newWidth
         }
-        .background(Color(nsColorOrUIColor: .systemGroupedBackground))
+        .background(AppCanvasBackdropView())
         .navigationTitle("Insights")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
@@ -313,7 +314,7 @@ struct InsightsView: View {
                     unconvertedRatesBanner
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
-                        .background(Color.accentColor.opacity(0.12))
+                        .background(appearance.effectiveAccentColor.opacity(0.12))
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
 
@@ -352,9 +353,8 @@ struct InsightsView: View {
                     .foregroundStyle(.secondary)
 
                 Text(CurrencyConverter.format(double: averageCostAmount, currencyCode: defaultCurrency))
-                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.accentColor)
+                    .appAmountFont(.largeTitle, weight: .bold)
+                    .foregroundStyle(appearance.effectiveAccentColor)
                     .contentTransition(.numericText())
                     .animation(.snappy, value: averageCostAmount)
             }
@@ -372,7 +372,7 @@ struct InsightsView: View {
 
     private var unconvertedRatesBanner: some View {
         HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-            NativeIconBadge(systemName: "info.circle.fill", tint: .accentColor)
+            NativeIconBadge(systemName: "info.circle.fill", tint: appearance.effectiveAccentColor)
 
             Text(
                 unconvertedCount == 1
@@ -429,7 +429,7 @@ struct InsightsView: View {
                     Image(systemName: "ellipsis.circle")
                         .font(.subheadline)
                 }
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(appearance.effectiveAccentColor)
                 .textCase(nil)
             }
         }
@@ -515,7 +515,7 @@ struct InsightsView: View {
                         Image(systemName: "ellipsis.circle")
                             .font(.title3)
                     }
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(appearance.effectiveAccentColor)
                 }
             }
 
@@ -628,7 +628,7 @@ struct InsightsView: View {
                                 Text(displayAmountText)
                                     .font(.footnote.weight(.medium))
                                     .monospacedDigit()
-                                    .foregroundStyle(Color.accentColor)
+                                    .foregroundStyle(appearance.effectiveAccentColor)
 
                                 Image(systemName: "chevron.right")
                                     .font(.caption2)
@@ -710,7 +710,7 @@ struct InsightsView: View {
                 forecastHorizonBar(
                     label: "1Y",
                     ratio: animateForecastBars ? (forecast.forecast1Year / maxForecast) : 0,
-                    color: .accentColor
+                    color: appearance.effectiveAccentColor
                 )
             }
             .onAppear {
@@ -737,7 +737,7 @@ struct InsightsView: View {
                     label: "Next 1 Year",
                     amount: forecast.forecast1Year,
                     trend: forecast.trend1Year,
-                    color: .accentColor
+                    color: appearance.effectiveAccentColor
                 )
             }
 
@@ -834,7 +834,7 @@ struct InsightsView: View {
             label = "Trending up"
         case .down:
             iconName = "arrow.down.right"
-            tint = .accentColor
+            tint = appearance.effectiveAccentColor
             label = "Trending down"
         case .stable:
             iconName = "arrow.right"
@@ -863,7 +863,7 @@ struct InsightsView: View {
                     Text("Peak: \(peak.month.shortMonthLabel()) (\(CurrencyConverter.format(double: peak.amount, currencyCode: defaultCurrency)))")
                         .font(.caption.weight(.medium))
                         .monospacedDigit()
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(appearance.effectiveAccentColor)
                 }
             }
 
@@ -884,8 +884,8 @@ struct InsightsView: View {
                                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                                     .fill(
                                         isSelected
-                                            ? Color.accentColor
-                                            : (isPeak ? Color.accentColor : Color.accentColor.opacity(0.38))
+                                            ? appearance.effectiveAccentColor
+                                            : (isPeak ? appearance.effectiveAccentColor : appearance.effectiveAccentColor.opacity(0.38))
                                     )
                                     .overlay {
                                         if isSelected {
@@ -898,7 +898,7 @@ struct InsightsView: View {
 
                             Text(point.month.narrowMonthLabel())
                                 .font(.caption2.weight(isPeak || isSelected ? .bold : .regular))
-                                .foregroundStyle(isPeak || isSelected ? Color.accentColor : .secondary)
+                                .foregroundStyle(isPeak || isSelected ? appearance.effectiveAccentColor : .secondary)
                         }
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
@@ -1022,7 +1022,7 @@ struct InsightsView: View {
                 Text("\(sign)\(formattedDelta)/\(change.billingCycleShortLabel)")
                     .font(.footnote.weight(.semibold))
                     .monospacedDigit()
-                    .foregroundStyle(delta >= 0.0 ? Color.red : Color.accentColor)
+                    .foregroundStyle(delta >= 0.0 ? Color.red : appearance.effectiveAccentColor)
             }
         }
     }
@@ -1104,7 +1104,7 @@ struct InsightsView: View {
                 Text("-\(formatted)/mo")
                     .font(.footnote.weight(.medium))
                     .monospacedDigit()
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(appearance.effectiveAccentColor)
             }
         }
     }
@@ -1311,7 +1311,7 @@ struct InsightsView: View {
             return (rawKey, matched?.color ?? Self.fallbackPalette[index % Self.fallbackPalette.count])
         case .billingCycle:
             let color: Color = switch rawKey {
-            case BillingCycle.monthly.rawValue: .accentColor
+            case BillingCycle.monthly.rawValue: appearance.effectiveAccentColor
             case BillingCycle.yearly.rawValue: .indigo
             case BillingCycle.quarterly.rawValue: .teal
             case BillingCycle.weekly.rawValue: .orange

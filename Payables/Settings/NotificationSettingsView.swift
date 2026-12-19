@@ -105,7 +105,7 @@ struct NotificationSettingsView: View {
                 Text("Highlight potential subscription price increases discovered by the Price Increase Tracker.")
             }
         }
-        .formStyle(.grouped)
+        .nativeGroupedFormStyle()
         .navigationTitle("Notifications")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

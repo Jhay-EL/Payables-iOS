@@ -64,7 +64,7 @@ struct IntegrationsSettingsView: View {
                 Text("Privacy")
             }
         }
-        .formStyle(.grouped)
+        .nativeGroupedFormStyle()
         .navigationTitle("Siri & Shortcuts")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
