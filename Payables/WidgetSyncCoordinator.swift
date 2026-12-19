@@ -1,0 +1,107 @@
+//
+//  WidgetSyncCoordinator.swift
+//  Payables
+//
+//  Keeps the shared App Group widget snapshot synchronized with SwiftData,
+//  currency preferences, and cached FX rates, reloading WidgetKit timelines.
+//
+
+import Foundation
+import SwiftData
+import WidgetKit
+
+@MainActor
+final class WidgetSyncCoordinator {
+    static let shared = WidgetSyncCoordinator()
+
+    private weak var observedContainer: ModelContainer?
+    private var didSaveObserver: NSObjectProtocol?
+    private var debounceTask: Task<Void, Never>?
+
+    private init() {}
+
+    /// Starts observing `ModelContext.didSave` notifications for the given `ModelContainer`
+    /// and performs an initial snapshot sync.
+    func start(container: ModelContainer) {
+        if observedContainer !== container {
+            observedContainer = container
+            if let existing = didSaveObserver {
+                NotificationCenter.default.removeObserver(existing)
+            }
+            didSaveObserver = NotificationCenter.default.addObserver(
+                forName: ModelContext.didSave,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.scheduleSync()
+                }
+            }
+        }
+        syncNow(modelContext: container.mainContext)
+    }
+
+    /// Coalesces bursts of saves (e.g. seeding or backup restore) into a single snapshot write and timeline reload.
+    func scheduleSync(delayMilliseconds: UInt64 = 180) {
+        debounceTask?.cancel()
+        debounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(delayMilliseconds)))
+            guard !Task.isCancelled, let self, let container = self.observedContainer else { return }
+            self.syncNow(modelContext: container.mainContext)
+        }
+    }
+
+    /// Immediately exports active payables into the shared App Group snapshot and reloads WidgetKit timelines.
+    func syncNow(modelContext: ModelContext? = nil) {
+        guard let context = modelContext ?? observedContainer?.mainContext else { return }
+
+        let descriptor = FetchDescriptor<Payable>(sortBy: [SortDescriptor(\.nextDueDate)])
+        let allPayables = (try? context.fetch(descriptor)) ?? []
+        let activeItems = Self.makeWidgetItems(from: allPayables)
+
+        let defaultCurrency = UserDefaults.standard.string(forKey: "defaultCurrency") ?? "USD"
+        let liveRates = CurrencyExchangeService.shared.ratesPerUSD
+
+        let snapshot = WidgetSnapshot(
+            generatedAt: Date(),
+            defaultCurrency: defaultCurrency,
+            liveRatesPerUSD: liveRates,
+            items: activeItems
+        )
+
+        WidgetSharedStore.saveSnapshot(snapshot)
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    /// Reloads WidgetKit timelines after appearance/config changes without re-querying SwiftData.
+    func reloadWidgetTimelines() {
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    /// Converts live SwiftData `Payable` models into lightweight `WidgetPayableItem` records.
+    static func makeWidgetItems(from payables: [Payable]) -> [WidgetPayableItem] {
+        payables
+            .filter { $0.isActive }
+            .map { payable in
+                let amountDouble = NSDecimalNumber(decimal: payable.amount).doubleValue
+                let historyItems = payable.priceHistory.map { entry in
+                    WidgetPriceHistoryItem(
+                        effectiveDate: entry.effectiveDate,
+                        amount: NSDecimalNumber(decimal: entry.amount).doubleValue,
+                        currencyCode: entry.currencyCode
+                    )
+                }
+                return WidgetPayableItem(
+                    id: payable.id,
+                    title: payable.title,
+                    amount: amountDouble,
+                    currencyCode: payable.currencyCode,
+                    nextDueDate: payable.nextDueDate,
+                    endDate: payable.endDate,
+                    categoryHexColor: payable.category?.hexColor ?? payable.hexColor,
+                    payableHexColor: payable.hexColor,
+                    priceHistory: historyItems
+                )
+            }
+    }
+}

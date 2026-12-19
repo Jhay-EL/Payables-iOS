@@ -8,5 +8,18 @@
 	</array>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Protect your sensitive subscriptions and financial commitments with Face ID.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>jhay.el.Payables</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>payables</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>
