@@ -37,7 +37,6 @@ struct DashboardView: View {
     @State private var showingPriceTrackerPush = false
     @State private var showingAddPayableSheet = false
     @State private var showingAddCategorySheet = false
-    @State private var showingCustomizeSheet = false
     @State private var showingCategoryManager = false
     @State private var categoryToDelete: Category?
 
@@ -126,14 +125,6 @@ struct DashboardView: View {
         .sheet(isPresented: $showingAddCategorySheet) {
             QuickAddCategorySheet()
         }
-        .sheet(isPresented: $showingCustomizeSheet) {
-            CustomizeDashboardSheet(
-                hideUpcomingPayments: $hideUpcomingPayments,
-                hideCategories: $hideCategories,
-                hideInsights: $hideInsights,
-                hidePausedFinished: $hidePausedFinished
-            )
-        }
         .alert(
             "Delete Category",
             isPresented: Binding(
@@ -205,24 +196,6 @@ struct DashboardView: View {
                     }
                 } label: {
                     Label("Add", systemImage: "plus")
-                }
-            }
-
-            ToolbarItem(placement: .secondaryAction) {
-                Menu {
-                    Button {
-                        showingCustomizeSheet = true
-                    } label: {
-                        Label("Customize Dashboard", systemImage: "slider.horizontal.3")
-                    }
-
-                    Button {
-                        showingCategoryManager = true
-                    } label: {
-                        Label("Manage Categories", systemImage: "folder")
-                    }
-                } label: {
-                    Label("More", systemImage: "ellipsis.circle")
                 }
             }
         }
@@ -670,61 +643,6 @@ private struct UpcomingPaymentCardView: View {
             .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardCornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
-    }
-}
-
-// MARK: - Customize Dashboard Sheet (Hide / Show Panels)
-
-private struct CustomizeDashboardSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    @Binding var hideUpcomingPayments: Bool
-    @Binding var hideCategories: Bool
-    @Binding var hideInsights: Bool
-    @Binding var hidePausedFinished: Bool
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Toggle("Show Upcoming Payments", isOn: Binding(
-                        get: { !hideUpcomingPayments },
-                        set: { hideUpcomingPayments = !$0 }
-                    ))
-
-                    Toggle("Show Categories", isOn: Binding(
-                        get: { !hideCategories },
-                        set: { hideCategories = !$0 }
-                    ))
-
-                    Toggle("Show Insights", isOn: Binding(
-                        get: { !hideInsights },
-                        set: { hideInsights = !$0 }
-                    ))
-
-                    Toggle("Show Paused & Finished", isOn: Binding(
-                        get: { !hidePausedFinished },
-                        set: { hidePausedFinished = !$0 }
-                    ))
-                } header: {
-                    Text("Dashboard Panels")
-                } footer: {
-                    Text("Choose which sections appear on your Payables dashboard.")
-                }
-            }
-            .navigationTitle("Customize Dashboard")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        dismiss()
-                    }
-                }
-            }
-        }
-        .presentationDetents([.medium])
     }
 }
 

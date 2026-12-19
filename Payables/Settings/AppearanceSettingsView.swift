@@ -2,7 +2,7 @@
 //  AppearanceSettingsView.swift
 //  Payables
 //
-//  Dedicated Appearance settings page (Light, Dark, System theme).
+//  Dedicated Appearance settings page (Light, Dark, System theme & dashboard panels).
 //
 
 import SwiftUI
@@ -49,6 +49,10 @@ enum AppThemeMode: String, CaseIterable, Identifiable {
 
 struct AppearanceSettingsView: View {
     @AppStorage("appThemeMode") private var appThemeModeRaw = AppThemeMode.system.rawValue
+    @AppStorage("dashboardHideUpcoming") private var hideUpcomingPayments = false
+    @AppStorage("dashboardHideCategories") private var hideCategories = false
+    @AppStorage("dashboardHideInsights") private var hideInsights = false
+    @AppStorage("dashboardHidePausedFinished") private var hidePausedFinished = false
 
     private var selectedTheme: AppThemeMode {
         AppThemeMode(rawValue: appThemeModeRaw) ?? .system
@@ -95,6 +99,32 @@ struct AppearanceSettingsView: View {
                 Text("Theme")
             } footer: {
                 Text("Choose how Payables looks across iOS, iPadOS, and macOS.")
+            }
+
+            Section {
+                Toggle("Show Upcoming Payments", isOn: Binding(
+                    get: { !hideUpcomingPayments },
+                    set: { hideUpcomingPayments = !$0 }
+                ))
+
+                Toggle("Show Categories", isOn: Binding(
+                    get: { !hideCategories },
+                    set: { hideCategories = !$0 }
+                ))
+
+                Toggle("Show Insights", isOn: Binding(
+                    get: { !hideInsights },
+                    set: { hideInsights = !$0 }
+                ))
+
+                Toggle("Show Paused & Finished", isOn: Binding(
+                    get: { !hidePausedFinished },
+                    set: { hidePausedFinished = !$0 }
+                ))
+            } header: {
+                Text("Customize Dashboard")
+            } footer: {
+                Text("Choose which sections appear on your Payables dashboard.")
             }
         }
         .formStyle(.grouped)
