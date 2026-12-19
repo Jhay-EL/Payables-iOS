@@ -33,13 +33,11 @@ struct SettingsView: View {
         case security
         case currency
         case language
-        case backup
-        case restore
+        case backupRestore
         case categories
         case paymentMethods
         case aiEngine
         case emailScanner
-        case brandfetch
         case integrations
         case about
 
@@ -72,8 +70,7 @@ struct SettingsView: View {
                 }
 
                 Section("Data Management") {
-                    macSettingsRow(.backup, icon: "icloud.and.arrow.up.fill", tint: .blue, title: "Backup & Export")
-                    macSettingsRow(.restore, icon: "arrow.counterclockwise.circle.fill", tint: .indigo, title: "Restore")
+                    macSettingsRow(.backupRestore, icon: "arrow.clockwise.icloud.fill", tint: .blue, title: "Backup & Restore")
                     macSettingsRow(.categories, icon: "folder.fill", tint: .orange, title: "Categories")
                     macSettingsRow(.paymentMethods, icon: "creditcard.fill", tint: .mint, title: "Payment Methods")
                 }
@@ -81,7 +78,6 @@ struct SettingsView: View {
                 Section("AI & Integrations") {
                     macSettingsRow(.aiEngine, icon: advisorService.isAppleIntelligenceAvailable ? "apple.intelligence" : "cpu.fill", tint: .purple, title: "AI Engine", value: advisorService.isAppleIntelligenceAvailable ? "Apple Intelligence" : "On-Device")
                     macSettingsRow(.emailScanner, icon: "envelope.badge.shield.half.filled.fill", tint: .blue, title: "AI Email Scanner", value: emailAccountStore.accounts.isEmpty ? "Off" : "\(emailAccountStore.enabledAccounts.count) Active")
-                    macSettingsRow(.brandfetch, icon: "photo.badge.magnifyingglass", tint: .indigo, title: "Brandfetch API", value: BrandfetchKeyStore.isConfigured ? "Active" : "Off")
                     macSettingsRow(.integrations, icon: "sparkles", tint: .pink, title: "Siri & Shortcuts")
                 }
 
@@ -154,10 +150,8 @@ struct SettingsView: View {
             CurrencySettingsView()
         case .language:
             LanguageSettingsView()
-        case .backup:
-            BackupSettingsView()
-        case .restore:
-            RestoreSettingsView()
+        case .backupRestore:
+            BackupRestoreSettingsView()
         case .categories:
             CategoryManagerView()
         case .paymentMethods:
@@ -166,8 +160,6 @@ struct SettingsView: View {
             AiEngineSettingsView()
         case .emailScanner:
             EmailScannerSettingsView()
-        case .brandfetch:
-            BrandfetchSettingsView()
         case .integrations:
             IntegrationsSettingsView()
         case .about:
@@ -251,22 +243,12 @@ struct SettingsView: View {
                 // MARK: - Data Management
                 Section("Data Management") {
                     NavigationLink {
-                        BackupSettingsView()
+                        BackupRestoreSettingsView()
                     } label: {
                         SettingsMenuRow(
-                            icon: "icloud.and.arrow.up.fill",
+                            icon: "arrow.clockwise.icloud.fill",
                             tint: .blue,
-                            title: "Backup & Export"
-                        )
-                    }
-
-                    NavigationLink {
-                        RestoreSettingsView()
-                    } label: {
-                        SettingsMenuRow(
-                            icon: "arrow.counterclockwise.circle.fill",
-                            tint: .indigo,
-                            title: "Restore"
+                            title: "Backup & Restore"
                         )
                     }
 
@@ -313,17 +295,6 @@ struct SettingsView: View {
                             tint: .blue,
                             title: "AI Email Scanner",
                             value: emailAccountStore.accounts.isEmpty ? "Off" : "\(emailAccountStore.enabledAccounts.count) Active"
-                        )
-                    }
-
-                    NavigationLink {
-                        BrandfetchSettingsView()
-                    } label: {
-                        SettingsMenuRow(
-                            icon: "photo.badge.magnifyingglass",
-                            tint: .indigo,
-                            title: "Brandfetch API",
-                            value: BrandfetchKeyStore.isConfigured ? "Active" : "Off"
                         )
                     }
 

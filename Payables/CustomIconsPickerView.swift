@@ -498,9 +498,9 @@ struct CustomIconsPickerView: View {
             errorMessage = "No brand found for \"\(domain)\". Try entering the website domain directly (e.g. netflix.com)."
         case .missingApiKey:
             hasConfiguredApiKey = false
-            errorMessage = "No Brandfetch API key configured. Tap the key icon or open Settings → Brandfetch API."
+            errorMessage = "No Brandfetch API key configured. Tap the key icon or open Settings → AI Engine → Brandfetch API."
         case .invalidApiKey:
-            errorMessage = "Brandfetch rejected your API key (401/403). Update your key in Settings → Brandfetch API."
+            errorMessage = "Brandfetch rejected your API key (401/403). Update your key in Settings → AI Engine → Brandfetch API."
         case .rateLimitExceeded:
             errorMessage = "Brandfetch rate limit reached (429). Try again later."
         case .httpError(let code):

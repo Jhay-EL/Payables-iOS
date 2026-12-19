@@ -10,6 +10,20 @@ import SwiftUI
 struct AiEngineSettingsView: View {
     @State private var advisorService = AiSavingsAdvisorService.shared
     @State private var showingCacheClearedAlert = false
+    @State private var brandfetchConfigured = BrandfetchKeyStore.isConfigured
+    @State private var freecurrencyStatusText = Self.currentFreecurrencyStatus()
+
+    private static func currentFreecurrencyStatus() -> String {
+        if FreecurrencyKeyStore.hasCustomKey {
+            return "Custom"
+        }
+        return FreecurrencyKeyStore.hasBuiltInKey ? "Default" : "Fallback"
+    }
+
+    private func refreshApiStatuses() {
+        brandfetchConfigured = BrandfetchKeyStore.isConfigured
+        freecurrencyStatusText = Self.currentFreecurrencyStatus()
+    }
 
     var body: some View {
         Form {
@@ -96,6 +110,62 @@ struct AiEngineSettingsView: View {
             }
 
             Section {
+                NavigationLink {
+                    BrandfetchSettingsView()
+                } label: {
+                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                        NativeIconBadge(systemName: "photo.badge.magnifyingglass", tint: .indigo)
+
+                        VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
+                            Text("Brandfetch API")
+                                .font(.body)
+                                .foregroundStyle(.primary)
+                            Text("Fetch official brand logos & colors")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .nativeSeparatorAlignedToText()
+
+                        Spacer(minLength: 8)
+
+                        Text(brandfetchConfigured ? "Active" : "Off")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                NavigationLink {
+                    FreecurrencySettingsView()
+                } label: {
+                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                        NativeIconBadge(systemName: "arrow.triangle.2.circlepath.circle.fill", tint: .green)
+
+                        VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
+                            Text("FreecurrencyAPI")
+                                .font(.body)
+                                .foregroundStyle(.primary)
+                            Text("Live exchange rates & quota tracking")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .nativeSeparatorAlignedToText()
+
+                        Spacer(minLength: 8)
+
+                        Text(freecurrencyStatusText)
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            } header: {
+                Text("External APIs")
+            } footer: {
+                Text("Manage API keys for brand logo lookups and live exchange rates. These services are separate from on-device AI analysis.")
+            }
+
+            Section {
                 HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
                     NativeIconBadge(systemName: "lock.shield.fill", tint: .green)
 
@@ -127,6 +197,9 @@ struct AiEngineSettingsView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .onAppear {
+            refreshApiStatuses()
+        }
         .alert("AI Cache Cleared", isPresented: $showingCacheClearedAlert) {
             Button("OK") {}
         } message: {
