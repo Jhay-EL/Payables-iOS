@@ -17,9 +17,21 @@ final class BiometricAuthManager {
     var isUnlocked: Bool = false
     var isAuthenticating: Bool = false
     var biometryName: String = "Biometrics"
+    private var shouldSuppressNextAutoLock: Bool = false
 
     private init() {
         updateBiometryType()
+    }
+
+    /// Prevents biometric auto-lock from firing once when returning from a system sheet (e.g. OAuth sign-in).
+    func suppressNextAutoLock() {
+        shouldSuppressNextAutoLock = true
+    }
+
+    func consumeAutoLockSuppression() -> Bool {
+        guard shouldSuppressNextAutoLock else { return false }
+        shouldSuppressNextAutoLock = false
+        return true
     }
 
     func updateBiometryType() {

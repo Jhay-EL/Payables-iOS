@@ -16,6 +16,7 @@ struct SettingsView: View {
     @State private var notificationManager = NotificationManager.shared
     @State private var biometricAuthManager = BiometricAuthManager.shared
     @State private var advisorService = AiSavingsAdvisorService.shared
+    @State private var emailAccountStore = EmailAccountStore.shared
 
     @AppStorage("defaultCurrency") private var defaultCurrency = "USD"
     @AppStorage("reminderDaysBefore") private var reminderDaysBefore = 1
@@ -152,6 +153,17 @@ struct SettingsView: View {
                     }
 
                     NavigationLink {
+                        EmailScannerSettingsView()
+                    } label: {
+                        SettingsMenuRow(
+                            icon: "envelope.badge.shield.half.filled.fill",
+                            tint: .blue,
+                            title: "AI Email Scanner",
+                            value: emailAccountStore.accounts.isEmpty ? "Off" : "\(emailAccountStore.enabledAccounts.count) Active"
+                        )
+                    }
+
+                    NavigationLink {
                         BrandfetchSettingsView()
                     } label: {
                         SettingsMenuRow(
@@ -223,6 +235,7 @@ private struct SettingsMenuRow: View {
                     .lineLimit(1)
             }
         }
+        .appRowDensity()
     }
 }
 
