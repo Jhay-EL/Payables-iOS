@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		A1B2C3D42FFC100E0057A301 /* PayablesWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FFC10050057A301 /* PayablesWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		B1B2C3D42FFC200E0057A301 /* PayablesShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B1B2C3D42FFC20050057A301 /* PayablesShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -17,6 +18,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = A1B2C3D42FFC10040057A301;
 			remoteInfo = PayablesWidgetExtension;
+		};
+		B1B2C3D42FFC200F0057A301 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F47CE6C22FFC0FA90057A301 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B1B2C3D42FFC20040057A301;
+			remoteInfo = PayablesShareExtension;
 		};
 		F47CE6DC2FFC0FA90057A301 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -42,6 +50,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				A1B2C3D42FFC100E0057A301 /* PayablesWidgetExtension.appex in Embed Foundation Extensions */,
+				B1B2C3D42FFC200E0057A301 /* PayablesShareExtension.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -50,6 +59,7 @@
 
 /* Begin PBXFileReference section */
 		A1B2C3D42FFC10050057A301 /* PayablesWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PayablesWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		B1B2C3D42FFC20050057A301 /* PayablesShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PayablesShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		F47CE6CA2FFC0FA90057A301 /* Payables.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Payables.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F47CE6DB2FFC0FA90057A301 /* PayablesTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PayablesTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F47CE6E52FFC0FAA0057A301 /* PayablesUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PayablesUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -62,6 +72,13 @@
 				Info.plist,
 			);
 			target = A1B2C3D42FFC10040057A301 /* PayablesWidgetExtension */;
+		};
+		B1B2C3D42FFC20030057A301 /* Exceptions for "PayablesShareExtension" folder in "PayablesShareExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = B1B2C3D42FFC20040057A301 /* PayablesShareExtension */;
 		};
 		F47CE6ED2FFC0FAA0057A301 /* Exceptions for "Payables" folder in "Payables" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
@@ -86,6 +103,19 @@
 			path = PayablesWidget;
 			sourceTree = "<group>";
 		};
+		B1B2C3D42FFC20010057A301 /* PayablesShareShared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = PayablesShareShared;
+			sourceTree = "<group>";
+		};
+		B1B2C3D42FFC20020057A301 /* PayablesShareExtension */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				B1B2C3D42FFC20030057A301 /* Exceptions for "PayablesShareExtension" folder in "PayablesShareExtension" target */,
+			);
+			path = PayablesShareExtension;
+			sourceTree = "<group>";
+		};
 		F47CE6CC2FFC0FA90057A301 /* Payables */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
@@ -108,6 +138,13 @@
 
 /* Begin PBXFrameworksBuildPhase section */
 		A1B2C3D42FFC10070057A301 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B1B2C3D42FFC20070057A301 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -144,6 +181,8 @@
 				F47CE6CC2FFC0FA90057A301 /* Payables */,
 				A1B2C3D42FFC10010057A301 /* PayablesWidgetShared */,
 				A1B2C3D42FFC10020057A301 /* PayablesWidget */,
+				B1B2C3D42FFC20010057A301 /* PayablesShareShared */,
+				B1B2C3D42FFC20020057A301 /* PayablesShareExtension */,
 				F47CE6DE2FFC0FA90057A301 /* PayablesTests */,
 				F47CE6E82FFC0FAA0057A301 /* PayablesUITests */,
 				F47CE6CB2FFC0FA90057A301 /* Products */,
@@ -155,6 +194,7 @@
 			children = (
 				F47CE6CA2FFC0FA90057A301 /* Payables.app */,
 				A1B2C3D42FFC10050057A301 /* PayablesWidgetExtension.appex */,
+				B1B2C3D42FFC20050057A301 /* PayablesShareExtension.appex */,
 				F47CE6DB2FFC0FA90057A301 /* PayablesTests.xctest */,
 				F47CE6E52FFC0FAA0057A301 /* PayablesUITests.xctest */,
 			);
@@ -187,6 +227,29 @@
 			productReference = A1B2C3D42FFC10050057A301 /* PayablesWidgetExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		B1B2C3D42FFC20040057A301 /* PayablesShareExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B1B2C3D42FFC20090057A301 /* Build configuration list for PBXNativeTarget "PayablesShareExtension" */;
+			buildPhases = (
+				B1B2C3D42FFC20060057A301 /* Sources */,
+				B1B2C3D42FFC20070057A301 /* Frameworks */,
+				B1B2C3D42FFC20080057A301 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				B1B2C3D42FFC20010057A301 /* PayablesShareShared */,
+				B1B2C3D42FFC20020057A301 /* PayablesShareExtension */,
+			);
+			name = PayablesShareExtension;
+			packageProductDependencies = (
+			);
+			productName = PayablesShareExtension;
+			productReference = B1B2C3D42FFC20050057A301 /* PayablesShareExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		F47CE6C92FFC0FA90057A301 /* Payables */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = F47CE6EE2FFC0FAA0057A301 /* Build configuration list for PBXNativeTarget "Payables" */;
@@ -200,9 +263,11 @@
 			);
 			dependencies = (
 				A1B2C3D42FFC10100057A301 /* PBXTargetDependency */,
+				B1B2C3D42FFC20100057A301 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A1B2C3D42FFC10010057A301 /* PayablesWidgetShared */,
+				B1B2C3D42FFC20010057A301 /* PayablesShareShared */,
 				F47CE6CC2FFC0FA90057A301 /* Payables */,
 			);
 			name = Payables;
@@ -271,6 +336,9 @@
 					A1B2C3D42FFC10040057A301 = {
 						CreatedOnToolsVersion = 27.3;
 					};
+					B1B2C3D42FFC20040057A301 = {
+						CreatedOnToolsVersion = 27.3;
+					};
 					F47CE6C92FFC0FA90057A301 = {
 						CreatedOnToolsVersion = 26.6;
 					};
@@ -300,6 +368,7 @@
 			targets = (
 				F47CE6C92FFC0FA90057A301 /* Payables */,
 				A1B2C3D42FFC10040057A301 /* PayablesWidgetExtension */,
+				B1B2C3D42FFC20040057A301 /* PayablesShareExtension */,
 				F47CE6DA2FFC0FA90057A301 /* PayablesTests */,
 				F47CE6E42FFC0FAA0057A301 /* PayablesUITests */,
 			);
@@ -308,6 +377,13 @@
 
 /* Begin PBXResourcesBuildPhase section */
 		A1B2C3D42FFC10080057A301 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B1B2C3D42FFC20080057A301 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -345,6 +421,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B1B2C3D42FFC20060057A301 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		F47CE6C62FFC0FA90057A301 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -373,6 +456,11 @@
 			isa = PBXTargetDependency;
 			target = A1B2C3D42FFC10040057A301 /* PayablesWidgetExtension */;
 			targetProxy = A1B2C3D42FFC100F0057A301 /* PBXContainerItemProxy */;
+		};
+		B1B2C3D42FFC20100057A301 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B1B2C3D42FFC20040057A301 /* PayablesShareExtension */;
+			targetProxy = B1B2C3D42FFC200F0057A301 /* PBXContainerItemProxy */;
 		};
 		F47CE6DD2FFC0FA90057A301 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -473,6 +561,92 @@
 			};
 			name = Release;
 		};
+		B1B2C3D42FFC200A0057A301 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = PayablesShareExtension/PayablesShareExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = B39NS5RK6C;
+				ENABLE_APP_SANDBOX = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PayablesShareExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Scan with Payables";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.5;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = jhay.el.Payables.PayablesShareExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = auto;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B1B2C3D42FFC200B0057A301 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = PayablesShareExtension/PayablesShareExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = B39NS5RK6C;
+				ENABLE_APP_SANDBOX = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PayablesShareExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Scan with Payables";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.5;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = jhay.el.Payables.PayablesShareExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = auto;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 		F47CE6EF2FFC0FAA0057A301 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -480,6 +654,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Payables/Payables.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "Payables/Payables-macOS.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
@@ -509,7 +684,7 @@
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = auto;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx xros xrsimulator";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -527,6 +702,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Payables/Payables.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "Payables/Payables-macOS.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
@@ -556,7 +732,7 @@
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = auto;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx xros xrsimulator";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -700,7 +876,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = auto;
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx xros xrsimulator";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
@@ -726,7 +902,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = auto;
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx xros xrsimulator";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
@@ -751,7 +927,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = auto;
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx xros xrsimulator";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
@@ -776,7 +952,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = auto;
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx xros xrsimulator";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
@@ -795,6 +971,15 @@
 			buildConfigurations = (
 				A1B2C3D42FFC100A0057A301 /* Debug */,
 				A1B2C3D42FFC100B0057A301 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B1B2C3D42FFC20090057A301 /* Build configuration list for PBXNativeTarget "PayablesShareExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B1B2C3D42FFC200A0057A301 /* Debug */,
+				B1B2C3D42FFC200B0057A301 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

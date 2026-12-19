@@ -27,6 +27,9 @@ struct ContentView: View {
     @State private var splitDestination: SplitDetailDestination = Self.initialSplitDestination()
     @State private var deepLinkedPayable: Payable? = nil
     @State private var pendingDeepLink: WidgetDeepLink? = nil
+    @State private var sharedEmailScanTarget: EmailScanLaunchTarget? = nil
+    @State private var pendingSharedTargetForDisclosure: EmailScanLaunchTarget? = nil
+    @State private var showingSharedScanDisclosure = false
 
     private static func initialTab() -> TabItem {
         switch AppAppearanceManager.shared.defaultLaunchTab {
@@ -86,9 +89,13 @@ struct ContentView: View {
             if newPhase == .background {
                 WidgetSyncCoordinator.shared.syncNow(modelContext: modelContext)
                 if biometricLockEnabled {
-                    backgroundedAt = Date()
-                    if autoLockTimeoutSeconds == 0 {
-                        biometricAuthManager.isUnlocked = false
+                    if biometricAuthManager.consumeAutoLockSuppression() {
+                        backgroundedAt = nil
+                    } else {
+                        backgroundedAt = Date()
+                        if autoLockTimeoutSeconds == 0 {
+                            biometricAuthManager.isUnlocked = false
+                        }
                     }
                 }
             } else if newPhase == .active {
@@ -106,9 +113,16 @@ struct ContentView: View {
                         Task {
                             _ = await biometricAuthManager.authenticate()
                         }
+                    } else {
+                        checkPendingSharedEmailsIfUnlocked()
                     }
+                } else {
+                    checkPendingSharedEmailsIfUnlocked()
                 }
             }
+        }
+        .onAppear {
+            checkPendingSharedEmailsIfUnlocked()
         }
         .onOpenURL { url in
             guard let link = WidgetDeepLink.parse(url) else { return }
@@ -119,9 +133,41 @@ struct ContentView: View {
             }
         }
         .onChange(of: biometricAuthManager.isUnlocked) { _, unlocked in
-            if unlocked, let pending = pendingDeepLink {
-                pendingDeepLink = nil
-                applyDeepLink(pending)
+            if unlocked {
+                if let pending = pendingDeepLink {
+                    pendingDeepLink = nil
+                    applyDeepLink(pending)
+                } else {
+                    checkPendingSharedEmailsIfUnlocked()
+                }
+            }
+        }
+        .sheet(isPresented: $showingSharedScanDisclosure) {
+            EmailScannerDisclosureSheet(
+                mode: .importOrScan,
+                onAllow: {
+                    showingSharedScanDisclosure = false
+                    if let target = pendingSharedTargetForDisclosure {
+                        pendingSharedTargetForDisclosure = nil
+                        sharedEmailScanTarget = target
+                    }
+                },
+                onCancel: {
+                    showingSharedScanDisclosure = false
+                    pendingSharedTargetForDisclosure = nil
+                }
+            )
+        }
+        .sheet(item: $sharedEmailScanTarget) { target in
+            NavigationStack {
+                EmailScanReviewView(launchTarget: target)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close") {
+                                sharedEmailScanTarget = nil
+                            }
+                        }
+                    }
             }
         }
         .sheet(item: $deepLinkedPayable) { payable in
@@ -161,6 +207,41 @@ struct ContentView: View {
             } else {
                 applyDeepLink(.allPayables)
             }
+
+        case .scanSharedEmail:
+            consumeAndLaunchSharedEmailScan()
+        }
+    }
+
+    private func checkPendingSharedEmailsIfUnlocked() {
+        guard !biometricLockEnabled || biometricAuthManager.isUnlocked else { return }
+        guard sharedEmailScanTarget == nil, !showingSharedScanDisclosure else { return }
+        if SharedEmailHandoffStore.hasPendingItems() {
+            consumeAndLaunchSharedEmailScan()
+        }
+    }
+
+    private func consumeAndLaunchSharedEmailScan() {
+        let payloads = SharedEmailHandoffStore.consumePending()
+        guard !payloads.isEmpty else { return }
+
+        let parsed = payloads.compactMap { payload in
+            EmailPreFilter.parseRawEmailOrEML(
+                payload.rawContent,
+                sourceLabel: payload.sourceLabel,
+                defaultDate: payload.sharedAt
+            )
+        }
+        guard !parsed.isEmpty else { return }
+
+        let label = payloads.count == 1 ? payloads[0].sourceLabel : "\(payloads.count) Shared Emails"
+        let target = EmailScanLaunchTarget.importedMessages(parsed, label: label)
+
+        if EmailAccountStore.shared.hasAcceptedDisclosure {
+            sharedEmailScanTarget = target
+        } else {
+            pendingSharedTargetForDisclosure = target
+            showingSharedScanDisclosure = true
         }
     }
 

@@ -323,6 +323,7 @@ public struct WidgetAppearanceConfig: Codable, Equatable, Sendable {
 public enum WidgetDeepLink: Equatable, Sendable {
     case allPayables
     case payable(id: UUID)
+    case scanSharedEmail
 
     public var url: URL {
         switch self {
@@ -330,6 +331,8 @@ public enum WidgetDeepLink: Equatable, Sendable {
             return URL(string: "\(PayablesWidgetConstants.urlScheme)://all")!
         case .payable(let id):
             return URL(string: "\(PayablesWidgetConstants.urlScheme)://payable/\(id.uuidString)")!
+        case .scanSharedEmail:
+            return URL(string: "\(PayablesWidgetConstants.urlScheme)://scan-shared")!
         }
     }
 
@@ -345,6 +348,8 @@ public enum WidgetDeepLink: Equatable, Sendable {
                 return .payable(id: uuid)
             }
             return .allPayables
+        case "scan-shared":
+            return .scanSharedEmail
         default:
             return nil
         }
