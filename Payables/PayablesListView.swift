@@ -246,15 +246,19 @@ struct PayablesListView: View {
                             }
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) {
+                            Button {
                                 withAnimation(.spring) {
-                                    NotificationManager.shared.cancelNotification(for: payable)
-                                    modelContext.delete(payable)
+                                    payable.toggleFinished()
+                                    updateNotification(for: payable)
                                     try? modelContext.save()
                                 }
                             } label: {
-                                Label("Delete", systemImage: "trash")
+                                Label(
+                                    payable.isFinished ? "Reactivate" : "Finish",
+                                    systemImage: payable.isFinished ? "arrow.uturn.backward.circle.fill" : "checkmark.seal.fill"
+                                )
                             }
+                            .tint(payable.isFinished ? .blue : .indigo)
 
                             if !payable.isFinished {
                                 Button {
@@ -340,40 +344,50 @@ struct PayablesListView: View {
             }
             #endif
 
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    showingFilterSheet = true
-                } label: {
-                    Image(systemName: hasFilterCriteria
-                          ? "line.3.horizontal.decrease.circle.fill"
-                          : "line.3.horizontal.decrease.circle")
-                }
-                .accessibilityLabel("Filter Payables")
-
+            ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Picker("Sort By", selection: $sortOption) {
-                        ForEach(SortOption.allCases) { option in
-                            Text(option.rawValue).tag(option)
+                    if !filter.isPausedList && !filter.isFinishedList {
+                        Button {
+                            showingAddSheet = true
+                        } label: {
+                            Label("Add Payable", systemImage: "plus")
                         }
                     }
 
-                    Divider()
+                    Button {
+                        showingFilterSheet = true
+                    } label: {
+                        Label(
+                            hasFilterCriteria ? "Filter (Active)" : "Filter",
+                            systemImage: hasFilterCriteria
+                                ? "line.3.horizontal.decrease.circle.fill"
+                                : "line.3.horizontal.decrease.circle"
+                        )
+                    }
 
-                    Picker("Direction", selection: $sortDirection) {
-                        Label("Ascending", systemImage: "arrow.up").tag(SortDirection.ascending)
-                        Label("Descending", systemImage: "arrow.down").tag(SortDirection.descending)
+                    Menu {
+                        Picker("Sort By", selection: $sortOption) {
+                            ForEach(SortOption.allCases) { option in
+                                Text(option.rawValue).tag(option)
+                            }
+                        }
+
+                        Divider()
+
+                        Picker("Direction", selection: $sortDirection) {
+                            Label("Ascending", systemImage: "arrow.up").tag(SortDirection.ascending)
+                            Label("Descending", systemImage: "arrow.down").tag(SortDirection.descending)
+                        }
+                    } label: {
+                        Label("Sort", systemImage: "arrow.up.arrow.down")
                     }
                 } label: {
-                    Label("Sort", systemImage: "arrow.up.arrow.down")
+                    Label(
+                        "Options",
+                        systemImage: hasFilterCriteria ? "ellipsis.circle.fill" : "ellipsis"
+                    )
                 }
-
-                if !filter.isPausedList && !filter.isFinishedList {
-                    Button {
-                        showingAddSheet = true
-                    } label: {
-                        Label("Add Payable", systemImage: "plus")
-                    }
-                }
+                .accessibilityLabel("Payables Options")
             }
         }
     }
