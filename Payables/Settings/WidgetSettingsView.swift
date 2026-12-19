@@ -14,6 +14,7 @@
 import SwiftUI
 import SwiftData
 import PhotosUI
+import ImageIO
 
 struct WidgetSettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -21,12 +22,16 @@ struct WidgetSettingsView: View {
     @Query(sort: \Payable.nextDueDate) private var allPayables: [Payable]
 
     @AppStorage("defaultCurrency") private var defaultCurrency = "USD"
+    @AppStorage("widgetPreviewWallpaperPreset") private var previewWallpaperPresetRaw = PreviewWallpaperPreset.system.rawValue
     @State private var exchangeService = CurrencyExchangeService.shared
 
     @State private var selectedSize: PayablesWidgetPreviewSize = .medium
     @State private var config: WidgetAppearanceConfig = WidgetSharedStore.loadConfig()
     @State private var previewBackgroundImage: WidgetPlatformImage? = WidgetSharedStore.loadSourceBackgroundImage()
     @State private var selectedPhotoItem: PhotosPickerItem? = nil
+    @State private var customPreviewWallpaper: WidgetPlatformImage? = PreviewWallpaperStore.load()
+    @State private var selectedWallpaperItem: PhotosPickerItem? = nil
+    @State private var isWallpaperPickerPresented = false
     @State private var customTintPickerColor: Color = WidgetColorHelper.color(fromHex: WidgetAppearanceConfig.defaultTintColorHex)
     @State private var customTextPickerColor: Color = .white
     @State private var isLoadingPhoto = false
@@ -91,12 +96,16 @@ struct WidgetSettingsView: View {
     private var previewStageHeight: CGFloat {
         switch selectedSize {
         case .small, .medium:
-            return 196
+            return 216
         case .large:
-            return 364
+            return 384
         case .lockScreen:
-            return 132
+            return 168
         }
+    }
+
+    private var activeWallpaperPreset: PreviewWallpaperPreset {
+        PreviewWallpaperPreset(rawValue: previewWallpaperPresetRaw) ?? .system
     }
 
     var body: some View {
@@ -104,16 +113,43 @@ struct WidgetSettingsView: View {
             // MARK: - Live Preview Stage
             Section {
                 VStack(spacing: 16) {
-                    previewCanvas
-                        .frame(maxWidth: .infinity)
-                        .frame(height: previewStageHeight)
-                        .background(previewWallpaperBackdrop)
-                        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-                        )
-                        .animation(sizeMorphAnimation, value: selectedSize)
+                    ZStack {
+                        previewWallpaperBackdrop
+
+                        VStack(spacing: selectedSize == .lockScreen ? 10 : 7) {
+                            if selectedSize == .lockScreen {
+                                Text(Date.now, format: .dateTime.hour().minute())
+                                    .font(.system(size: 36, weight: .bold, design: .rounded))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.white.opacity(0.92))
+                                    .shadow(color: .black.opacity(0.28), radius: 6, x: 0, y: 2)
+                                    .transition(.opacity.combined(with: .move(edge: .top)))
+                            }
+
+                            previewCanvas
+
+                            if selectedSize != .lockScreen {
+                                Text("Payables")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(.white)
+                                    .shadow(color: .black.opacity(0.55), radius: 2.5, x: 0, y: 1)
+                                    .transition(.opacity)
+                            }
+                        }
+                        .padding(.vertical, 12)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: previewStageHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .overlay(alignment: .topTrailing) {
+                        previewWallpaperMenuButton
+                            .padding(10)
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                    )
+                    .animation(sizeMorphAnimation, value: selectedSize)
 
                     Picker(
                         "Widget Size",
@@ -342,6 +378,16 @@ struct WidgetSettingsView: View {
         .onChange(of: selectedPhotoItem) { _, newItem in
             guard let newItem else { return }
             loadPickedPhoto(newItem)
+        }
+        .photosPicker(
+            isPresented: $isWallpaperPickerPresented,
+            selection: $selectedWallpaperItem,
+            matching: .images,
+            photoLibrary: .shared()
+        )
+        .onChange(of: selectedWallpaperItem) { _, newItem in
+            guard let newItem else { return }
+            loadPreviewWallpaperPhoto(newItem)
         }
         .onDisappear {
             flushPendingSaves()
@@ -675,30 +721,238 @@ struct WidgetSettingsView: View {
         .animation(.easeInOut(duration: 0.22), value: config.tintTone)
     }
 
-    private var previewWallpaperBackdrop: some View {
-        ZStack {
-            if colorScheme == .dark {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.14, green: 0.16, blue: 0.34),
-                        Color(red: 0.24, green: 0.15, blue: 0.38),
-                        Color(red: 0.10, green: 0.22, blue: 0.36)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            } else {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.78, green: 0.85, blue: 0.98),
-                        Color(red: 0.86, green: 0.81, blue: 0.97),
-                        Color(red: 0.77, green: 0.90, blue: 0.96)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
+    private var previewWallpaperMenuButton: some View {
+        Menu {
+            Button {
+                isWallpaperPickerPresented = true
+            } label: {
+                Label(
+                    customPreviewWallpaper == nil ? "Use Your Wallpaper Photo…" : "Change Wallpaper Photo…",
+                    systemImage: "photo.on.rectangle.angled"
                 )
             }
+
+            if customPreviewWallpaper != nil {
+                Button(role: .destructive) {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        PreviewWallpaperStore.remove()
+                        customPreviewWallpaper = nil
+                    }
+                } label: {
+                    Label("Remove Custom Wallpaper", systemImage: "trash")
+                }
+            }
+
+            Divider()
+
+            Section("Preview Backdrop") {
+                ForEach(PreviewWallpaperPreset.allCases) { preset in
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            if customPreviewWallpaper != nil {
+                                PreviewWallpaperStore.remove()
+                                customPreviewWallpaper = nil
+                            }
+                            previewWallpaperPresetRaw = preset.rawValue
+                        }
+                    } label: {
+                        if customPreviewWallpaper == nil && activeWallpaperPreset == preset {
+                            Label(preset.displayTitle, systemImage: "checkmark")
+                        } else {
+                            Text(preset.displayTitle)
+                        }
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "photo.on.rectangle.angled")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(
+                    Circle()
+                        .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.6)
+                )
+                .shadow(color: .black.opacity(0.22), radius: 4, x: 0, y: 2)
         }
+        .accessibilityLabel("Preview Wallpaper")
+    }
+
+    @ViewBuilder
+    private var previewWallpaperBackdrop: some View {
+        ZStack {
+            if let customWallpaper = customPreviewWallpaper {
+                GeometryReader { proxy in
+                    wallpaperSwiftUIImage(customWallpaper)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                }
+            } else {
+                presetWallpaperView(for: activeWallpaperPreset)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func presetWallpaperView(for preset: PreviewWallpaperPreset) -> some View {
+        switch preset {
+        case .system:
+            if colorScheme == .dark {
+                // Realistic iPhone Pro dark wave wallpaper aesthetic
+                ZStack {
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.05, green: 0.05, blue: 0.11),
+                            Color(red: 0.11, green: 0.10, blue: 0.22),
+                            Color(red: 0.04, green: 0.04, blue: 0.08)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+
+                    Ellipse()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(red: 0.34, green: 0.36, blue: 0.68).opacity(0.55), Color.clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .frame(width: 340, height: 190)
+                        .rotationEffect(.degrees(-22))
+                        .blur(radius: 26)
+                        .offset(x: -70, y: -55)
+
+                    Ellipse()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(red: 0.44, green: 0.34, blue: 0.64).opacity(0.42), Color.clear],
+                                startPoint: .bottomTrailing,
+                                endPoint: .topLeading
+                            )
+                        )
+                        .frame(width: 320, height: 180)
+                        .rotationEffect(.degrees(18))
+                        .blur(radius: 28)
+                        .offset(x: 90, y: 65)
+                }
+            } else {
+                // Airy iOS light wallpaper aesthetic
+                ZStack {
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.62, green: 0.78, blue: 0.98),
+                            Color(red: 0.78, green: 0.74, blue: 0.96),
+                            Color(red: 0.64, green: 0.86, blue: 0.95)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+
+                    Circle()
+                        .fill(Color.white.opacity(0.45))
+                        .frame(width: 240, height: 240)
+                        .blur(radius: 36)
+                        .offset(x: -95, y: -60)
+
+                    Circle()
+                        .fill(Color(red: 0.98, green: 0.72, blue: 0.84).opacity(0.42))
+                        .frame(width: 220, height: 220)
+                        .blur(radius: 34)
+                        .offset(x: 100, y: 65)
+                }
+            }
+
+        case .midnight:
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.04, green: 0.08, blue: 0.18),
+                        Color(red: 0.08, green: 0.16, blue: 0.32),
+                        Color(red: 0.02, green: 0.04, blue: 0.10)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                Circle()
+                    .fill(Color.blue.opacity(0.40))
+                    .frame(width: 220, height: 220)
+                    .blur(radius: 40)
+                    .offset(x: 90, y: -40)
+            }
+
+        case .aurora:
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.04, green: 0.16, blue: 0.24),
+                        Color(red: 0.12, green: 0.12, blue: 0.34),
+                        Color(red: 0.05, green: 0.28, blue: 0.26)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                Circle()
+                    .fill(Color.mint.opacity(0.38))
+                    .frame(width: 220, height: 220)
+                    .blur(radius: 40)
+                    .offset(x: -85, y: 45)
+                Circle()
+                    .fill(Color.indigo.opacity(0.42))
+                    .frame(width: 210, height: 210)
+                    .blur(radius: 38)
+                    .offset(x: 95, y: -45)
+            }
+
+        case .sunset:
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.32, green: 0.12, blue: 0.36),
+                        Color(red: 0.72, green: 0.26, blue: 0.34),
+                        Color(red: 0.88, green: 0.54, blue: 0.26)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                Circle()
+                    .fill(Color.orange.opacity(0.36))
+                    .frame(width: 220, height: 220)
+                    .blur(radius: 40)
+                    .offset(x: 85, y: 55)
+            }
+
+        case .daylight:
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.54, green: 0.78, blue: 0.99),
+                        Color(red: 0.72, green: 0.86, blue: 1.00),
+                        Color(red: 0.88, green: 0.93, blue: 0.99)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                Circle()
+                    .fill(Color.white.opacity(0.55))
+                    .frame(width: 240, height: 240)
+                    .blur(radius: 36)
+                    .offset(x: -70, y: -50)
+            }
+        }
+    }
+
+    private func wallpaperSwiftUIImage(_ image: WidgetPlatformImage) -> Image {
+        #if canImport(UIKit)
+        Image(uiImage: image)
+        #elseif canImport(AppKit)
+        Image(nsImage: image)
+        #else
+        Image(systemName: "photo")
+        #endif
     }
 
     // MARK: - Swatch Controls
@@ -751,6 +1005,38 @@ struct WidgetSettingsView: View {
     }
 
     // MARK: - Persistence & Photo Handling
+
+    private func loadPreviewWallpaperPhoto(_ item: PhotosPickerItem) {
+        Task {
+            do {
+                if let rawData = try await item.loadTransferable(type: Data.self) {
+                    let savedImage = await Task.detached(priority: .userInitiated) {
+                        PreviewWallpaperStore.save(rawData: rawData)
+                    }.value
+                    await MainActor.run {
+                        selectedWallpaperItem = nil
+                        if let savedImage {
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                customPreviewWallpaper = savedImage
+                            }
+                        } else {
+                            photoLoadErrorMessage = "Unable to process the selected wallpaper image."
+                        }
+                    }
+                } else {
+                    await MainActor.run {
+                        selectedWallpaperItem = nil
+                        photoLoadErrorMessage = "Unable to load selected wallpaper."
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    selectedWallpaperItem = nil
+                    photoLoadErrorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
 
     private func loadPickedPhoto(_ item: PhotosPickerItem) {
         isLoadingPhoto = true
@@ -861,6 +1147,77 @@ struct WidgetSettingsView: View {
         customTintPickerColor = WidgetColorHelper.color(fromHex: WidgetAppearanceConfig.defaultTintColorHex)
         WidgetSharedStore.saveConfig(config)
         WidgetSyncCoordinator.shared.reloadWidgetTimelines()
+    }
+}
+
+// MARK: - Preview Wallpaper Presets & Local Storage
+
+private enum PreviewWallpaperPreset: String, CaseIterable, Identifiable {
+    case system = "system"
+    case midnight = "midnight"
+    case aurora = "aurora"
+    case sunset = "sunset"
+    case daylight = "daylight"
+
+    var id: String { rawValue }
+
+    var displayTitle: String {
+        switch self {
+        case .system: return "Apple Default"
+        case .midnight: return "Midnight"
+        case .aurora: return "Aurora"
+        case .sunset: return "Sunset"
+        case .daylight: return "Daylight"
+        }
+    }
+}
+
+private enum PreviewWallpaperStore {
+    private static var fileURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = base.appendingPathComponent("PayablesPreview", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir.appendingPathComponent("device_preview_wallpaper.jpg")
+    }
+
+    static func load() -> WidgetPlatformImage? {
+        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+        return WidgetPlatformImage(data: data)
+    }
+
+    static func save(rawData: Data) -> WidgetPlatformImage? {
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithData(rawData as CFData, sourceOptions as CFDictionary) else {
+            return nil
+        }
+        let downsampleOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1200
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, downsampleOptions as CFDictionary) else {
+            return nil
+        }
+
+        #if canImport(UIKit)
+        let image = UIImage(cgImage: cgImage)
+        guard let jpeg = image.jpegData(compressionQuality: 0.85) else { return nil }
+        #elseif canImport(AppKit)
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        guard let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.85]),
+              let image = NSImage(data: jpeg) else { return nil }
+        #endif
+
+        try? jpeg.write(to: fileURL, options: .atomic)
+        return image
+    }
+
+    static func remove() {
+        try? FileManager.default.removeItem(at: fileURL)
     }
 }
 

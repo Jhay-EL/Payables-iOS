@@ -429,6 +429,35 @@ struct AddEditPayableSheet: View {
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
 
+                        #if os(macOS)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 10)], spacing: 10) {
+                            ForEach(brandColorHexes, id: \.self) { hex in
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.18)) {
+                                        selectedColorHex = hex
+                                        customColor = Color(hex: hex)
+                                    }
+                                } label: {
+                                    Circle()
+                                        .fill(Color(hex: hex))
+                                        .frame(width: 30, height: 30)
+                                        .overlay {
+                                            Circle()
+                                                .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
+                                        }
+                                        .overlay {
+                                            if selectedColorHex.uppercased() == hex.uppercased() {
+                                                Image(systemName: "checkmark")
+                                                    .font(.caption.bold())
+                                                    .foregroundStyle(Color(hex: hex).contrastingForegroundColor)
+                                            }
+                                        }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        #else
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 12) {
                                 ForEach(brandColorHexes, id: \.self) { hex in
@@ -458,10 +487,36 @@ struct AddEditPayableSheet: View {
                             }
                             .padding(.vertical, 4)
                         }
+                        #endif
                     }
                 }
 
                 // Preset Color Swatches
+                #if os(macOS)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 10)], spacing: 10) {
+                    ForEach(availableColors, id: \.self) { hex in
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                selectedColorHex = hex
+                                customColor = Color(hex: hex)
+                            }
+                        } label: {
+                            Circle()
+                                .fill(Color(hex: hex))
+                                .frame(width: 30, height: 30)
+                                .overlay {
+                                    if selectedColorHex.uppercased() == hex.uppercased() {
+                                        Image(systemName: "checkmark")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(Color(hex: hex).contrastingForegroundColor)
+                                    }
+                                }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 4)
+                #else
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
                         ForEach(availableColors, id: \.self) { hex in
@@ -487,6 +542,7 @@ struct AddEditPayableSheet: View {
                     }
                     .padding(.vertical, 6)
                 }
+                #endif
 
                 // Native Custom Color Picker
                 ColorPicker("Custom Color", selection: $customColor, supportsOpacity: false)
@@ -495,6 +551,30 @@ struct AddEditPayableSheet: View {
                     }
 
                 // Built-in SF Symbol Selector
+                #if os(macOS)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 42), spacing: 10)], spacing: 10) {
+                    ForEach(availableIcons, id: \.self) { icon in
+                        let isSelected = (customIconFileName == nil) && (selectedIcon == icon)
+                        let activeColor = Color(hex: selectedColorHex)
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.15)) {
+                                selectedIcon = icon
+                                customIconFileName = nil
+                                brandColorHexes = []
+                            }
+                        } label: {
+                            Image(systemName: icon)
+                                .font(.title3)
+                                .frame(width: 40, height: 40)
+                                .background(isSelected ? activeColor : Color.secondary.opacity(0.12))
+                                .foregroundStyle(isSelected ? activeColor.contrastingForegroundColor : .primary)
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 4)
+                #else
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
                         ForEach(availableIcons, id: \.self) { icon in
@@ -519,6 +599,7 @@ struct AddEditPayableSheet: View {
                     }
                     .padding(.vertical, 6)
                 }
+                #endif
             }
 
             // MARK: - Additional Details
@@ -560,12 +641,14 @@ struct AddEditPayableSheet: View {
                         dismiss()
                     }
                 }
+                .keyboardShortcut(.cancelAction)
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
                     validateAndSave()
                 }
                 .fontWeight(.semibold)
+                .keyboardShortcut(.defaultAction)
             }
         }
         .confirmationDialog(
@@ -594,6 +677,7 @@ struct AddEditPayableSheet: View {
                     }
                 }
             }
+            .macOSSheetFrame(minWidth: 640, idealWidth: 700, minHeight: 540, idealHeight: 600)
         }
         .onAppear {
             if !hasLoadedInitialState {

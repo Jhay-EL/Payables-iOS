@@ -65,32 +65,41 @@ struct AppearanceSettingsView: View {
                 Text("Choose how Payables looks across iOS, iPadOS, and macOS.")
             }
 
-            // MARK: - 3. App Icon (12 Native Liquid Glass Icons)
-            Section {
-                appIconPickerContent
-                    .nativeAdaptiveRowBackground()
-            } header: {
-                HStack {
-                    Text("App Icon")
-                    Spacer()
-                    Text(iconManager.activeIcon.displayName)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(appearance.effectiveAccentColor)
-                        .textCase(nil)
-                }
-            } footer: {
-                #if os(iOS)
-                Text("All 12 icons are crafted with iOS 26 Liquid Glass and automatically adapt to Clear, Tinted, and Dark Home Screen styles.")
-                #else
-                Text("Your chosen icon updates the Payables Dock icon while running and restores automatically on launch.")
-                #endif
-            }
-
-            // MARK: - 4. Accent Color
+            // MARK: - 2. Accent Color
             Section {
                 accentColorControls
                     .padding(.vertical, 4)
                     .nativeAdaptiveRowBackground()
+
+                ColorPicker(
+                    selection: Binding(
+                        get: { appearance.effectiveAccentColor },
+                        set: { newColor in
+                            appearance.selectCustomAccent(hex: newColor.toHex())
+                        }
+                    ),
+                    supportsOpacity: false
+                ) {
+                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                        NativeIconBadge(
+                            systemName: "eyedropper.halffull",
+                            tint: appearance.effectiveAccentColor
+                        )
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Custom Color")
+                                .font(.body)
+                            Text(
+                                appearance.accentMode == .custom
+                                    ? "Active · \(appearance.customAccentHex.uppercased())"
+                                    : "Pick any color or enter a hex code"
+                            )
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .contentTransition(.opacity)
+                        }
+                    }
+                }
+                .nativeAdaptiveRowBackground()
             } header: {
                 HStack {
                     Text("Accent Color")
@@ -115,12 +124,12 @@ struct AppearanceSettingsView: View {
                 Text("Personalizes tints, tab highlights, badges, filter pills, and Spending Insights charts across the entire app.")
             }
 
-            // MARK: - 5. Canvas Backdrop (Ambient MeshGradient)
+            // MARK: - 3. Background (Ambient MeshGradient)
             Section {
                 Toggle(isOn: Binding(
                     get: { appearance.useMeshBackdrop },
                     set: { newValue in
-                        withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                        withAnimation(.smooth(duration: 0.32)) {
                             appearance.useMeshBackdrop = newValue
                         }
                         selectionHapticTrigger += 1
@@ -137,6 +146,7 @@ struct AppearanceSettingsView: View {
                             Text(appearance.useMeshBackdrop ? appearance.gradientPreset.activeLabel : "System grouped background")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
+                                .contentTransition(.opacity)
                         }
                     }
                 }
@@ -145,6 +155,8 @@ struct AppearanceSettingsView: View {
                 if appearance.useMeshBackdrop {
                     meshPresetGrid
                         .padding(.vertical, 6)
+                        .clipped()
+                        .transition(.opacity)
                         .nativeAdaptiveRowBackground()
                 }
             } header: {
@@ -157,7 +169,7 @@ struct AppearanceSettingsView: View {
                 }
             }
 
-            // MARK: - 6. Surfaces & Icon Badges (Apple-Optimized Glass)
+            // MARK: - 4. Surfaces & Glass
             Section {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Surface Style")
@@ -185,8 +197,37 @@ struct AppearanceSettingsView: View {
                 .nativeAdaptiveRowBackground()
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Icon Badges")
-                        .font(.body)
+                    HStack {
+                        Text("Icon Badges")
+                            .font(.body)
+
+                        Spacer()
+
+                        HStack(spacing: 6) {
+                            NativeIconBadge(
+                                systemName: "bell.fill",
+                                tint: .red,
+                                size: 22,
+                                cornerRadius: 5.5,
+                                symbolSize: 11
+                            )
+                            NativeIconBadge(
+                                systemName: "dollarsign.circle.fill",
+                                tint: .green,
+                                size: 22,
+                                cornerRadius: 5.5,
+                                symbolSize: 11
+                            )
+                            NativeIconBadge(
+                                systemName: "folder.fill",
+                                tint: .orange,
+                                size: 22,
+                                cornerRadius: 5.5,
+                                symbolSize: 11
+                            )
+                        }
+                        .accessibilityHidden(true)
+                    }
 
                     Picker(
                         "Icon Badges",
@@ -214,7 +255,7 @@ struct AppearanceSettingsView: View {
                 Text(appearance.surfaceStyle.description)
             }
 
-            // MARK: - 7. Typography & Layout
+            // MARK: - 5. Typography & Layout
             Section {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -301,7 +342,7 @@ struct AppearanceSettingsView: View {
                 Text("Tailor currency numerals, row spacing, and which screen opens first when launching Payables.")
             }
 
-            // MARK: - 8. Customize Dashboard
+            // MARK: - 6. Customize Dashboard
             Section {
                 Toggle("Show Upcoming Payments", isOn: Binding(
                     get: { !hideUpcomingPayments },
@@ -330,6 +371,27 @@ struct AppearanceSettingsView: View {
                 Text("Customize Dashboard")
             } footer: {
                 Text("Choose which sections appear on your Payables dashboard.")
+            }
+
+            // MARK: - 7. App Icon (12 Native Liquid Glass Icons)
+            Section {
+                appIconPickerContent
+                    .nativeAdaptiveRowBackground()
+            } header: {
+                HStack {
+                    Text("App Icon")
+                    Spacer()
+                    Text(iconManager.activeIcon.displayName)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(appearance.effectiveAccentColor)
+                        .textCase(nil)
+                }
+            } footer: {
+                #if os(iOS)
+                Text("All 12 icons are crafted with iOS 26 Liquid Glass and automatically adapt to Clear, Tinted, and Dark Home Screen styles.")
+                #else
+                Text("Your chosen icon updates the Payables Dock icon while running and restores automatically on launch.")
+                #endif
             }
         }
         .nativeGroupedFormStyle()
@@ -586,33 +648,6 @@ struct AppearanceSettingsView: View {
                             selectionHapticTrigger += 1
                         }
                     }
-
-                    // Native SwiftUI ColorPicker (Spectrum / Grid / Sliders / Hex / Eyedropper)
-                    VStack(spacing: 4) {
-                        ColorPicker(
-                            "",
-                            selection: Binding(
-                                get: { appearance.effectiveAccentColor },
-                                set: { newColor in
-                                    appearance.selectCustomAccent(hex: newColor.toHex())
-                                }
-                            ),
-                            supportsOpacity: false
-                        )
-                        .labelsHidden()
-                        .frame(width: 36, height: 36)
-                        .overlay(
-                            Circle()
-                                .strokeBorder(
-                                    appearance.accentMode == .custom ? appearance.effectiveAccentColor : Color.clear,
-                                    lineWidth: 2.5
-                                )
-                        )
-
-                        Text("Custom")
-                            .font(.caption2.weight(appearance.accentMode == .custom ? .semibold : .regular))
-                            .foregroundStyle(appearance.accentMode == .custom ? appearance.effectiveAccentColor : .secondary)
-                    }
                 }
                 .padding(.vertical, 2)
             }
@@ -661,58 +696,89 @@ struct AppearanceSettingsView: View {
     // MARK: - Ambient MeshGradient Preset Grid (6 Presets)
 
     private var meshPresetGrid: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
+        let presets = AppGradientPreset.allCases
+        let rows: [[AppGradientPreset]] = stride(from: 0, to: presets.count, by: 3).map {
+            Array(presets[$0..<min($0 + 3, presets.count)])
+        }
 
-        return LazyVGrid(columns: columns, spacing: 12) {
-            ForEach(AppGradientPreset.allCases) { preset in
-                let isSelected = appearance.gradientPreset == preset
-                Button {
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        appearance.gradientPreset = preset
-                    }
-                    selectionHapticTrigger += 1
-                } label: {
-                    VStack(spacing: 6) {
-                        ZStack(alignment: .topTrailing) {
-                            MeshGradient(
-                                width: 3,
-                                height: 3,
-                                points: AppGradientPreset.meshPoints,
-                                colors: preset.meshColors(
-                                    for: effectiveColorScheme,
-                                    accentColor: appearance.effectiveAccentColor,
-                                    forSwatchPreview: true
-                                ),
-                                smoothsColors: true
-                            )
-                            .frame(height: 50)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(
-                                        isSelected ? appearance.effectiveAccentColor : Color.primary.opacity(0.14),
-                                        lineWidth: isSelected ? 2.2 : 0.8
-                                    )
-                            )
-
-                            if isSelected {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 15, weight: .bold))
-                                    .foregroundStyle(appearance.effectiveAccentColor)
-                                    .background(Circle().fill(Color.white).padding(1.5))
-                                    .padding(5)
-                            }
-                        }
-
-                        Text(preset.displayName)
-                            .font(.caption.weight(isSelected ? .semibold : .regular))
-                            .foregroundStyle(isSelected ? appearance.effectiveAccentColor : .secondary)
-                            .lineLimit(1)
+        return VStack(spacing: 12) {
+            ForEach(rows.indices, id: \.self) { rowIndex in
+                HStack(spacing: 10) {
+                    ForEach(rows[rowIndex]) { preset in
+                        meshPresetTile(preset)
                     }
                 }
-                .buttonStyle(.plain)
             }
         }
+    }
+
+    private func meshPresetTile(_ preset: AppGradientPreset) -> some View {
+        let isSelected = appearance.gradientPreset == preset
+        let colors = preset.meshColors(
+            for: effectiveColorScheme,
+            accentColor: appearance.effectiveAccentColor,
+            forSwatchPreview: true
+        )
+
+        return Button {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                appearance.gradientPreset = preset
+            }
+            selectionHapticTrigger += 1
+        } label: {
+            VStack(spacing: 6) {
+                ZStack(alignment: .topTrailing) {
+                    // Lightweight layered radial glow matching the 3×3 MeshGradient stops
+                    // so the section expands/collapses at 120fps without Metal shader stalls.
+                    ZStack {
+                        colors[4]
+                        RadialGradient(
+                            colors: [colors[0], colors[0].opacity(0)],
+                            center: .topLeading,
+                            startRadius: 2,
+                            endRadius: 68
+                        )
+                        RadialGradient(
+                            colors: [colors[2], colors[2].opacity(0)],
+                            center: .topTrailing,
+                            startRadius: 2,
+                            endRadius: 64
+                        )
+                        RadialGradient(
+                            colors: [colors[8], colors[8].opacity(0)],
+                            center: .bottomTrailing,
+                            startRadius: 2,
+                            endRadius: 64
+                        )
+                    }
+                    .frame(height: 50)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(
+                                isSelected ? appearance.effectiveAccentColor : Color.primary.opacity(0.14),
+                                lineWidth: isSelected ? 2.2 : 0.8
+                            )
+                    )
+
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(appearance.effectiveAccentColor)
+                            .background(Circle().fill(Color.white).padding(1.5))
+                            .padding(5)
+                    }
+                }
+
+                Text(preset.displayName)
+                    .font(.caption.weight(isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? appearance.effectiveAccentColor : .secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Reset Helper

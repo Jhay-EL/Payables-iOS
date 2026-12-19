@@ -19,6 +19,9 @@ struct PriceIncreaseTrackerView: View {
     @State private var trackerService = PriceIncreaseTrackerService.shared
     @State private var lastScanSummary: String?
     @State private var alertToApplyPrice: PriceIncreaseAlert?
+    #if os(macOS)
+    @State private var macCommands = MacAppCommandCoordinator.shared
+    #endif
 
     private var activeRecurringPayables: [Payable] {
         allPayables.filter { $0.isActive && $0.isRecurring }
@@ -37,6 +40,11 @@ struct PriceIncreaseTrackerView: View {
         .onAppear {
             trackerService.markAllRead()
         }
+        #if os(macOS)
+        .onChange(of: macCommands.refreshTrigger) { _, _ in
+            Task { await runScan() }
+        }
+        #endif
         .alert(
             "Update Subscription Price?",
             isPresented: Binding(
@@ -59,25 +67,31 @@ struct PriceIncreaseTrackerView: View {
     }
 
     private var trackerContent: some View {
-        List {
-            // Scanner Hero Card
-            Section {
-                scannerStatusCard
-            }
-
-            // Active Price Increase Alerts or Empty State
-            if trackerService.activeAlerts.isEmpty {
+        Group {
+            #if os(macOS)
+            macOSTrackerContent
+            #else
+            List {
+                // Scanner Hero Card
                 Section {
-                    emptyAlertsCard
+                    scannerStatusCard
                 }
-            } else {
-                alertsSection
-            }
 
-            // Monitored Services Summary
-            monitoredServicesSection
+                // Active Price Increase Alerts or Empty State
+                if trackerService.activeAlerts.isEmpty {
+                    Section {
+                        emptyAlertsCard
+                    }
+                } else {
+                    alertsSection
+                }
+
+                // Monitored Services Summary
+                monitoredServicesSection
+            }
+            .nativeGroupedListStyle()
+            #endif
         }
-        .nativeGroupedListStyle()
         .navigationTitle("Price Increase Tracker")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
@@ -89,14 +103,185 @@ struct PriceIncreaseTrackerView: View {
                 } label: {
                     if trackerService.isScanning {
                         ProgressView()
+                            .controlSize(.small)
                     } else {
                         Label("Scan Now", systemImage: "arrow.clockwise")
                     }
                 }
                 .disabled(trackerService.isScanning || activeRecurringPayables.isEmpty)
+                .help("Scan Subscriptions for Price Changes (⌘R)")
             }
         }
     }
+
+    #if os(macOS)
+    private var macOSTrackerContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Horizontal Scanner Status Card (compact button, not 800pt wide)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .center, spacing: 16) {
+                        NativeHeroIconBadge(
+                            systemName: "chart.line.uptrend.xyaxis",
+                            tint: trackerService.activeAlertCount > 0 ? .red : appearance.effectiveAccentColor
+                        )
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(trackerService.activeAlertCount == 0
+                                 ? "No Price Hikes Detected"
+                                 : "\(trackerService.activeAlertCount) Active Price Alert\(trackerService.activeAlertCount == 1 ? "" : "s")")
+                                .font(.title2.bold())
+                                .foregroundStyle(.primary)
+
+                            HStack(spacing: 6) {
+                                Text(trackerService.activeAnalysisMode.rawValue)
+                                if let lastScan = trackerService.lastScanDate {
+                                    Text("·")
+                                    Text("Scanned \(lastScan, style: .relative) ago")
+                                }
+                            }
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+
+                            if let lastScanSummary, !trackerService.isScanning {
+                                Text(lastScanSummary)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        Spacer(minLength: 16)
+
+                        if !trackerService.isScanning {
+                            Button {
+                                Task { await runScan() }
+                            } label: {
+                                Label("Scan \(activeRecurringPayables.count) Subscriptions", systemImage: "magnifyingglass")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                            .disabled(activeRecurringPayables.isEmpty)
+                        }
+                    }
+
+                    if trackerService.isScanning {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ProgressView()
+                                .progressViewStyle(.linear)
+                            Text(trackerService.scanProgressText.isEmpty ? "Scanning subscription news…" : trackerService.scanProgressText)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(20)
+                .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
+
+                // 2-column content grid: Alerts + Monitored Subscriptions
+                HStack(alignment: .top, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        DesktopSectionHeader(
+                            title: "Detected Price Increases",
+                            count: trackerService.activeAlerts.isEmpty ? nil : trackerService.activeAlerts.count
+                        )
+
+                        if trackerService.activeAlerts.isEmpty {
+                            emptyAlertsCard
+                                .padding(16)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
+                        } else {
+                            VStack(spacing: 12) {
+                                ForEach(trackerService.activeAlerts) { alert in
+                                    PriceAlertCard(
+                                        alert: alert,
+                                        onApplyPrice: alert.detectedNewPrice != nil ? {
+                                            alertToApplyPrice = alert
+                                        } : nil,
+                                        onDismiss: {
+                                            withAnimation {
+                                                trackerService.dismissAlert(id: alert.id)
+                                            }
+                                        }
+                                    )
+                                    .padding(16)
+                                    .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        DesktopSectionHeader(
+                            title: "Monitored Subscriptions",
+                            count: activeRecurringPayables.count
+                        )
+
+                        VStack(spacing: 0) {
+                            if activeRecurringPayables.isEmpty {
+                                Text("Add active recurring subscriptions to monitor them for price increases.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .padding(16)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            } else {
+                                ForEach(Array(activeRecurringPayables.enumerated()), id: \.element.id) { index, payable in
+                                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                                        NativePayableIconBadge(
+                                            iconName: payable.iconName,
+                                            customIconFileName: payable.customIconFileName,
+                                            tint: payable.color,
+                                            size: NativeMetrics.rowIconSize,
+                                            cornerRadius: NativeMetrics.rowIconCornerRadius
+                                        )
+
+                                        VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
+                                            Text(payable.title)
+                                                .font(.body)
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+
+                                            Text("\(payable.formattedAmount) · \(payable.billingCycle.displayName)")
+                                                .font(.footnote)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+
+                                        Spacer(minLength: 8)
+
+                                        if PriceIncreaseTrackerService.isGenericPersonalBill(payable.title) {
+                                            Text("Personal")
+                                                .font(.caption.weight(.medium))
+                                                .foregroundStyle(.secondary)
+                                        } else {
+                                            Text("Watching")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(.green)
+                                        }
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 10)
+
+                                    if index < activeRecurringPayables.count - 1 {
+                                        Divider().padding(.leading, 55)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
+            .macOSReadableWidth(1040)
+        }
+        .background(AppCanvasBackdropView())
+    }
+    #endif
 
     // MARK: - Subviews
 

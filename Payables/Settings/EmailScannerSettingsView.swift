@@ -265,12 +265,14 @@ struct EmailScannerSettingsView: View {
                     pendingImportDisclosureAction = nil
                 }
             )
+            .macOSSheetFrame(minWidth: 500, idealWidth: 540, minHeight: 480, idealHeight: 540)
         }
         .sheet(isPresented: $showingPasteSheet) {
             PasteReceiptEmailSheet { parsed in
                 showingPasteSheet = false
                 activeScanTarget = .importedMessages([parsed], label: "Pasted Email")
             }
+            .macOSSheetFrame(minWidth: 520, idealWidth: 560, minHeight: 420, idealHeight: 480)
         }
         .fileImporter(
             isPresented: $showingFileImporter,

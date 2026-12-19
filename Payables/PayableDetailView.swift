@@ -10,6 +10,11 @@ import SwiftUI
 import SwiftData
 
 struct PayableDetailView: View {
+    enum PresentationStyle {
+        case page
+        case inspector
+    }
+
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
 
@@ -17,6 +22,9 @@ struct PayableDetailView: View {
     @AppStorage("reminderDaysBefore") private var reminderDaysBefore = 1
 
     @Bindable var payable: Payable
+    var presentationStyle: PresentationStyle = .page
+    var onDeleted: (() -> Void)? = nil
+
     @State private var showingEditSheet = false
     @State private var showingDeleteAlert = false
     @State private var paymentTrigger = 0
@@ -43,12 +51,46 @@ struct PayableDetailView: View {
     }
 
     var body: some View {
+        Group {
+            #if os(macOS)
+            macOSDetailContent
+            #else
+            iOSDetailListContent
+            #endif
+        }
+        .sensoryFeedback(.success, trigger: paymentTrigger)
+        .sensoryFeedback(.selection, trigger: statusTrigger)
+        .sheet(isPresented: $showingEditSheet) {
+            NavigationStack {
+                AddEditPayableSheet(payableToEdit: payable)
+            }
+            .macOSSheetFrame(minWidth: 560, idealWidth: 590, minHeight: 600, idealHeight: 690)
+        }
+        .alert("Delete Payable", isPresented: $showingDeleteAlert) {
+            Button("Delete", role: .destructive) {
+                NotificationManager.shared.cancelNotification(for: payable)
+                modelContext.delete(payable)
+                try? modelContext.save()
+                if let onDeleted {
+                    onDeleted()
+                } else {
+                    dismiss()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Are you sure you want to delete '\(payable.title)'? This cannot be undone.")
+        }
+    }
+
+    private var iOSDetailListContent: some View {
         List {
             // Centered Hero Header
             Section {
                 heroHeader
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
             }
 
             // Quick Actions (Apple Contacts / Wallet Liquid Glass Tiles)
@@ -56,6 +98,7 @@ struct PayableDetailView: View {
                 actionTiles
                     .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
                     .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
             }
 
             // Billing & Schedule
@@ -96,8 +139,6 @@ struct PayableDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .navigationTitle("")
-        .sensoryFeedback(.success, trigger: paymentTrigger)
-        .sensoryFeedback(.selection, trigger: statusTrigger)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("Edit") {
@@ -105,23 +146,469 @@ struct PayableDetailView: View {
                 }
             }
         }
-        .sheet(isPresented: $showingEditSheet) {
-            NavigationStack {
-                AddEditPayableSheet(payableToEdit: payable)
+    }
+
+    #if os(macOS)
+    private var macOSDetailContent: some View {
+        Group {
+            if presentationStyle == .inspector {
+                macOSInspectorLayout
+            } else {
+                macOSPageLayout
             }
         }
-        .alert("Delete Payable", isPresented: $showingDeleteAlert) {
-            Button("Delete", role: .destructive) {
-                NotificationManager.shared.cancelNotification(for: payable)
-                modelContext.delete(payable)
-                try? modelContext.save()
-                dismiss()
+        .background(AppCanvasBackdropView())
+    }
+
+    private var macOSPageLayout: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Horizontal Desktop Hero Card (zero stray separators)
+                macOSHeroCard
+
+                // Compact Non-Stretched Action Bar
+                macOSActionBar
+
+                // Two-Column Metadata Grid
+                HStack(alignment: .top, spacing: 18) {
+                    macOSMetadataCard(title: "Billing & Schedule") {
+                        macOSScheduleRows
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+
+                    macOSMetadataCard(title: "Details") {
+                        macOSCategorizationRows
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+
+                // Notes Card
+                if !trimmedNotes.isEmpty {
+                    macOSMetadataCard(title: "Notes") {
+                        Text(trimmedNotes)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+
+                // Price History Card (if recorded)
+                if !payable.priceHistory.isEmpty {
+                    macOSPriceHistoryCard
+                }
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Are you sure you want to delete '\(payable.title)'? This cannot be undone.")
+            .padding(.horizontal, 24)
+            .padding(.vertical, 22)
+            .macOSReadableWidth(860)
+        }
+        .navigationTitle(payable.title)
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Menu {
+                    Button(role: .destructive) {
+                        showingDeleteAlert = true
+                    } label: {
+                        Label("Delete Payable…", systemImage: "trash")
+                    }
+                } label: {
+                    Label("More Actions", systemImage: "ellipsis.circle")
+                }
+            }
+
+            ToolbarItem(placement: .primaryAction) {
+                Button("Edit") {
+                    showingEditSheet = true
+                }
+                .keyboardShortcut("e", modifiers: .command)
+            }
         }
     }
+
+    private var macOSInspectorLayout: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                // Compact Centered Hero
+                heroHeader
+                    .padding(14)
+                    .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
+
+                // Tight Action Tiles Strip
+                actionTilesRow
+
+                // Stacked Metadata Cards
+                macOSMetadataCard(title: "Billing & Schedule") {
+                    macOSScheduleRows
+                }
+
+                macOSMetadataCard(title: "Details") {
+                    macOSCategorizationRows
+                }
+
+                if !trimmedNotes.isEmpty {
+                    macOSMetadataCard(title: "Notes") {
+                        Text(trimmedNotes)
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+
+                if !payable.priceHistory.isEmpty {
+                    macOSPriceHistoryCard
+                }
+
+                // Compact Inspector Footer Actions
+                HStack(spacing: 10) {
+                    Button {
+                        showingEditSheet = true
+                    } label: {
+                        Label("Edit", systemImage: "pencil")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut("e", modifiers: .command)
+
+                    Button(role: .destructive) {
+                        showingDeleteAlert = true
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .padding(.top, 4)
+            }
+            .padding(16)
+        }
+    }
+
+    private var macOSHeroCard: some View {
+        HStack(alignment: .center, spacing: 20) {
+            NativePayableIconBadge(
+                iconName: payable.iconName,
+                customIconFileName: payable.customIconFileName,
+                tint: payable.color,
+                size: 72,
+                cornerRadius: 18
+            )
+            .shadow(color: payable.color.opacity(0.24), radius: 12, y: 5)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(payable.title)
+                    .font(.title.weight(.bold))
+                    .foregroundStyle(.primary)
+
+                if !trimmedPlanDetails.isEmpty {
+                    Text(trimmedPlanDetails)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+
+                HStack(spacing: 6) {
+                    Image(systemName: statusInfo.icon)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(statusInfo.color)
+
+                    Text(statusInfo.text)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(statusInfo.color)
+
+                    Text("·")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(.tertiary)
+
+                    Text(payable.isRecurring ? payable.billingCycle.displayName : "One-time")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(statusInfo.color.opacity(0.12))
+                .clipShape(Capsule())
+            }
+
+            Spacer(minLength: 16)
+
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(payable.formattedAmount)
+                    .appAmountFont(size: 34, weight: .bold)
+                    .foregroundStyle(.primary)
+                    .contentTransition(.numericText())
+
+                if payable.isRecurring {
+                    Text("\(payable.monthlyEquivalentAmount.formatted(.currency(code: payable.currencyCode))) / mo")
+                        .appAmountFont(.subheadline, weight: .medium)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("One-time payment")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(22)
+        .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
+    }
+
+    private var macOSActionBar: some View {
+        HStack(spacing: 12) {
+            if payable.isActive {
+                macOSCompactActionButton(
+                    title: "Mark Paid",
+                    systemImage: "checkmark.circle.fill",
+                    tint: .green
+                ) {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
+                        payable.markAsPaid()
+                        paymentTrigger += 1
+                        updateNotification()
+                        try? modelContext.save()
+                    }
+                }
+            }
+
+            if !payable.isFinished {
+                macOSCompactActionButton(
+                    title: payable.isPaused ? "Resume" : "Pause",
+                    systemImage: payable.isPaused ? "play.fill" : "pause.fill",
+                    tint: .orange
+                ) {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
+                        payable.togglePause()
+                        statusTrigger += 1
+                        updateNotification()
+                        try? modelContext.save()
+                    }
+                }
+            }
+
+            macOSCompactActionButton(
+                title: payable.isFinished ? "Reactivate" : "Finish",
+                systemImage: payable.isFinished ? "arrow.uturn.backward.circle.fill" : "checkmark.seal.fill",
+                tint: payable.isFinished ? .blue : .indigo
+            ) {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
+                    payable.toggleFinished()
+                    statusTrigger += 1
+                    updateNotification()
+                    try? modelContext.save()
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            if !payable.websiteURLString.isEmpty, let url = URL(string: payable.websiteURLString) {
+                Link(destination: url) {
+                    Label("Open Website", systemImage: "arrow.up.right.square")
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+    }
+
+    private func macOSCompactActionButton(
+        title: String,
+        systemImage: String,
+        tint: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(tint)
+
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .nativeSurfaceCard(cornerRadius: 12, interactive: true)
+        .desktopHoverCard(cornerRadius: 12)
+    }
+
+    private func macOSMetadataCard<Content: View>(
+        title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(.primary)
+
+            VStack(spacing: 10) {
+                content()
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
+        }
+    }
+
+    @ViewBuilder
+    private var macOSScheduleRows: some View {
+        if payable.isFinished, let finishedAt = payable.finishedAt {
+            macOSKeyValueRow("Finished On", value: finishedAt.formatted(date: .long, time: .omitted))
+        } else if payable.isPaused, let pausedAt = payable.pausedAt {
+            macOSKeyValueRow("Paused On", value: pausedAt.formatted(date: .long, time: .omitted))
+        } else {
+            macOSKeyValueRow(
+                payable.isRecurring ? "Next Due Date" : "Due Date",
+                value: payable.nextDueDate.formatted(date: .long, time: .omitted)
+            )
+        }
+
+        Divider()
+        macOSKeyValueRow(
+            "Billing Cycle",
+            value: payable.isRecurring ? payable.billingCycle.displayName : "One-time"
+        )
+
+        Divider()
+        macOSKeyValueRow("Start Date", value: payable.startDate.formatted(date: .long, time: .omitted))
+
+        if let endDate = payable.endDate {
+            Divider()
+            macOSKeyValueRow("End Date", value: endDate.formatted(date: .long, time: .omitted))
+        }
+
+        if payable.isRecurring {
+            Divider()
+            macOSKeyValueRow(
+                "Monthly Equivalent",
+                value: payable.monthlyEquivalentAmount.formatted(.currency(code: payable.currencyCode)),
+                monospaced: true
+            )
+
+            Divider()
+            macOSKeyValueRow(
+                "Yearly Estimate",
+                value: (payable.monthlyEquivalentAmount * 12).formatted(.currency(code: payable.currencyCode)),
+                monospaced: true
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var macOSCategorizationRows: some View {
+        HStack {
+            Text("Category")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 12)
+            if let category = payable.category {
+                HStack(spacing: 6) {
+                    Image(systemName: category.iconName)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(category.color)
+                    Text(category.name)
+                        .font(.subheadline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+            } else {
+                Text("None")
+                    .font(.subheadline)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+
+        Divider()
+
+        HStack {
+            Text("Payment Method")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 12)
+            if let method = payable.paymentMethod {
+                HStack(spacing: 6) {
+                    Image(systemName: method.iconName)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(method.color)
+                    Text(method.displayTitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+            } else {
+                Text("None")
+                    .font(.subheadline)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+
+        Divider()
+        macOSKeyValueRow("Currency", value: payable.currencyCode)
+
+        if !payable.websiteURLString.isEmpty, let url = URL(string: payable.websiteURLString) {
+            Divider()
+            HStack {
+                Text("Website")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 12)
+                Link(destination: url) {
+                    HStack(spacing: 4) {
+                        Text(url.host ?? payable.websiteURLString)
+                            .lineLimit(1)
+                        Image(systemName: "arrow.up.right")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .font(.subheadline)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func macOSKeyValueRow(_ label: String, value: String, monospaced: Bool = false) -> some View {
+        HStack {
+            Text(label)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 12)
+            if monospaced {
+                Text(value)
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            } else {
+                Text(value)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private var macOSPriceHistoryCard: some View {
+        let sortedHistory = payable.priceHistory.sorted { $0.effectiveDate > $1.effectiveDate }
+
+        return macOSMetadataCard(title: "Price History") {
+            ForEach(Array(sortedHistory.enumerated()), id: \.element.id) { index, entry in
+                HStack {
+                    Text(entry.effectiveDate.formatted(date: .abbreviated, time: .omitted))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(entry.amount.formatted(.currency(code: entry.currencyCode)))
+                        .appAmountFont(.subheadline, weight: .semibold)
+                        .foregroundStyle(.primary)
+                }
+                if index < sortedHistory.count - 1 {
+                    Divider()
+                }
+            }
+        }
+    }
+    #endif
 
     // MARK: - Centered Hero Header
 

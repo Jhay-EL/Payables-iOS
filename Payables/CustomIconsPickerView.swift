@@ -172,6 +172,7 @@ struct CustomIconsPickerView: View {
                 NavigationStack {
                     BrandfetchSettingsView(isPresentedInSheet: true)
                 }
+                .macOSSheetFrame(minWidth: 500, idealWidth: 540, minHeight: 420, idealHeight: 480)
             }
             .confirmationDialog(
                 "Delete Selected Icons",
@@ -448,6 +449,7 @@ struct CustomIconsPickerView: View {
                                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                                 .strokeBorder(isSelected ? appearance.effectiveAccentColor : Color.primary.opacity(0.08), lineWidth: isSelected ? 2.5 : 1)
                                         )
+                                        .desktopHoverCard(cornerRadius: 14)
 
                                         if isSelectionMode {
                                             Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -630,6 +632,7 @@ private struct LogoVariationCardView: View {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
             )
+            .desktopHoverCard(cornerRadius: 16)
         }
         .buttonStyle(.plain)
     }

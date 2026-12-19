@@ -221,6 +221,23 @@ extension View {
             )
         )
     }
+
+    @ViewBuilder
+    func adaptiveSearchable(
+        text: Binding<String>,
+        prompt: String,
+        collapsedTopMargin: CGFloat = 16
+    ) -> some View {
+        #if os(macOS)
+        self.searchable(text: text, placement: .toolbar, prompt: prompt)
+        #else
+        self.liquidGlassPullToSearch(
+            text: text,
+            prompt: prompt,
+            collapsedTopMargin: collapsedTopMargin
+        )
+        #endif
+    }
 }
 
 private struct LiquidGlassCapsuleModifier: ViewModifier {

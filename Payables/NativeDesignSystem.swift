@@ -69,17 +69,12 @@ struct NativeIconBadge: View {
                     .foregroundStyle(resolvedTint)
 
             case .monochrome:
-                let accent = appearance.effectiveAccentColor
                 shape
-                    .fill(accent.opacity(0.15))
-                    .overlay(
-                        shape
-                            .strokeBorder(accent.opacity(0.28), lineWidth: 0.75)
-                    )
+                    .fill(Color.primary.opacity(0.09))
 
                 Image(systemName: systemName)
                     .font(.system(size: symbolSize, weight: .semibold))
-                    .foregroundStyle(accent)
+                    .foregroundStyle(.primary.opacity(0.88))
             }
         }
         .frame(width: size, height: size)
@@ -143,17 +138,12 @@ struct NativeTextBadge: View {
                     .foregroundStyle(resolvedTint)
 
             case .monochrome:
-                let accent = appearance.effectiveAccentColor
                 shape
-                    .fill(accent.opacity(0.15))
-                    .overlay(
-                        shape
-                            .strokeBorder(accent.opacity(0.28), lineWidth: 0.75)
-                    )
+                    .fill(Color.primary.opacity(0.09))
 
                 Text(text)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(accent)
+                    .foregroundStyle(.primary.opacity(0.88))
             }
         }
         .frame(width: size, height: size)
@@ -232,41 +222,39 @@ struct AppCanvasBackdropView: View {
 
     var body: some View {
         let preset = overridePreset ?? appearance.gradientPreset
-        if shouldShowMesh {
-            MeshGradient(
-                width: 3,
-                height: 3,
-                points: AppGradientPreset.meshPoints,
-                colors: preset.meshColors(
-                    for: colorScheme,
-                    accentColor: appearance.effectiveAccentColor,
-                    forSwatchPreview: forSwatchPreview
-                ),
-                smoothsColors: true
-            )
-            .ignoresSafeArea()
-            .animation(.easeInOut(duration: 0.35), value: preset)
-            .animation(.easeInOut(duration: 0.35), value: appearance.activeAccentLabel)
-        } else {
+        ZStack {
             Color(nsColorOrUIColor: .systemGroupedBackground)
-                .ignoresSafeArea()
+
+            if shouldShowMesh {
+                MeshGradient(
+                    width: 3,
+                    height: 3,
+                    points: AppGradientPreset.meshPoints,
+                    colors: preset.meshColors(
+                        for: colorScheme,
+                        accentColor: appearance.effectiveAccentColor,
+                        forSwatchPreview: forSwatchPreview
+                    ),
+                    smoothsColors: true
+                )
+                .transition(.opacity)
+                .animation(.easeInOut(duration: 0.35), value: preset)
+                .animation(.easeInOut(duration: 0.35), value: appearance.activeAccentLabel)
+            }
         }
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.35), value: shouldShowMesh)
     }
 }
 
 private struct AppCanvasBackgroundModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.appAppearance) private var appearance
-
-    private var isBackdropActive: Bool {
-        appearance.useMeshBackdrop && !reduceTransparency
-    }
 
     func body(content: Content) -> some View {
         content
-            .scrollContentBackground(isBackdropActive ? .hidden : .automatic)
+            .scrollContentBackground(reduceTransparency ? .automatic : .hidden)
             .background {
-                if isBackdropActive {
+                if !reduceTransparency {
                     AppCanvasBackdropView()
                 }
             }
@@ -302,13 +290,12 @@ struct NativeSurfaceCardModifier: ViewModifier {
                 .background(
                     ZStack {
                         shape.fill(.regularMaterial)
-                        if !appearance.useMeshBackdrop {
-                            shape.fill(
-                                colorScheme == .dark
-                                    ? Color.white.opacity(0.025)
-                                    : Color.white.opacity(0.30)
-                            )
-                        }
+                        shape.fill(
+                            colorScheme == .dark
+                                ? Color.white.opacity(0.025)
+                                : Color.white.opacity(0.30)
+                        )
+                        .opacity(appearance.useMeshBackdrop ? 0 : 1)
                     }
                 )
                 .overlay(
@@ -353,13 +340,12 @@ private struct AdaptiveListRowSurface: View {
             // Smooth, uniform frosted Apple material across the entire grouped section
             ZStack {
                 Rectangle().fill(.regularMaterial)
-                if !appearance.useMeshBackdrop {
-                    Rectangle().fill(
-                        colorScheme == .dark
-                            ? Color.white.opacity(0.025)
-                            : Color.white.opacity(0.30)
-                    )
-                }
+                Rectangle().fill(
+                    colorScheme == .dark
+                        ? Color.white.opacity(0.025)
+                        : Color.white.opacity(0.30)
+                )
+                .opacity(appearance.useMeshBackdrop ? 0 : 1)
             }
         } else {
             // Liquid Glass: seamless crystalline ultra-thin material with a whisper-soft uniform
@@ -492,4 +478,185 @@ extension View {
     func nativeSeparatorAlignedToText() -> some View {
         self.alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
+
+    @ViewBuilder
+    func macOSSheetFrame(
+        minWidth: CGFloat,
+        idealWidth: CGFloat? = nil,
+        minHeight: CGFloat,
+        idealHeight: CGFloat? = nil
+    ) -> some View {
+        #if os(macOS)
+        self.frame(
+            minWidth: minWidth,
+            idealWidth: idealWidth ?? minWidth,
+            minHeight: minHeight,
+            idealHeight: idealHeight ?? minHeight
+        )
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func desktopHoverCard(cornerRadius: CGFloat = 12) -> some View {
+        #if os(macOS)
+        modifier(DesktopHoverHighlightModifier(cornerRadius: cornerRadius))
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func macOSReadableWidth(_ maxWidth: CGFloat = 1180) -> some View {
+        #if os(macOS)
+        self
+            .frame(maxWidth: maxWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
+        #else
+        self
+        #endif
+    }
 }
+
+// MARK: - macOS Desktop Hover & KPI Components
+
+#if os(macOS)
+private struct DesktopHoverHighlightModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    let cornerRadius: CGFloat
+    @State private var isHovered = false
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        content
+            .background(
+                shape.fill(
+                    isHovered
+                        ? Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.04)
+                        : Color.clear
+                )
+            )
+            .overlay(
+                shape.strokeBorder(
+                    isHovered
+                        ? Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08)
+                        : Color.clear,
+                    lineWidth: 0.75
+                )
+            )
+            .onHover { hovering in
+                withAnimation(.easeInOut(duration: 0.14)) {
+                    isHovered = hovering
+                }
+            }
+    }
+}
+
+struct DesktopKPICard: View {
+    let title: String
+    let value: String
+    var subtitle: String? = nil
+    let iconName: String
+    let tint: Color
+    var useAppAccent: Bool = false
+    var valueColor: Color = .primary
+    var action: (() -> Void)? = nil
+
+    var body: some View {
+        Group {
+            if let action {
+                Button(action: action) {
+                    cardBody
+                }
+                .buttonStyle(.plain)
+            } else {
+                cardBody
+            }
+        }
+    }
+
+    private var cardBody: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                NativeIconBadge(
+                    systemName: iconName,
+                    tint: tint,
+                    size: 26,
+                    cornerRadius: 6.5,
+                    symbolSize: 13,
+                    useAppAccent: useAppAccent
+                )
+
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                if action != nil {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(value)
+                    .appAmountFont(.title2, weight: .bold)
+                    .foregroundStyle(valueColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .contentTransition(.numericText())
+
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius, interactive: action != nil)
+        .desktopHoverCard(cornerRadius: NativeMetrics.cardCornerRadius)
+        .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.cardCornerRadius, style: .continuous))
+    }
+}
+
+struct DesktopSectionHeader: View {
+    let title: String
+    var count: Int? = nil
+    var trailingActionTitle: String? = nil
+    var trailingAction: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(.primary)
+
+            if let count {
+                Text("\(count)")
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.secondary.opacity(0.14))
+                    .clipShape(Capsule())
+            }
+
+            Spacer(minLength: 8)
+
+            if let trailingActionTitle, let trailingAction {
+                Button(trailingActionTitle, action: trailingAction)
+                    .font(.subheadline.weight(.medium))
+                    .buttonStyle(.borderless)
+            }
+        }
+    }
+}
+#endif

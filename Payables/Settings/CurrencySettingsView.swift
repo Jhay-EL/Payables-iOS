@@ -94,7 +94,7 @@ struct CurrencySettingsView: View {
             .nativeAdaptiveRowBackground()
         }
         .nativeGroupedListStyle()
-        .liquidGlassPullToSearch(text: $searchText, prompt: "Search currency...")
+        .adaptiveSearchable(text: $searchText, prompt: "Search currency...")
         .navigationTitle("Currency")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

@@ -117,6 +117,7 @@ struct EmailScanReviewView: View {
                     reviewItems[idx].detected = updated
                     editingIndex = nil
                 }
+                .macOSSheetFrame(minWidth: 500, idealWidth: 540, minHeight: 480, idealHeight: 560)
             }
         }
         .alert("Import Complete", isPresented: Binding(

@@ -33,7 +33,15 @@ struct PayablesListView: View {
     @State private var showingFilterSheet = false
     @State private var payableToEdit: Payable?
     @State private var payablePendingMarkPaid: Payable?
+    @State private var payablePendingDelete: Payable?
     @State private var paymentHapticTrigger = 0
+    #if os(macOS)
+    @State private var selectedPayableID: UUID? = nil
+    @State private var isInspectorPresented: Bool = false
+    @State private var macSortOrder: [KeyPathComparator<Payable>] = [
+        KeyPathComparator(\Payable.nextDueDate, order: .forward)
+    ]
+    #endif
 
     enum SortOption: String, CaseIterable, Identifiable {
         case dueDate = "Due Date"
@@ -146,6 +154,55 @@ struct PayablesListView: View {
         return categories.first { $0.id == catID }
     }
 
+    private var effectiveNavigationTitle: String {
+        #if os(macOS)
+        if case .all = filter { return "All Payables" }
+        #endif
+        return filter.title
+    }
+
+    #if os(macOS)
+    private var selectedPayable: Payable? {
+        guard let selectedPayableID else { return nil }
+        return displayedPayables.first { $0.id == selectedPayableID }
+            ?? allPayables.first { $0.id == selectedPayableID }
+    }
+
+    private var overdueActiveCount: Int {
+        displayedPayables.filter { $0.isActive && $0.isOverdue }.count
+    }
+
+    private func syncSortFromMacTable(_ order: [KeyPathComparator<Payable>]) {
+        guard let first = order.first else { return }
+        let ascending = first.order == .forward
+        switch first.keyPath {
+        case \Payable.title:
+            sortOption = .name
+        case \Payable.amount:
+            sortOption = .amount
+        case \Payable.createdAt:
+            sortOption = .dateAdded
+        default:
+            sortOption = .dueDate
+        }
+        sortDirection = ascending ? .ascending : .descending
+    }
+
+    private func syncMacTableSortFromOption() {
+        let order: SortOrder = sortDirection == .ascending ? .forward : .reverse
+        switch sortOption {
+        case .name:
+            macSortOrder = [KeyPathComparator(\Payable.title, order: order)]
+        case .amount:
+            macSortOrder = [KeyPathComparator(\Payable.amount, order: order)]
+        case .dueDate:
+            macSortOrder = [KeyPathComparator(\Payable.nextDueDate, order: order)]
+        case .dateAdded:
+            macSortOrder = [KeyPathComparator(\Payable.createdAt, order: order)]
+        }
+    }
+    #endif
+
     // MARK: - Body
 
     var body: some View {
@@ -162,18 +219,40 @@ struct PayablesListView: View {
             NavigationStack {
                 AddEditPayableSheet(initialCategory: initialCategoryForNewPayable)
             }
+            .macOSSheetFrame(minWidth: 560, idealWidth: 590, minHeight: 600, idealHeight: 690)
         }
         .sheet(item: $payableToEdit) { payable in
             NavigationStack {
                 AddEditPayableSheet(payableToEdit: payable)
             }
+            .macOSSheetFrame(minWidth: 560, idealWidth: 590, minHeight: 600, idealHeight: 690)
         }
+        #if os(iOS)
         .sheet(isPresented: $showingFilterSheet) {
             PayablesFilterSheet(
                 selectedBillingCycle: $selectedBillingCycle,
                 selectedPaymentMethodIDs: $selectedPaymentMethodIDs,
                 availablePaymentMethods: availablePaymentMethods
             )
+        }
+        #endif
+        .alert(
+            "Delete Payable",
+            isPresented: Binding(
+                get: { payablePendingDelete != nil },
+                set: { if !$0 { payablePendingDelete = nil } }
+            ),
+            presenting: payablePendingDelete
+        ) { payable in
+            Button("Delete", role: .destructive) {
+                deletePayable(payable)
+                payablePendingDelete = nil
+            }
+            Button("Cancel", role: .cancel) {
+                payablePendingDelete = nil
+            }
+        } message: { payable in
+            Text("Are you sure you want to delete '\(payable.title)'? This cannot be undone.")
         }
         .alert(
             "Mark as Paid?",
@@ -202,6 +281,146 @@ struct PayablesListView: View {
     // MARK: - List Content
 
     private var listContent: some View {
+        Group {
+            #if os(macOS)
+            macOSContent
+            #else
+            iOSListContent
+            #endif
+        }
+        .adaptiveSearchable(text: $searchText, prompt: "Search payables")
+        .navigationTitle(effectiveNavigationTitle)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .sensoryFeedback(.success, trigger: paymentHapticTrigger)
+        .toolbar {
+            #if os(macOS)
+            ToolbarItem(placement: .automatic) {
+                Menu {
+                    Picker("Sort By", selection: $sortOption) {
+                        ForEach(SortOption.allCases) { option in
+                            Text(option.rawValue).tag(option)
+                        }
+                    }
+
+                    Divider()
+
+                    Picker("Direction", selection: $sortDirection) {
+                        Label("Ascending", systemImage: "arrow.up").tag(SortDirection.ascending)
+                        Label("Descending", systemImage: "arrow.down").tag(SortDirection.descending)
+                    }
+                } label: {
+                    Label("Sort", systemImage: "arrow.up.arrow.down")
+                }
+                .help("Sort Payables")
+            }
+
+            ToolbarItem(placement: .automatic) {
+                Button {
+                    showingFilterSheet.toggle()
+                } label: {
+                    Label(
+                        hasFilterCriteria ? "Filter (Active)" : "Filter",
+                        systemImage: hasFilterCriteria
+                            ? "line.3.horizontal.decrease.circle.fill"
+                            : "line.3.horizontal.decrease.circle"
+                    )
+                }
+                .help("Filter by Cycle or Payment Method")
+                .popover(isPresented: $showingFilterSheet, arrowEdge: .bottom) {
+                    PayablesFilterPopoverContent(
+                        selectedBillingCycle: $selectedBillingCycle,
+                        selectedPaymentMethodIDs: $selectedPaymentMethodIDs,
+                        availablePaymentMethods: availablePaymentMethods,
+                        onClose: { showingFilterSheet = false }
+                    )
+                }
+            }
+
+            ToolbarItem(placement: .automatic) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isInspectorPresented.toggle()
+                    }
+                } label: {
+                    Label("Inspector", systemImage: "sidebar.right")
+                }
+                .help("Toggle Details Inspector")
+            }
+
+            if !filter.isPausedList && !filter.isFinishedList {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showingAddSheet = true
+                    } label: {
+                        Label("New Payable", systemImage: "plus")
+                    }
+                    .help("New Payable (⌘N)")
+                }
+            }
+            #else
+            if let onBack {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        onBack()
+                    } label: {
+                        Label("Dashboard", systemImage: "chevron.backward")
+                    }
+                    .accessibilityLabel("Back to Dashboard")
+                }
+            }
+
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    if !filter.isPausedList && !filter.isFinishedList {
+                        Button {
+                            showingAddSheet = true
+                        } label: {
+                            Label("Add Payable", systemImage: "plus")
+                        }
+                    }
+
+                    Button {
+                        showingFilterSheet = true
+                    } label: {
+                        Label(
+                            hasFilterCriteria ? "Filter (Active)" : "Filter",
+                            systemImage: hasFilterCriteria
+                                ? "line.3.horizontal.decrease.circle.fill"
+                                : "line.3.horizontal.decrease.circle"
+                        )
+                    }
+
+                    Menu {
+                        Picker("Sort By", selection: $sortOption) {
+                            ForEach(SortOption.allCases) { option in
+                                Text(option.rawValue).tag(option)
+                            }
+                        }
+
+                        Divider()
+
+                        Picker("Direction", selection: $sortDirection) {
+                            Label("Ascending", systemImage: "arrow.up").tag(SortDirection.ascending)
+                            Label("Descending", systemImage: "arrow.down").tag(SortDirection.descending)
+                        }
+                    } label: {
+                        Label("Sort", systemImage: "arrow.up.arrow.down")
+                    }
+                } label: {
+                    Label(
+                        "Options",
+                        systemImage: hasFilterCriteria ? "ellipsis.circle.fill" : "ellipsis"
+                    )
+                }
+                .accessibilityLabel("Payables Options")
+            }
+            #endif
+        }
+    }
+
+    private var iOSListContent: some View {
         List {
             // Hero Total Summary
             Section {
@@ -215,6 +434,7 @@ struct PayablesListView: View {
                     activeFiltersBar
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
             }
 
@@ -224,6 +444,7 @@ struct PayablesListView: View {
                     emptyStateView
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
                 }
             } else {
                 Section("\(displayedPayables.count) \(displayedPayables.count == 1 ? "Payable" : "Payables")") {
@@ -279,46 +500,7 @@ struct PayablesListView: View {
                             }
                         }
                         .contextMenu {
-                            if payable.isActive {
-                                Button {
-                                    payablePendingMarkPaid = payable
-                                } label: {
-                                    Label("Mark as Paid", systemImage: "checkmark.circle.fill")
-                                }
-                            }
-
-                            if !payable.isFinished {
-                                Button {
-                                    withAnimation(.spring) {
-                                        payable.togglePause()
-                                        updateNotification(for: payable)
-                                        try? modelContext.save()
-                                    }
-                                } label: {
-                                    Label(
-                                        payable.isPaused ? "Resume" : "Pause",
-                                        systemImage: payable.isPaused ? "play.fill" : "pause.fill"
-                                    )
-                                }
-                            }
-
-                            Button {
-                                payableToEdit = payable
-                            } label: {
-                                Label("Edit", systemImage: "pencil")
-                            }
-
-                            Divider()
-
-                            Button(role: .destructive) {
-                                withAnimation(.spring) {
-                                    NotificationManager.shared.cancelNotification(for: payable)
-                                    modelContext.delete(payable)
-                                    try? modelContext.save()
-                                }
-                            } label: {
-                                Label("Delete", systemImage: "trash")
-                            }
+                            payableContextMenuItems(for: payable)
                         }
                     }
                 }
@@ -326,72 +508,330 @@ struct PayablesListView: View {
             }
         }
         .nativeGroupedListStyle()
-        .liquidGlassPullToSearch(text: $searchText, prompt: "Search payables")
         .animation(.spring(response: 0.42, dampingFraction: 0.82), value: displayedPayables.map(\.id))
-        .navigationTitle(filter.title)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .sensoryFeedback(.success, trigger: paymentHapticTrigger)
-        .toolbar {
-            #if os(iOS)
-            if let onBack {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        onBack()
-                    } label: {
-                        Label("Dashboard", systemImage: "chevron.backward")
-                    }
-                    .accessibilityLabel("Back to Dashboard")
-                }
+    }
+
+    #if os(macOS)
+    private var macOSContent: some View {
+        VStack(spacing: 14) {
+            // Compact Summary Header Bar
+            macSummaryHeaderBar
+                .padding(.horizontal, 20)
+                .padding(.top, 16)
+
+            if hasFilterCriteria {
+                activeFiltersBar
+                    .padding(.horizontal, 20)
             }
-            #endif
 
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    if !filter.isPausedList && !filter.isFinishedList {
-                        Button {
-                            showingAddSheet = true
-                        } label: {
-                            Label("Add Payable", systemImage: "plus")
-                        }
-                    }
+            if displayedPayables.isEmpty {
+                Spacer(minLength: 20)
+                emptyStateView
+                    .padding(.horizontal, 24)
+                Spacer(minLength: 40)
+            } else {
+                Table(displayedPayables, selection: $selectedPayableID, sortOrder: $macSortOrder) {
+                    TableColumn("Payable", value: \.title) { payable in
+                        HStack(spacing: 10) {
+                            NativePayableIconBadge(
+                                iconName: payable.iconName,
+                                customIconFileName: payable.customIconFileName,
+                                tint: payable.color,
+                                size: 28,
+                                cornerRadius: 7
+                            )
 
-                    Button {
-                        showingFilterSheet = true
-                    } label: {
-                        Label(
-                            hasFilterCriteria ? "Filter (Active)" : "Filter",
-                            systemImage: hasFilterCriteria
-                                ? "line.3.horizontal.decrease.circle.fill"
-                                : "line.3.horizontal.decrease.circle"
-                        )
-                    }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(payable.title)
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
 
-                    Menu {
-                        Picker("Sort By", selection: $sortOption) {
-                            ForEach(SortOption.allCases) { option in
-                                Text(option.rawValue).tag(option)
+                                let plan = payable.planDetails.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !plan.isEmpty {
+                                    Text(plan)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
                             }
                         }
-
-                        Divider()
-
-                        Picker("Direction", selection: $sortDirection) {
-                            Label("Ascending", systemImage: "arrow.up").tag(SortDirection.ascending)
-                            Label("Descending", systemImage: "arrow.down").tag(SortDirection.descending)
-                        }
-                    } label: {
-                        Label("Sort", systemImage: "arrow.up.arrow.down")
+                        .padding(.vertical, 3)
                     }
-                } label: {
-                    Label(
-                        "Options",
-                        systemImage: hasFilterCriteria ? "ellipsis.circle.fill" : "ellipsis"
+                    .width(min: 170, ideal: 230)
+
+                    TableColumn("Category") { payable in
+                        if let category = payable.category {
+                            HStack(spacing: 6) {
+                                Image(systemName: category.iconName)
+                                    .font(.caption)
+                                    .foregroundStyle(category.color)
+                                Text(category.name)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        } else {
+                            Text("—")
+                                .font(.subheadline)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .width(min: 100, ideal: 140)
+
+                    TableColumn("Payment Method") { payable in
+                        if let method = payable.paymentMethod {
+                            HStack(spacing: 6) {
+                                Image(systemName: method.iconName)
+                                    .font(.caption)
+                                    .foregroundStyle(method.color)
+                                Text(method.displayTitle)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        } else {
+                            Text("—")
+                                .font(.subheadline)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .width(min: 95, ideal: 135)
+
+                    TableColumn("Cycle") { payable in
+                        Text(payable.isRecurring ? payable.billingCycle.displayName : "One-time")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .width(min: 72, ideal: 88)
+
+                    TableColumn("Next Due", value: \.nextDueDate) { payable in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(payable.relativeDueDateString)
+                                .font(.subheadline)
+                                .foregroundStyle(payable.isOverdue && payable.isActive ? Color.red : Color.primary)
+                                .lineLimit(1)
+
+                            Text(payable.nextDueDate.formatted(date: .abbreviated, time: .omitted))
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .width(min: 98, ideal: 120)
+
+                    TableColumn("Amount", value: \.amount) { payable in
+                        let hasDiff = payable.currencyCode != defaultCurrency
+                        let primaryText = hasDiff
+                            ? payable.convertedAmount(targetCurrency: defaultCurrency).formatted(.currency(code: defaultCurrency))
+                            : payable.formattedAmount
+
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text(primaryText)
+                                .appAmountFont(.subheadline, weight: .semibold)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+
+                            if hasDiff {
+                                Text(payable.formattedAmount)
+                                    .appAmountFont(.caption2, weight: .regular)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .width(min: 90, ideal: 112)
+                }
+                .tableStyle(.inset(alternatesRowBackgrounds: true))
+                .scrollContentBackground(.hidden)
+                .contextMenu(forSelectionType: UUID.self) { ids in
+                    if let firstID = ids.first,
+                       let payable = displayedPayables.first(where: { $0.id == firstID }) {
+                        payableContextMenuItems(for: payable, includeInspectorOption: true)
+                    }
+                } primaryAction: { ids in
+                    if let firstID = ids.first,
+                       let payable = displayedPayables.first(where: { $0.id == firstID }) {
+                        selectedPayableID = payable.id
+                        isInspectorPresented = true
+                        payableToEdit = payable
+                    }
+                }
+                .onChange(of: macSortOrder) { _, newOrder in
+                    syncSortFromMacTable(newOrder)
+                }
+                .onChange(of: sortOption) { _, _ in
+                    syncMacTableSortFromOption()
+                }
+                .onChange(of: sortDirection) { _, _ in
+                    syncMacTableSortFromOption()
+                }
+                .onChange(of: selectedPayableID) { _, newID in
+                    if newID != nil && !isInspectorPresented {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isInspectorPresented = true
+                        }
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                )
+                .padding(.horizontal, 20)
+                .padding(.bottom, 16)
+            }
+        }
+        .background(AppCanvasBackdropView())
+        .inspector(isPresented: $isInspectorPresented) {
+            Group {
+                if let selectedPayable {
+                    PayableDetailView(
+                        payable: selectedPayable,
+                        presentationStyle: .inspector,
+                        onDeleted: {
+                            selectedPayableID = nil
+                            isInspectorPresented = false
+                        }
+                    )
+                    .id(selectedPayable.id)
+                } else {
+                    ContentUnavailableView(
+                        "No Selection",
+                        systemImage: "sidebar.right",
+                        description: Text("Select a payable from the table to inspect its schedule, details, and quick actions.")
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(AppCanvasBackdropView())
+                }
+            }
+            .inspectorColumnWidth(min: 310, ideal: 345, max: 420)
+        }
+    }
+
+    private var macSummaryHeaderBar: some View {
+        HStack(spacing: 20) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(filter.totalHeaderTitle)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+
+                Text(totalDisplayAmount.formatted(.currency(code: defaultCurrency)))
+                    .appAmountFont(.title, weight: .bold)
+                    .foregroundStyle(.primary)
+                    .contentTransition(.numericText())
+
+                Text(totalSubtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 16)
+
+            HStack(spacing: 18) {
+                macSummaryStat(
+                    label: displayedPayables.count == 1 ? "Payable" : "Payables",
+                    value: "\(displayedPayables.count)",
+                    tint: .primary
+                )
+
+                if overdueActiveCount > 0 {
+                    Divider().frame(height: 30)
+                    macSummaryStat(
+                        label: "Overdue",
+                        value: "\(overdueActiveCount)",
+                        tint: .red
                     )
                 }
-                .accessibilityLabel("Payables Options")
+
+                Divider().frame(height: 30)
+                macSummaryStat(
+                    label: "Currency",
+                    value: defaultCurrency,
+                    tint: .secondary
+                )
             }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
+    }
+
+    private func macSummaryStat(label: String, value: String, tint: Color) -> some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            Text(value)
+                .appAmountFont(.title3, weight: .semibold)
+                .foregroundStyle(tint)
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+    #endif
+
+    @ViewBuilder
+    private func payableContextMenuItems(for payable: Payable, includeInspectorOption: Bool = false) -> some View {
+        #if os(macOS)
+        if includeInspectorOption {
+            Button {
+                selectedPayableID = payable.id
+                isInspectorPresented = true
+            } label: {
+                Label("Inspect Details", systemImage: "sidebar.right")
+            }
+        }
+        #endif
+
+        if payable.isActive {
+            Button {
+                payablePendingMarkPaid = payable
+            } label: {
+                Label("Mark as Paid", systemImage: "checkmark.circle.fill")
+            }
+        }
+
+        if !payable.isFinished {
+            Button {
+                withAnimation(.spring) {
+                    payable.togglePause()
+                    updateNotification(for: payable)
+                    try? modelContext.save()
+                }
+            } label: {
+                Label(
+                    payable.isPaused ? "Resume" : "Pause",
+                    systemImage: payable.isPaused ? "play.fill" : "pause.fill"
+                )
+            }
+        }
+
+        Button {
+            withAnimation(.spring) {
+                payable.toggleFinished()
+                updateNotification(for: payable)
+                try? modelContext.save()
+            }
+        } label: {
+            Label(
+                payable.isFinished ? "Reactivate" : "Finish",
+                systemImage: payable.isFinished ? "arrow.uturn.backward.circle.fill" : "checkmark.seal.fill"
+            )
+        }
+
+        Button {
+            payableToEdit = payable
+        } label: {
+            Label("Edit", systemImage: "pencil")
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+            payablePendingDelete = payable
+        } label: {
+            Label("Delete", systemImage: "trash")
         }
     }
 
@@ -490,6 +930,20 @@ struct PayablesListView: View {
             updateNotification(for: payable)
             try? modelContext.save()
             paymentHapticTrigger += 1
+        }
+    }
+
+    private func deletePayable(_ payable: Payable) {
+        withAnimation(.spring) {
+            #if os(macOS)
+            if selectedPayableID == payable.id {
+                selectedPayableID = nil
+                isInspectorPresented = false
+            }
+            #endif
+            NotificationManager.shared.cancelNotification(for: payable)
+            modelContext.delete(payable)
+            try? modelContext.save()
         }
     }
 
@@ -598,7 +1052,116 @@ private struct FilterActiveChip: View {
     }
 }
 
-// MARK: - Filter Options Sheet
+// MARK: - Filter Options Popover (macOS) & Sheet (iOS)
+
+#if os(macOS)
+private struct PayablesFilterPopoverContent: View {
+    @Environment(\.appAppearance) private var appearance
+
+    @Binding var selectedBillingCycle: BillingCycle?
+    @Binding var selectedPaymentMethodIDs: Set<UUID>
+    let availablePaymentMethods: [PaymentMethod]
+    let onClose: () -> Void
+
+    private var hasAnyFilter: Bool {
+        selectedBillingCycle != nil || !selectedPaymentMethodIDs.isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Filter Payables")
+                    .font(.headline)
+                Spacer()
+                if hasAnyFilter {
+                    Button("Clear") {
+                        selectedBillingCycle = nil
+                        selectedPaymentMethodIDs.removeAll()
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.subheadline)
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Billing Cycle")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                ForEach(BillingCycle.allCases) { cycle in
+                    Button {
+                        selectedBillingCycle = selectedBillingCycle == cycle ? nil : cycle
+                    } label: {
+                        HStack(spacing: 8) {
+                            Label(cycle.displayName, systemImage: cycle.systemImageName)
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            if selectedBillingCycle == cycle {
+                                Image(systemName: "checkmark")
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(appearance.effectiveAccentColor)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .desktopHoverCard(cornerRadius: 7)
+                }
+            }
+
+            if !availablePaymentMethods.isEmpty {
+                Divider()
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Payment Methods")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                    ForEach(availablePaymentMethods) { method in
+                        Button {
+                            if selectedPaymentMethodIDs.contains(method.id) {
+                                selectedPaymentMethodIDs.remove(method.id)
+                            } else {
+                                selectedPaymentMethodIDs.insert(method.id)
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Label(method.displayTitle, systemImage: method.iconName)
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                if selectedPaymentMethodIDs.contains(method.id) {
+                                    Image(systemName: "checkmark")
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(appearance.effectiveAccentColor)
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .desktopHoverCard(cornerRadius: 7)
+                    }
+                }
+            }
+
+            Divider()
+
+            HStack {
+                Spacer()
+                Button("Done", action: onClose)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(16)
+        .frame(width: 280)
+    }
+}
+#endif
 
 private struct PayablesFilterSheet: View {
     @Environment(\.dismiss) private var dismiss

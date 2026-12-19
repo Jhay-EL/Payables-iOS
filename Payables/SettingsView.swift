@@ -23,7 +23,160 @@ struct SettingsView: View {
     @AppStorage("notificationsEnabled") private var notificationsEnabled = true
     @AppStorage("biometricLockEnabled") private var biometricLockEnabled = false
 
+    #if os(macOS)
+    @State private var selectedSettingsPane: SettingsPane = .notifications
+
+    private enum SettingsPane: String, Hashable, Identifiable {
+        case notifications
+        case appearance
+        case widgets
+        case security
+        case currency
+        case language
+        case backup
+        case restore
+        case categories
+        case paymentMethods
+        case aiEngine
+        case emailScanner
+        case brandfetch
+        case integrations
+        case about
+
+        var id: String { rawValue }
+    }
+    #endif
+
     var body: some View {
+        #if os(macOS)
+        macOSSettingsLayout
+            .onAppear {
+                biometricAuthManager.updateBiometryType()
+            }
+        #else
+        iOSSettingsLayout
+        #endif
+    }
+
+    #if os(macOS)
+    private var macOSSettingsLayout: some View {
+        HStack(spacing: 0) {
+            List(selection: $selectedSettingsPane) {
+                Section("General") {
+                    macSettingsRow(.notifications, icon: "bell.fill", tint: .red, title: "Notifications", value: notificationsEnabled ? "On" : "Off")
+                    macSettingsRow(.appearance, icon: "paintbrush.fill", tint: appearance.effectiveAccentColor, title: "Appearance", value: appearance.settingsSummaryLabel)
+                    macSettingsRow(.widgets, icon: "rectangle.3.group.fill", tint: .indigo, title: "Widgets")
+                    macSettingsRow(.security, icon: "lock.shield.fill", tint: .blue, title: "Security", value: biometricLockEnabled ? biometricAuthManager.biometryName : "Off")
+                    macSettingsRow(.currency, icon: "dollarsign.circle.fill", tint: .green, title: "Currency", value: defaultCurrency)
+                    macSettingsRow(.language, icon: "globe", tint: .teal, title: "Language", value: LanguageSettingsView.currentLanguageDisplayName)
+                }
+
+                Section("Data Management") {
+                    macSettingsRow(.backup, icon: "icloud.and.arrow.up.fill", tint: .blue, title: "Backup & Export")
+                    macSettingsRow(.restore, icon: "arrow.counterclockwise.circle.fill", tint: .indigo, title: "Restore")
+                    macSettingsRow(.categories, icon: "folder.fill", tint: .orange, title: "Categories")
+                    macSettingsRow(.paymentMethods, icon: "creditcard.fill", tint: .mint, title: "Payment Methods")
+                }
+
+                Section("AI & Integrations") {
+                    macSettingsRow(.aiEngine, icon: advisorService.isAppleIntelligenceAvailable ? "apple.intelligence" : "cpu.fill", tint: .purple, title: "AI Engine", value: advisorService.isAppleIntelligenceAvailable ? "Apple Intelligence" : "On-Device")
+                    macSettingsRow(.emailScanner, icon: "envelope.badge.shield.half.filled.fill", tint: .blue, title: "AI Email Scanner", value: emailAccountStore.accounts.isEmpty ? "Off" : "\(emailAccountStore.enabledAccounts.count) Active")
+                    macSettingsRow(.brandfetch, icon: "photo.badge.magnifyingglass", tint: .indigo, title: "Brandfetch API", value: BrandfetchKeyStore.isConfigured ? "Active" : "Off")
+                    macSettingsRow(.integrations, icon: "sparkles", tint: .pink, title: "Siri & Shortcuts")
+                }
+
+                Section("Support & Info") {
+                    macSettingsRow(.about, icon: "info.circle.fill", tint: .gray, title: "About Payables")
+                }
+            }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .frame(width: 256)
+            .background(Color(nsColor: .windowBackgroundColor).opacity(0.45))
+
+            Divider()
+
+            NavigationStack {
+                macOSSettingsDetailPane
+                    .id(selectedSettingsPane)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(AppCanvasBackdropView())
+        .navigationTitle("Settings")
+    }
+
+    private func macSettingsRow(
+        _ pane: SettingsPane,
+        icon: String,
+        tint: Color,
+        title: String,
+        value: String? = nil
+    ) -> some View {
+        HStack(spacing: 10) {
+            NativeIconBadge(
+                systemName: icon,
+                tint: tint,
+                size: 24,
+                cornerRadius: 6,
+                symbolSize: 12
+            )
+
+            Text(title)
+                .font(.body)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            if let value {
+                Text(value)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, 2)
+        .tag(pane)
+    }
+
+    @ViewBuilder
+    private var macOSSettingsDetailPane: some View {
+        switch selectedSettingsPane {
+        case .notifications:
+            NotificationSettingsView()
+        case .appearance:
+            AppearanceSettingsView()
+        case .widgets:
+            WidgetSettingsView()
+        case .security:
+            SecuritySettingsView()
+        case .currency:
+            CurrencySettingsView()
+        case .language:
+            LanguageSettingsView()
+        case .backup:
+            BackupSettingsView()
+        case .restore:
+            RestoreSettingsView()
+        case .categories:
+            CategoryManagerView()
+        case .paymentMethods:
+            PaymentMethodManagerView()
+        case .aiEngine:
+            AiEngineSettingsView()
+        case .emailScanner:
+            EmailScannerSettingsView()
+        case .brandfetch:
+            BrandfetchSettingsView()
+        case .integrations:
+            IntegrationsSettingsView()
+        case .about:
+            AboutSettingsView()
+        }
+    }
+    #endif
+
+    private var iOSSettingsLayout: some View {
         NavigationStack {
             List {
                 // MARK: - General

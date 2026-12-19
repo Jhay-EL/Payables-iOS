@@ -25,6 +25,9 @@ struct AiAdvisorView: View {
     @State private var questionText = ""
     @State private var isAsking = false
     @State private var qaHistory: [AiQuestionAnswer] = []
+    #if os(macOS)
+    @State private var macCommands = MacAppCommandCoordinator.shared
+    #endif
 
     private var activePayables: [Payable] {
         allPayables
@@ -59,7 +62,13 @@ struct AiAdvisorView: View {
                 selectedIDs: $simulatedCancelIDs,
                 defaultCurrency: defaultCurrency
             )
+            .macOSSheetFrame(minWidth: 520, idealWidth: 560, minHeight: 460, idealHeight: 540)
         }
+        #if os(macOS)
+        .onChange(of: macCommands.refreshTrigger) { _, _ in
+            Task { await runAnalysis() }
+        }
+        #endif
         .task {
             if report == nil {
                 report = advisorService.loadCachedReport(for: defaultCurrency)
@@ -71,52 +80,58 @@ struct AiAdvisorView: View {
     }
 
     private var advisorContent: some View {
-        List {
-            if activePayables.isEmpty {
-                Section {
-                    ContentUnavailableView(
-                        "No Active Payables",
-                        systemImage: "sparkles",
-                        description: Text("Add subscriptions and recurring bills to unlock personalized savings advice.")
-                    )
-                    .padding(.vertical, 24)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                } footer: {
-                    engineStatusFooter
-                }
-            } else {
-                // Executive Summary & Potential Savings Card
-                Section {
-                    summarySection
-                } footer: {
-                    engineStatusFooter
-                }
+        Group {
+            #if os(macOS)
+            macOSAdvisorContent
+            #else
+            List {
+                if activePayables.isEmpty {
+                    Section {
+                        ContentUnavailableView(
+                            "No Active Payables",
+                            systemImage: "sparkles",
+                            description: Text("Add subscriptions and recurring bills to unlock personalized savings advice.")
+                        )
+                        .padding(.vertical, 24)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                    } footer: {
+                        engineStatusFooter
+                    }
+                } else {
+                    // Executive Summary & Potential Savings Card
+                    Section {
+                        summarySection
+                    } footer: {
+                        engineStatusFooter
+                    }
 
-                // Interactive What-If Cancel Simulator Entry Card
-                Section {
-                    whatIfEntryCard
-                }
-                .nativeAdaptiveRowBackground()
-
-                // Flagged Subscriptions
-                if let flags = report?.flaggedSubscriptions, !flags.isEmpty {
-                    flaggedSection(flags: flags)
-                        .nativeAdaptiveRowBackground()
-                }
-
-                // Saving Tips
-                if let tips = report?.savingTips, !tips.isEmpty {
-                    tipsSection(tips: tips)
-                        .nativeAdaptiveRowBackground()
-                }
-
-                // Ask AI Q&A Section
-                askAiSection
+                    // Interactive What-If Cancel Simulator Entry Card
+                    Section {
+                        whatIfEntryCard
+                    }
                     .nativeAdaptiveRowBackground()
+
+                    // Flagged Subscriptions
+                    if let flags = report?.flaggedSubscriptions, !flags.isEmpty {
+                        flaggedSection(flags: flags)
+                            .nativeAdaptiveRowBackground()
+                    }
+
+                    // Saving Tips
+                    if let tips = report?.savingTips, !tips.isEmpty {
+                        tipsSection(tips: tips)
+                            .nativeAdaptiveRowBackground()
+                    }
+
+                    // Ask AI Q&A Section
+                    askAiSection
+                        .nativeAdaptiveRowBackground()
+                }
             }
+            .nativeGroupedListStyle()
+            #endif
         }
-        .nativeGroupedListStyle()
         .navigationTitle("AI Savings Advisor")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
@@ -128,14 +143,223 @@ struct AiAdvisorView: View {
                 } label: {
                     if isAnalyzing {
                         ProgressView()
+                            .controlSize(.small)
                     } else {
                         Label("Refresh Analysis", systemImage: "arrow.clockwise")
                     }
                 }
                 .disabled(isAnalyzing || activePayables.isEmpty)
+                .help("Refresh AI Analysis (⌘R)")
             }
         }
     }
+
+    #if os(macOS)
+    private var macOSAdvisorContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if activePayables.isEmpty {
+                    ContentUnavailableView(
+                        "No Active Payables",
+                        systemImage: "sparkles",
+                        description: Text("Add subscriptions and recurring bills to unlock personalized savings advice.")
+                    )
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 52)
+                    .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
+                } else {
+                    // Top row: Savings Potential hero + What-If Simulator card
+                    HStack(alignment: .top, spacing: 18) {
+                        summarySection
+                            .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardCornerRadius, style: .continuous))
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+
+                        VStack(alignment: .leading, spacing: 14) {
+                            HStack(spacing: 10) {
+                                NativeIconBadge(systemName: "slider.horizontal.3", tint: .green, size: 36, cornerRadius: 9, symbolSize: 17)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("What-If Cancel Simulator")
+                                        .font(.headline)
+                                    Text(
+                                        simulatedCancelIDs.isEmpty
+                                            ? "Preview savings before you cancel"
+                                            : "Simulating \(simulatedCancelIDs.count) cut\(simulatedCancelIDs.count == 1 ? "" : "s")"
+                                    )
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                }
+                            }
+
+                            if !simulatedCancelIDs.isEmpty {
+                                Text("Saves \(whatIfResult.yearlySavings.formatted(.currency(code: defaultCurrency)))/yr")
+                                    .appAmountFont(.title2, weight: .bold)
+                                    .foregroundStyle(.green)
+                            } else {
+                                Text("Select active subscriptions to model your projected monthly and yearly spend.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            Button {
+                                showingSimulator = true
+                            } label: {
+                                Label("Open Simulator", systemImage: "slider.horizontal.3")
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                        .padding(18)
+                        .frame(maxWidth: 320, alignment: .leading)
+                        .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
+                    }
+
+                    // Middle 2-column row: Flagged Subscriptions + Saving Tips
+                    let flags = report?.flaggedSubscriptions ?? []
+                    let tips = report?.savingTips ?? []
+                    if !flags.isEmpty || !tips.isEmpty {
+                        HStack(alignment: .top, spacing: 18) {
+                            if !flags.isEmpty {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    DesktopSectionHeader(title: "Flagged Subscriptions", count: flags.count)
+                                    VStack(spacing: 0) {
+                                        ForEach(Array(flags.enumerated()), id: \.element.id) { index, flag in
+                                            HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
+                                                NativeIconBadge(systemName: flag.flagType.systemImage, tint: .orange)
+                                                VStack(alignment: .leading, spacing: 4) {
+                                                    HStack {
+                                                        Text(flag.title)
+                                                            .font(.body.weight(.medium))
+                                                        Spacer()
+                                                        Text(flag.flagType.rawValue)
+                                                            .font(.caption2.bold())
+                                                            .padding(.horizontal, 8)
+                                                            .padding(.vertical, 3)
+                                                            .background(Color.orange.opacity(0.16))
+                                                            .foregroundStyle(.orange)
+                                                            .clipShape(Capsule())
+                                                    }
+                                                    Text(flag.reason)
+                                                        .font(.footnote)
+                                                        .foregroundStyle(.secondary)
+                                                    if flag.yearlySavings > 0 {
+                                                        Text("Potential savings: \(Decimal(flag.yearlySavings).formatted(.currency(code: defaultCurrency)))/yr")
+                                                            .font(.footnote.weight(.medium))
+                                                            .foregroundStyle(.green)
+                                                    }
+                                                }
+                                            }
+                                            .padding(14)
+                                            if index < flags.count - 1 {
+                                                Divider().padding(.leading, 55)
+                                            }
+                                        }
+                                    }
+                                    .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                            }
+
+                            if !tips.isEmpty {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    DesktopSectionHeader(title: "Saving Tips", count: tips.count)
+                                    VStack(spacing: 0) {
+                                        ForEach(Array(tips.enumerated()), id: \.element.id) { index, tip in
+                                            HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
+                                                NativeIconBadge(systemName: "lightbulb.fill", tint: appearance.effectiveAccentColor)
+                                                VStack(alignment: .leading, spacing: 4) {
+                                                    Text(tip.title)
+                                                        .font(.body.weight(.medium))
+                                                    Text(tip.detail)
+                                                        .font(.footnote)
+                                                        .foregroundStyle(.secondary)
+                                                    if tip.estimatedMonthlySavings > 0 {
+                                                        Text("Est. \(Decimal(tip.estimatedMonthlySavings).formatted(.currency(code: defaultCurrency)))/mo savings")
+                                                            .font(.footnote.weight(.medium))
+                                                            .foregroundStyle(.green)
+                                                    }
+                                                }
+                                            }
+                                            .padding(14)
+                                            if index < tips.count - 1 {
+                                                Divider().padding(.leading, 55)
+                                            }
+                                        }
+                                    }
+                                    .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                            }
+                        }
+                    }
+
+                    // Bottom full-width Ask AI card
+                    VStack(alignment: .leading, spacing: 12) {
+                        DesktopSectionHeader(title: "Ask About Your Spending")
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(spacing: 10) {
+                                TextField("e.g. What is my most expensive bill?", text: $questionText)
+                                    .textFieldStyle(.roundedBorder)
+                                    .onSubmit {
+                                        Task { await submitQuestion() }
+                                    }
+
+                                Button {
+                                    Task { await submitQuestion() }
+                                } label: {
+                                    if isAsking {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                    } else {
+                                        Label("Ask", systemImage: "arrow.up.circle.fill")
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(isAsking || questionText.trimmingCharacters(in: .whitespaces).isEmpty)
+                            }
+
+                            HStack(spacing: 8) {
+                                ForEach(["Most expensive?", "Yearly total?", "Where can I save?"], id: \.self) { prompt in
+                                    Button(prompt) {
+                                        questionText = prompt
+                                        Task { await submitQuestion() }
+                                    }
+                                    .font(.caption.weight(.medium))
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                            }
+
+                            if !qaHistory.isEmpty {
+                                Divider()
+                                ForEach(qaHistory) { qa in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(qa.question)
+                                            .font(.footnote.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                        Text(qa.answer)
+                                            .font(.body)
+                                            .foregroundStyle(.primary)
+                                    }
+                                    .padding(.vertical, 2)
+                                }
+                            }
+                        }
+                        .padding(16)
+                        .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
+                    }
+                }
+
+                engineStatusFooter
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
+            .macOSReadableWidth(1040)
+        }
+        .background(AppCanvasBackdropView())
+    }
+    #endif
 
     // MARK: - Subviews
 

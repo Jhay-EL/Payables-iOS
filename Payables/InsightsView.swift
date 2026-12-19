@@ -9,8 +9,9 @@ import SwiftUI
 import SwiftData
 import Charts
 
-private struct BreakdownDisplayItem: Identifiable {
-    var id: String { key }
+private struct BreakdownDisplayItem: Identifiable, Equatable {
+    var id: String { "\(dimension.rawValue)::\(key)" }
+    let dimension: BreakdownDimension
     let key: String
     let displayName: String
     let amount: Double
@@ -18,8 +19,26 @@ private struct BreakdownDisplayItem: Identifiable {
     let percentage: Int
 }
 
+private struct ConditionalHorizontalChartScrollModifier: ViewModifier {
+    let enabled: Bool
+    let visibleDomainLength: Int
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .chartScrollableAxes(.horizontal)
+                .chartXVisibleDomain(length: visibleDomainLength)
+        } else {
+            content
+        }
+    }
+}
+
 struct InsightsView: View {
     @Environment(\.appAppearance) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("defaultCurrency") private var defaultCurrency = "USD"
 
     @Query(sort: \Payable.nextDueDate) private var allPayables: [Payable]
@@ -33,10 +52,19 @@ struct InsightsView: View {
     @State private var avgCostTimeframe: SpendingTimeframe = .monthly
     @State private var spendingTimeframe: SpendingTimeframe = .monthly
     @State private var breakdownDimension: BreakdownDimension = .category
+    @State private var breakdownSlideDirection: CGFloat = 1
     @State private var expandedBreakdownKey: String? = nil
+    @State private var selectedChartKey: String? = nil
     @State private var selectedCashFlowMonth: InsightsYearMonth? = nil
+    @State private var hasEnteredScreen: Bool = false
+    @State private var hasAnimatedHeroAmount: Bool = false
+    @State private var isPlayingBreakdownWave: Bool = false
+    @State private var barScaleByKey: [String: Double] = [:]
+    @State private var breakdownWaveTask: Task<Void, Never>? = nil
     @State private var animateForecastBars: Bool = false
+    @State private var animateCashFlowBars: Bool = false
     @State private var containerWidth: CGFloat = 0
+    @State private var chartWidth: CGFloat = 0
 
     private static let fallbackPalette: [Color] = [
         Color(hex: "#42A5F5"),
@@ -47,6 +75,245 @@ struct InsightsView: View {
         Color(hex: "#EC407A"),
         Color(hex: "#7E57C2")
     ]
+
+    // MARK: - Animation Helpers
+
+    private var fluidSpring: Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.15)
+            : .spring(response: 0.42, dampingFraction: 0.84)
+    }
+
+    private var entranceSpring: Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.15)
+            : .spring(response: 0.48, dampingFraction: 0.86)
+    }
+
+    private var heroCounterSpring: Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.15)
+            : .spring(response: 0.58, dampingFraction: 0.84)
+    }
+
+    private func barSpring(delay: Double = 0) -> Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.15)
+            : .spring(response: 0.62, dampingFraction: 0.78).delay(delay)
+    }
+
+    private func effectiveBarScale(for key: String) -> Double {
+        if reduceMotion { return 1.0 }
+        guard hasEnteredScreen else { return 0.0 }
+        if isPlayingBreakdownWave {
+            return barScaleByKey[key] ?? 0.0
+        }
+        return barScaleByKey[key] ?? 1.0
+    }
+
+    private func isBreakdownRowRevealed(for key: String) -> Bool {
+        if reduceMotion { return true }
+        guard hasEnteredScreen else { return false }
+        if isPlayingBreakdownWave {
+            return (barScaleByKey[key] ?? 0.0) > 0.0
+        }
+        return true
+    }
+
+    @MainActor
+    private func runOpeningChoreography() async {
+        breakdownWaveTask?.cancel()
+        breakdownWaveTask = nil
+
+        if reduceMotion {
+            hasEnteredScreen = true
+            hasAnimatedHeroAmount = true
+            isPlayingBreakdownWave = false
+            barScaleByKey = [:]
+            animateForecastBars = true
+            animateCashFlowBars = true
+            return
+        }
+
+        hasEnteredScreen = false
+        hasAnimatedHeroAmount = false
+        isPlayingBreakdownWave = true
+        barScaleByKey = [:]
+        animateForecastBars = false
+        animateCashFlowBars = false
+
+        // Wait briefly so the initial 0-height bars & starting hero state render on screen first.
+        try? await Task.sleep(for: .milliseconds(55))
+        guard !Task.isCancelled else { return }
+
+        withAnimation(entranceSpring) {
+            hasEnteredScreen = true
+        }
+
+        try? await Task.sleep(for: .milliseconds(45))
+        guard !Task.isCancelled else { return }
+
+        withAnimation(heroCounterSpring) {
+            hasAnimatedHeroAmount = true
+        }
+
+        let keys = breakdownItems.map(\.key)
+        for (index, key) in keys.enumerated() {
+            if index > 0 {
+                try? await Task.sleep(for: .milliseconds(55))
+            }
+            guard !Task.isCancelled else { return }
+            withAnimation(barSpring()) {
+                barScaleByKey[key] = 1.0
+            }
+        }
+
+        isPlayingBreakdownWave = false
+    }
+
+    private func dimensionIndex(_ dimension: BreakdownDimension) -> Int {
+        switch dimension {
+        case .category: return 0
+        case .paymentMethod: return 1
+        case .billingCycle: return 2
+        }
+    }
+
+    private var breakdownTabTransition: AnyTransition {
+        if reduceMotion { return .opacity }
+        let offset: CGFloat = 18
+        return .asymmetric(
+            insertion: .opacity.combined(with: .offset(x: breakdownSlideDirection * offset)),
+            removal: .opacity.combined(with: .offset(x: -breakdownSlideDirection * offset))
+        )
+    }
+
+    private var breakdownDimensionSelection: Binding<BreakdownDimension> {
+        Binding(
+            get: { breakdownDimension },
+            set: { newDimension in
+                guard newDimension != breakdownDimension else { return }
+                switchBreakdownDimension(to: newDimension)
+            }
+        )
+    }
+
+    @MainActor
+    private func switchBreakdownDimension(to newDimension: BreakdownDimension) {
+        breakdownWaveTask?.cancel()
+        breakdownWaveTask = nil
+
+        let forward = dimensionIndex(newDimension) >= dimensionIndex(breakdownDimension)
+        breakdownSlideDirection = forward ? 1 : -1
+
+        if reduceMotion {
+            isPlayingBreakdownWave = false
+            barScaleByKey = [:]
+            withAnimation(fluidSpring) {
+                breakdownDimension = newDimension
+                expandedBreakdownKey = nil
+                selectedChartKey = nil
+            }
+            return
+        }
+
+        // Reset bar scale atomically before flipping dimension so new bars start at 0 with zero flash.
+        isPlayingBreakdownWave = true
+        barScaleByKey = [:]
+
+        withAnimation(fluidSpring) {
+            breakdownDimension = newDimension
+            expandedBreakdownKey = nil
+            selectedChartKey = nil
+        }
+
+        startBreakdownBarWave(
+            keys: breakdownKeys(for: newDimension, timeframe: spendingTimeframe),
+            initialDelayMs: 65,
+            staggerMs: 50
+        )
+    }
+
+    @MainActor
+    private func switchSpendingTimeframe(to newTimeframe: SpendingTimeframe) {
+        guard newTimeframe != spendingTimeframe else { return }
+        breakdownWaveTask?.cancel()
+        breakdownWaveTask = nil
+        breakdownSlideDirection = 1
+
+        if reduceMotion {
+            isPlayingBreakdownWave = false
+            barScaleByKey = [:]
+            withAnimation(fluidSpring) {
+                spendingTimeframe = newTimeframe
+                expandedBreakdownKey = nil
+                selectedChartKey = nil
+            }
+            return
+        }
+
+        isPlayingBreakdownWave = true
+        barScaleByKey = [:]
+
+        withAnimation(fluidSpring) {
+            spendingTimeframe = newTimeframe
+            expandedBreakdownKey = nil
+            selectedChartKey = nil
+        }
+
+        startBreakdownBarWave(
+            keys: breakdownKeys(for: breakdownDimension, timeframe: newTimeframe),
+            initialDelayMs: 55,
+            staggerMs: 45
+        )
+    }
+
+    private func breakdownKeys(for dimension: BreakdownDimension, timeframe: SpendingTimeframe) -> [String] {
+        SpendingInsightsCalculator.calculateBreakdown(
+            activePayables: activePayables,
+            dimension: dimension,
+            timeframe: timeframe,
+            mainCurrency: defaultCurrency,
+            liveRatesPerUSD: liveRates
+        )
+        .filter { $0.value > 0.0 }
+        .sorted { $0.value > $1.value }
+        .map(\.key)
+    }
+
+    @MainActor
+    private func startBreakdownBarWave(keys: [String], initialDelayMs: Int, staggerMs: Int) {
+        breakdownWaveTask?.cancel()
+
+        breakdownWaveTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(initialDelayMs))
+            guard !Task.isCancelled else { return }
+
+            for (index, key) in keys.enumerated() {
+                if index > 0 {
+                    try? await Task.sleep(for: .milliseconds(staggerMs))
+                }
+                guard !Task.isCancelled else { return }
+                withAnimation(barSpring()) {
+                    barScaleByKey[key] = 1.0
+                }
+            }
+
+            isPlayingBreakdownWave = false
+        }
+    }
+
+    @MainActor
+    private func resetOpeningAnimations() {
+        breakdownWaveTask?.cancel()
+        breakdownWaveTask = nil
+        hasEnteredScreen = false
+        hasAnimatedHeroAmount = false
+        isPlayingBreakdownWave = false
+        barScaleByKey = [:]
+        animateForecastBars = false
+        animateCashFlowBars = false
+    }
 
     // MARK: - Derived Insights Data
 
@@ -90,6 +357,7 @@ struct InsightsView: View {
             let (displayName, color) = resolveBreakdownDisplay(rawKey: entry.key, index: index)
             let pct = total > 0.0 ? Int(((entry.value / total) * 100.0).rounded()) : 0
             return BreakdownDisplayItem(
+                dimension: breakdownDimension,
                 key: entry.key,
                 displayName: displayName,
                 amount: entry.value,
@@ -97,6 +365,11 @@ struct InsightsView: View {
                 percentage: pct
             )
         }
+    }
+
+    private var selectedChartItem: BreakdownDisplayItem? {
+        guard let selectedChartKey else { return nil }
+        return breakdownItems.first { $0.key == selectedChartKey }
     }
 
     private var forecast: SpendingForecast {
@@ -145,6 +418,16 @@ struct InsightsView: View {
         containerWidth >= 760
     }
 
+    private func matchingPayables(for item: BreakdownDisplayItem) -> [Payable] {
+        SpendingInsightsCalculator.payablesMatchingBreakdownKey(
+            activePayables: activePayables,
+            dimension: breakdownDimension,
+            key: item.key,
+            mainCurrency: defaultCurrency,
+            liveRatesPerUSD: liveRates
+        )
+    }
+
     // MARK: - Body
 
     var body: some View {
@@ -162,12 +445,12 @@ struct InsightsView: View {
                 await exchangeService.ensureRatesLoaded()
             }
         }
-        .onChange(of: breakdownDimension) { _, _ in
-            expandedBreakdownKey = nil
-        }
-        .onChange(of: spendingTimeframe) { _, _ in
-            expandedBreakdownKey = nil
-        }
+        .sensoryFeedback(.selection, trigger: avgCostTimeframe)
+        .sensoryFeedback(.selection, trigger: breakdownDimension)
+        .sensoryFeedback(.selection, trigger: spendingTimeframe)
+        .sensoryFeedback(.selection, trigger: selectedChartKey)
+        .sensoryFeedback(.selection, trigger: expandedBreakdownKey)
+        .sensoryFeedback(.selection, trigger: selectedCashFlowMonth)
     }
 
     private var insightsScrollContent: some View {
@@ -183,6 +466,12 @@ struct InsightsView: View {
         } action: { newWidth in
             containerWidth = newWidth
         }
+        .task {
+            await runOpeningChoreography()
+        }
+        .onDisappear {
+            resetOpeningAnimations()
+        }
         .background(AppCanvasBackdropView())
         .navigationTitle("Insights")
         #if os(iOS)
@@ -196,6 +485,25 @@ struct InsightsView: View {
                         Label("Dashboard", systemImage: "chevron.backward")
                     }
                     .accessibilityLabel("Back to Dashboard")
+                }
+            }
+        }
+        #elseif os(macOS)
+        .toolbar {
+            if unconvertedCount > 0 {
+                ToolbarItem(placement: .automatic) {
+                    Button {
+                        Task { await exchangeService.refreshRates() }
+                    } label: {
+                        if exchangeService.isRefreshing {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Label("Refresh Rates", systemImage: "arrow.clockwise")
+                        }
+                    }
+                    .disabled(exchangeService.isRefreshing)
+                    .help("Refresh Currency Exchange Rates")
                 }
             }
         }
@@ -218,24 +526,47 @@ struct InsightsView: View {
             }
 
             Section {
-                Picker("Breakdown Dimension", selection: $breakdownDimension) {
-                    ForEach(BreakdownDimension.allCases) { dim in
-                        Text(dim.label).tag(dim)
+                VStack(spacing: 14) {
+                    Picker("Breakdown Dimension", selection: breakdownDimensionSelection) {
+                        ForEach(BreakdownDimension.allCases) { dim in
+                            Text(dim.label).tag(dim)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    if breakdownItems.isEmpty {
+                        emptyCardState(
+                            icon: "chart.bar",
+                            message: "No recurring spending data available."
+                        )
+                        .id("empty-\(breakdownDimension.rawValue)")
+                        .transition(breakdownTabTransition)
+                    } else {
+                        if let selectedItem = selectedChartItem {
+                            selectedBarCallout(for: selectedItem)
+                                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                        }
+
+                        animatedBreakdownChartContainer
                     }
                 }
-                .pickerStyle(.segmented)
+                .padding(.vertical, 4)
+                .animation(fluidSpring, value: selectedChartKey)
+                .animation(fluidSpring, value: breakdownDimension)
 
-                if breakdownItems.isEmpty {
-                    emptyCardState(
-                        icon: "chart.bar",
-                        message: "No recurring spending data available."
-                    )
-                } else {
-                    breakdownChartView
-                        .padding(.vertical, 4)
+                ForEach(breakdownItems) { item in
+                    breakdownHeaderRow(item: item)
 
-                    ForEach(breakdownItems) { item in
-                        breakdownRow(item: item)
+                    if expandedBreakdownKey == item.key {
+                        let matching = matchingPayables(for: item)
+                        ForEach(matching) { payable in
+                            NavigationLink {
+                                PayableDetailView(payable: payable)
+                            } label: {
+                                breakdownChildPayableRow(payable: payable)
+                            }
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
                     }
                 }
             } header: {
@@ -313,16 +644,21 @@ struct InsightsView: View {
     private var twoColumnScrollContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
+                #if os(macOS)
+                macOSHeroSummaryCard
+                #else
                 summaryHeroSection
+                    .padding(16)
+                    .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
                     .frame(maxWidth: 720, alignment: .leading)
                     .frame(maxWidth: .infinity)
+                #endif
 
                 if unconvertedCount > 0 {
                     unconvertedRatesBanner
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
-                        .background(appearance.effectiveAccentColor.opacity(0.12))
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
                 }
 
                 HStack(alignment: .top, spacing: 20) {
@@ -345,34 +681,126 @@ struct InsightsView: View {
                         .frame(maxWidth: .infinity)
                 }
             }
+            #if os(macOS)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
+            .macOSReadableWidth(1180)
+            #else
             .padding(.horizontal, 16)
             .padding(.vertical, 16)
+            #endif
         }
     }
 
-    // MARK: - 1. Average Cost Summary Hero
+    #if os(macOS)
+    private var macOSHeroSummaryCard: some View {
+        let displayedAmount = (reduceMotion || hasAnimatedHeroAmount) ? averageCostAmount : 0.0
+        let isVisible = reduceMotion || hasEnteredScreen
+        let showQuickStats = containerWidth >= 880
 
-    private var summaryHeroSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        return HStack(alignment: .center, spacing: 20) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(avgCostTimeframe.averageTitle)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                    .contentTransition(.opacity)
+                    .animation(fluidSpring, value: avgCostTimeframe)
 
-                Text(CurrencyConverter.format(double: averageCostAmount, currencyCode: defaultCurrency))
-                    .appAmountFont(.largeTitle, weight: .bold)
+                Text(CurrencyConverter.format(double: displayedAmount, currencyCode: defaultCurrency))
+                    .appAmountFont(size: 36, weight: .bold)
                     .foregroundStyle(appearance.effectiveAccentColor)
-                    .contentTransition(.numericText())
-                    .animation(.snappy, value: averageCostAmount)
+                    .contentTransition(.numericText(value: displayedAmount))
+                    .animation(heroCounterSpring, value: displayedAmount)
             }
 
-            Picker("Average Cost Timeframe", selection: $avgCostTimeframe) {
+            if showQuickStats {
+                Spacer(minLength: 12)
+
+                HStack(spacing: 18) {
+                    macOSHeroStat(
+                        label: "Due Next Month",
+                        value: CurrencyConverter.format(double: forecast.dueNextMonth, currencyCode: defaultCurrency)
+                    )
+
+                    Divider().frame(height: 32)
+
+                    macOSHeroStat(
+                        label: "Year-to-Date",
+                        value: CurrencyConverter.format(double: historicalSummary.paidYearToDate, currencyCode: defaultCurrency)
+                    )
+
+                    Divider().frame(height: 32)
+
+                    macOSHeroStat(
+                        label: "Active",
+                        value: "\(activePayables.count)"
+                    )
+                }
+            }
+
+            Spacer(minLength: 12)
+
+            Picker("Average Cost Timeframe", selection: $avgCostTimeframe.animation(fluidSpring)) {
+                ForEach(SpendingTimeframe.allCases) { tf in
+                    Text(tf.displayName).tag(tf)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
+        .opacity(isVisible ? 1 : 0)
+        .offset(y: isVisible ? 0 : 10)
+    }
+
+    private func macOSHeroStat(label: String, value: String) -> some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            Text(value)
+                .appAmountFont(.headline, weight: .semibold)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+    #endif
+
+    // MARK: - 1. Average Cost Summary Hero
+
+    private var summaryHeroSection: some View {
+        let displayedAmount = (reduceMotion || hasAnimatedHeroAmount) ? averageCostAmount : 0.0
+        let isVisible = reduceMotion || hasEnteredScreen
+
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(avgCostTimeframe.averageTitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.opacity)
+                    .animation(fluidSpring, value: avgCostTimeframe)
+
+                Text(CurrencyConverter.format(double: displayedAmount, currencyCode: defaultCurrency))
+                    .appAmountFont(.largeTitle, weight: .bold)
+                    .foregroundStyle(appearance.effectiveAccentColor)
+                    .contentTransition(.numericText(value: displayedAmount))
+                    .animation(heroCounterSpring, value: displayedAmount)
+            }
+
+            Picker("Average Cost Timeframe", selection: $avgCostTimeframe.animation(fluidSpring)) {
                 ForEach(SpendingTimeframe.allCases) { tf in
                     Text(tf.displayName).tag(tf)
                 }
             }
             .pickerStyle(.segmented)
         }
+        .opacity(isVisible ? 1 : 0)
+        .offset(y: isVisible ? 0 : 10)
     }
 
     // MARK: - 2. Unconverted Rates Banner
@@ -405,57 +833,165 @@ struct InsightsView: View {
 
     // MARK: - 3. Spending Breakdown
 
+    private var spendingTimeframeMenu: some View {
+        #if os(macOS)
+        Picker("Timeframe", selection: Binding(
+            get: { spendingTimeframe },
+            set: { newTimeframe in
+                Task { @MainActor in
+                    switchSpendingTimeframe(to: newTimeframe)
+                }
+            }
+        )) {
+            ForEach(SpendingTimeframe.allCases) { tf in
+                Text(tf.displayName).tag(tf)
+            }
+        }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .controlSize(.small)
+        .fixedSize()
+        #else
+        Menu {
+            ForEach(SpendingTimeframe.allCases) { tf in
+                Button {
+                    switchSpendingTimeframe(to: tf)
+                } label: {
+                    if spendingTimeframe == tf {
+                        Label(tf.displayName, systemImage: "checkmark")
+                    } else {
+                        Text(tf.displayName)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(spendingTimeframe.displayName)
+                    .font(.caption.weight(.semibold))
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2.weight(.semibold))
+            }
+            .foregroundStyle(appearance.effectiveAccentColor)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(appearance.effectiveAccentColor.opacity(colorScheme == .dark ? 0.18 : 0.12))
+            .clipShape(Capsule())
+            .textCase(nil)
+        }
+        #endif
+    }
+
     private var spendingBreakdownHeader: some View {
-        HStack(alignment: .center) {
+        HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Spending Breakdown")
                 Text("\(spendingTimeframe.displayName) · By \(breakdownDimension.label)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .textCase(nil)
+                    .id("\(spendingTimeframe.rawValue)-\(breakdownDimension.rawValue)")
+                    .transition(.opacity)
+                    .animation(fluidSpring, value: spendingTimeframe)
+                    .animation(fluidSpring, value: breakdownDimension)
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            Menu {
-                ForEach(SpendingTimeframe.allCases) { tf in
-                    Button {
-                        spendingTimeframe = tf
-                    } label: {
-                        if spendingTimeframe == tf {
-                            Label(tf.displayName, systemImage: "checkmark")
-                        } else {
-                            Text(tf.displayName)
-                        }
-                    }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(spendingTimeframe.displayName)
-                        .font(.caption.weight(.semibold))
-                    Image(systemName: "ellipsis.circle")
-                        .font(.subheadline)
-                }
-                .foregroundStyle(appearance.effectiveAccentColor)
-                .textCase(nil)
-            }
+            spendingTimeframeMenu
         }
     }
 
-    private var breakdownChartView: some View {
-        let maxVal = breakdownItems.map(\.amount).max() ?? 0.0
-        let showDecimals = maxVal > 0.0 && maxVal < 10.0
+    private func selectedBarCallout(for item: BreakdownDisplayItem) -> some View {
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .fill(item.color)
+                .frame(width: 10, height: 10)
 
-        return Chart(breakdownItems) { item in
+            Text(item.displayName)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+
+            Spacer(minLength: 6)
+
+            Text("\(CurrencyConverter.format(double: item.amount, currencyCode: defaultCurrency)) (\(item.percentage)%)")
+                .appAmountFont(.footnote, weight: .semibold)
+                .foregroundStyle(appearance.effectiveAccentColor)
+                .fixedSize(horizontal: true, vertical: false)
+
+            Button {
+                withAnimation(fluidSpring) {
+                    selectedChartKey = nil
+                }
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.tertiary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Clear chart selection")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(nestedTileBackground(cornerRadius: 10))
+    }
+
+    private var animatedBreakdownChartContainer: some View {
+        ZStack {
+            breakdownChartView
+                .id("\(breakdownDimension.rawValue)-\(spendingTimeframe.rawValue)")
+                .transition(breakdownTabTransition)
+        }
+        .frame(height: 204)
+        .clipped()
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            chartWidth = newWidth
+        }
+        .animation(fluidSpring, value: breakdownDimension)
+        .animation(fluidSpring, value: spendingTimeframe)
+    }
+
+    private var breakdownChartView: some View {
+        let items = breakdownItems
+        let maxVal = items.map(\.amount).max() ?? 0.0
+        let showDecimals = maxVal > 0.0 && maxVal < 10.0
+        let isScrollable = items.count > 5
+        let visibleSlots = min(max(items.count, 1), 5)
+        #if os(macOS)
+        let plotWidth = max(180, (chartWidth > 0 ? chartWidth : 440) - 42)
+        let slotLabelWidth = max(56, floor(plotWidth / CGFloat(visibleSlots)) - 2)
+        #else
+        let plotWidth = max(140, (chartWidth > 0 ? chartWidth : 310) - 68)
+        let slotLabelWidth = max(44, floor(plotWidth / CGFloat(visibleSlots)) - 6)
+        #endif
+        let compactMap = SpendingInsightsCalculator.compactAxisLabels(for: items.map(\.displayName))
+        let displayByKey = Dictionary(uniqueKeysWithValues: items.map { ($0.key, compactMap[$0.displayName] ?? $0.displayName) })
+
+        return Chart(items) { item in
+            let isDimmed = selectedChartKey != nil && selectedChartKey != item.key
+            let barScale = effectiveBarScale(for: item.key)
             BarMark(
-                x: .value("Group", item.displayName),
-                y: .value("Amount", item.amount)
+                x: .value("Group", item.key),
+                y: .value("Amount", item.amount * barScale),
+                width: .ratio(0.62)
             )
             .foregroundStyle(item.color.gradient)
-            .cornerRadius(6)
+            .opacity(isDimmed ? 0.32 : 1.0)
+            .clipShape(
+                UnevenRoundedRectangle(
+                    topLeadingRadius: 8,
+                    bottomLeadingRadius: 3,
+                    bottomTrailingRadius: 3,
+                    topTrailingRadius: 8,
+                    style: .continuous
+                )
+            )
         }
+        .chartYScale(domain: 0...(maxVal > 0 ? maxVal * 1.16 : 10))
         .chartYAxis {
-            AxisMarks(position: .leading) { value in
+            AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
                     .foregroundStyle(Color.secondary.opacity(0.25))
                 AxisValueLabel {
@@ -475,184 +1011,276 @@ struct InsightsView: View {
             }
         }
         .chartXAxis {
-            AxisMarks { value in
-                AxisValueLabel {
-                    if let label = value.as(String.self) {
-                        Text(label)
+            AxisMarks(values: items.map(\.key)) { value in
+                AxisValueLabel(centered: true, verticalSpacing: 8) {
+                    if let key = value.as(String.self) {
+                        Text(displayByKey[key] ?? key)
                             .font(.caption2)
                             .lineLimit(1)
-                            .foregroundStyle(.secondary)
+                            .truncationMode(.tail)
+                            .foregroundStyle(selectedChartKey == key ? Color.primary : Color.secondary)
+                            .fontWeight(selectedChartKey == key ? .semibold : .regular)
+                            .frame(width: slotLabelWidth, alignment: .center)
                     }
                 }
             }
         }
-        .frame(height: 190)
+        .chartXSelection(value: $selectedChartKey)
+        .modifier(ConditionalHorizontalChartScrollModifier(enabled: isScrollable, visibleDomainLength: 5))
+        .frame(height: 204)
+        .animation(barSpring(), value: barScaleByKey)
+        .animation(fluidSpring, value: selectedChartKey)
     }
 
     private var spendingBreakdownSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Spending Breakdown")
-                        .font(.headline)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Spending Breakdown")
+                    .font(.headline)
 
-                    Text("\(spendingTimeframe.displayName) · By \(breakdownDimension.label)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                Text("\(spendingTimeframe.displayName) · By \(breakdownDimension.label)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .id("\(spendingTimeframe.rawValue)-\(breakdownDimension.rawValue)")
+                    .transition(.opacity)
+                    .animation(fluidSpring, value: spendingTimeframe)
+                    .animation(fluidSpring, value: breakdownDimension)
 
-                Spacer()
+                Spacer(minLength: 8)
 
-                Menu {
-                    ForEach(SpendingTimeframe.allCases) { tf in
-                        Button {
-                            spendingTimeframe = tf
-                        } label: {
-                            if spendingTimeframe == tf {
-                                Label(tf.displayName, systemImage: "checkmark")
-                            } else {
-                                Text(tf.displayName)
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(spendingTimeframe.displayName)
-                            .font(.caption.weight(.semibold))
-                        Image(systemName: "ellipsis.circle")
-                            .font(.title3)
-                    }
-                    .foregroundStyle(appearance.effectiveAccentColor)
-                }
+                spendingTimeframeMenu
             }
 
-            Picker("Breakdown Dimension", selection: $breakdownDimension) {
+            #if !os(macOS)
+            Picker("Breakdown Dimension", selection: breakdownDimensionSelection) {
                 ForEach(BreakdownDimension.allCases) { dim in
                     Text(dim.label).tag(dim)
                 }
             }
             .pickerStyle(.segmented)
+            #endif
 
             cardContainer {
+                #if os(macOS)
+                VStack(alignment: .leading, spacing: 16) {
+                    Picker("Breakdown Dimension", selection: breakdownDimensionSelection) {
+                        ForEach(BreakdownDimension.allCases) { dim in
+                            Text(dim.label).tag(dim)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+
+                    if breakdownItems.isEmpty {
+                        emptyCardState(
+                            icon: "chart.bar",
+                            message: "No recurring spending data available."
+                        )
+                        .id("empty-\(breakdownDimension.rawValue)")
+                        .transition(breakdownTabTransition)
+                    } else {
+                        if let selectedItem = selectedChartItem {
+                            selectedBarCallout(for: selectedItem)
+                                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                        }
+
+                        animatedBreakdownChartContainer
+
+                        Divider()
+
+                        VStack(spacing: 4) {
+                            ForEach(breakdownItems) { item in
+                                VStack(spacing: 4) {
+                                    breakdownHeaderRow(item: item)
+
+                                    if expandedBreakdownKey == item.key {
+                                        let matching = matchingPayables(for: item)
+                                        if !matching.isEmpty {
+                                            VStack(spacing: 4) {
+                                                ForEach(matching) { payable in
+                                                    NavigationLink {
+                                                        PayableDetailView(payable: payable)
+                                                    } label: {
+                                                        HStack(spacing: 8) {
+                                                            breakdownChildPayableRow(payable: payable, indented: false)
+                                                            Image(systemName: "chevron.right")
+                                                                .font(.caption2)
+                                                                .foregroundStyle(.tertiary)
+                                                        }
+                                                        .padding(.vertical, 6)
+                                                        .padding(.horizontal, 10)
+                                                        .background(nestedTileBackground(cornerRadius: 10))
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                    .desktopHoverCard(cornerRadius: 10)
+                                                }
+                                            }
+                                            .padding(.leading, 22)
+                                            .padding(.bottom, 4)
+                                            .transition(.opacity.combined(with: .move(edge: .top)))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .id("\(breakdownDimension.rawValue)-\(spendingTimeframe.rawValue)")
+                        .transition(breakdownTabTransition)
+                    }
+                }
+                .padding(16)
+                .clipped()
+                .animation(fluidSpring, value: selectedChartKey)
+                .animation(fluidSpring, value: breakdownDimension)
+                .animation(fluidSpring, value: spendingTimeframe)
+                #else
                 if breakdownItems.isEmpty {
                     emptyCardState(
                         icon: "chart.bar",
                         message: "No recurring spending data available."
                     )
+                    .id("empty-\(breakdownDimension.rawValue)")
+                    .transition(breakdownTabTransition)
                 } else {
-                    VStack(alignment: .leading, spacing: 18) {
-                        breakdownChartView
+                    VStack(alignment: .leading, spacing: 16) {
+                        if let selectedItem = selectedChartItem {
+                            selectedBarCallout(for: selectedItem)
+                                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                        }
+
+                        animatedBreakdownChartContainer
+
+                        Divider()
 
                         VStack(spacing: 4) {
                             ForEach(breakdownItems) { item in
-                                breakdownRow(item: item)
+                                VStack(spacing: 4) {
+                                    breakdownHeaderRow(item: item)
+
+                                    if expandedBreakdownKey == item.key {
+                                        let matching = matchingPayables(for: item)
+                                        if !matching.isEmpty {
+                                            VStack(spacing: 4) {
+                                                ForEach(matching) { payable in
+                                                    NavigationLink {
+                                                        PayableDetailView(payable: payable)
+                                                    } label: {
+                                                        HStack(spacing: 8) {
+                                                            breakdownChildPayableRow(payable: payable, indented: false)
+                                                            Image(systemName: "chevron.right")
+                                                                .font(.caption2)
+                                                                .foregroundStyle(.tertiary)
+                                                        }
+                                                        .padding(.vertical, 6)
+                                                        .padding(.horizontal, 10)
+                                                        .background(nestedTileBackground(cornerRadius: 10))
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                }
+                                            }
+                                            .padding(.leading, 22)
+                                            .padding(.bottom, 4)
+                                            .transition(.opacity.combined(with: .move(edge: .top)))
+                                        }
+                                    }
+                                }
                             }
                         }
+                        .id("\(breakdownDimension.rawValue)-\(spendingTimeframe.rawValue)")
+                        .transition(breakdownTabTransition)
                     }
                     .padding(16)
+                    .clipped()
+                    .animation(fluidSpring, value: selectedChartKey)
+                    .animation(fluidSpring, value: breakdownDimension)
+                    .animation(fluidSpring, value: spendingTimeframe)
                 }
+                #endif
             }
         }
     }
 
-    private func breakdownRow(item: BreakdownDisplayItem) -> some View {
+    private func breakdownHeaderRow(item: BreakdownDisplayItem) -> some View {
         let isExpanded = expandedBreakdownKey == item.key
-        let matchingPayables = isExpanded
-            ? SpendingInsightsCalculator.payablesMatchingBreakdownKey(
-                activePayables: activePayables,
-                dimension: breakdownDimension,
-                key: item.key,
-                mainCurrency: defaultCurrency,
-                liveRatesPerUSD: liveRates
+        let isSelectedInChart = selectedChartKey == item.key
+        let isRevealed = isBreakdownRowRevealed(for: item.key)
+
+        return Button {
+            withAnimation(fluidSpring) {
+                expandedBreakdownKey = isExpanded ? nil : item.key
+            }
+        } label: {
+            HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                    .fill(item.color)
+                    .frame(width: 12, height: 12)
+                    .scaleEffect(isSelectedInChart ? 1.2 : 1.0)
+                    .animation(fluidSpring, value: isSelectedInChart)
+
+                Text(item.displayName)
+                    .font(isSelectedInChart ? .body.weight(.semibold) : .body)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .nativeSeparatorAlignedToText()
+
+                Text("\(CurrencyConverter.format(double: item.amount, currencyCode: defaultCurrency)) (\(item.percentage)%)")
+                    .appAmountFont(.body, weight: isSelectedInChart ? .semibold : .regular)
+                    .foregroundStyle(isSelectedInChart ? appearance.effectiveAccentColor : .secondary)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
+                    .contentTransition(.numericText(value: item.amount))
+
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                    .animation(fluidSpring, value: isExpanded)
+            }
+            .padding(.vertical, 2)
+            .opacity(isRevealed ? 1.0 : 0.25)
+            .offset(y: isRevealed ? 0 : 6)
+            .animation(fluidSpring, value: isRevealed)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .desktopHoverCard(cornerRadius: 8)
+        .appRowDensity()
+    }
+
+    private func breakdownChildPayableRow(payable: Payable, indented: Bool = true) -> some View {
+        let converted = SpendingInsightsCalculator.resolvedMainCurrencyAmount(
+            for: payable,
+            mainCurrency: defaultCurrency,
+            liveRatesPerUSD: liveRates
+        )
+        let scaledConverted = converted.map {
+            SpendingInsightsCalculator.scaleAmountForTimeframe(
+                amountValue: $0,
+                billingCycle: payable.billingCycle,
+                timeframe: spendingTimeframe,
+                isRecurring: payable.isRecurring
             )
-            : []
+        }
+        let displayAmountText = if let scaledConverted {
+            CurrencyConverter.format(double: scaledConverted, currencyCode: defaultCurrency)
+        } else {
+            payable.formattedAmount
+        }
 
-        return VStack(spacing: 4) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.22)) {
-                    expandedBreakdownKey = isExpanded ? nil : item.key
-                }
-            } label: {
-                HStack(spacing: 10) {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(item.color)
-                        .frame(width: 12, height: 12)
+        return HStack(spacing: 8) {
+            Text(payable.title)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, indented ? 24 : 0)
 
-                    Text(item.displayName)
-                        .font(.body)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-
-                    Spacer()
-
-                    Text("\(CurrencyConverter.format(double: item.amount, currencyCode: defaultCurrency)) (\(item.percentage)%)")
-                        .font(.body)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-
-                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if isExpanded && !matchingPayables.isEmpty {
-                VStack(spacing: 4) {
-                    ForEach(matchingPayables) { payable in
-                        let converted = SpendingInsightsCalculator.resolvedMainCurrencyAmount(
-                            for: payable,
-                            mainCurrency: defaultCurrency,
-                            liveRatesPerUSD: liveRates
-                        )
-                        let scaledConverted = converted.map {
-                            SpendingInsightsCalculator.scaleAmountForTimeframe(
-                                amountValue: $0,
-                                billingCycle: payable.billingCycle,
-                                timeframe: spendingTimeframe,
-                                isRecurring: payable.isRecurring
-                            )
-                        }
-                        let displayAmountText = if let scaledConverted {
-                            CurrencyConverter.format(double: scaledConverted, currencyCode: defaultCurrency)
-                        } else {
-                            payable.formattedAmount
-                        }
-
-                        NavigationLink {
-                            PayableDetailView(payable: payable)
-                        } label: {
-                            HStack(spacing: 8) {
-                                Text(payable.title)
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-
-                                Spacer()
-
-                                Text(displayAmountText)
-                                    .font(.footnote.weight(.medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(appearance.effectiveAccentColor)
-
-                                Image(systemName: "chevron.right")
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .padding(.vertical, 5)
-                            .padding(.horizontal, 8)
-                            .background(Color(nsColorOrUIColor: .systemGroupedBackground).opacity(0.6))
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.leading, 22)
-                .padding(.bottom, 4)
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
+            Text(displayAmountText)
+                .appAmountFont(.footnote, weight: .medium)
+                .foregroundStyle(appearance.effectiveAccentColor)
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
         }
     }
 
@@ -662,6 +1290,7 @@ struct InsightsView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Spending Forecast")
                 .font(.headline)
+                .frame(minHeight: 22, alignment: .bottomLeading)
 
             cardContainer {
                 if activePayables.isEmpty {
@@ -702,28 +1331,37 @@ struct InsightsView: View {
                 )
             }
 
-            // Horizontal horizon bars
+            // Horizontal horizon bars with staggered spring animations
             VStack(spacing: 10) {
                 forecastHorizonBar(
                     label: "3M",
                     ratio: animateForecastBars ? (forecast.forecast3Months / maxForecast) : 0,
-                    color: .teal
+                    hasAmount: forecast.forecast3Months > 0,
+                    color: .teal,
+                    delay: 0.0
                 )
                 forecastHorizonBar(
                     label: "6M",
                     ratio: animateForecastBars ? (forecast.forecast6Months / maxForecast) : 0,
-                    color: .indigo
+                    hasAmount: forecast.forecast6Months > 0,
+                    color: .indigo,
+                    delay: 0.07
                 )
                 forecastHorizonBar(
                     label: "1Y",
                     ratio: animateForecastBars ? (forecast.forecast1Year / maxForecast) : 0,
-                    color: appearance.effectiveAccentColor
+                    hasAmount: forecast.forecast1Year > 0,
+                    color: appearance.effectiveAccentColor,
+                    delay: 0.14
                 )
             }
-            .onAppear {
-                withAnimation(.easeOut(duration: 0.7)) {
-                    animateForecastBars = true
+            .task(id: hasEnteredScreen) {
+                guard hasEnteredScreen, !animateForecastBars else { return }
+                if !reduceMotion {
+                    try? await Task.sleep(for: .milliseconds(70))
                 }
+                guard !Task.isCancelled else { return }
+                animateForecastBars = true
             }
 
             // Period summary rows with trend indicators
@@ -766,17 +1404,26 @@ struct InsightsView: View {
                 .appAmountFont(.headline, weight: .semibold)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.78)
+                .contentTransition(.numericText(value: amount))
+                .animation(fluidSpring, value: amount)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(Color(nsColorOrUIColor: .systemGroupedBackground).opacity(0.7))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(nestedTileBackground(cornerRadius: 12))
     }
 
-    private func forecastHorizonBar(label: String, ratio: Double, color: Color) -> some View {
+    private func forecastHorizonBar(
+        label: String,
+        ratio: Double,
+        hasAmount: Bool,
+        color: Color,
+        delay: Double
+    ) -> some View {
         let clamped = min(max(ratio, 0), 1)
+        let visualRatio = (hasAmount && clamped > 0) ? max(0.03, clamped) : clamped
+
         return HStack(spacing: 10) {
             Text(label)
                 .font(.caption.weight(.medium))
@@ -786,17 +1433,18 @@ struct InsightsView: View {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color(nsColorOrUIColor: .systemGroupedBackground))
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055))
 
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(
                             LinearGradient(
-                                colors: [color.opacity(0.7), color],
+                                colors: [color.opacity(0.72), color],
                                 startPoint: .leading,
                                 endPoint: .trailing
                             )
                         )
-                        .frame(width: geo.size.width * clamped)
+                        .frame(width: geo.size.width * visualRatio)
+                        .animation(barSpring(delay: reduceMotion ? 0 : delay), value: visualRatio)
                 }
             }
             .frame(height: 22)
@@ -817,14 +1465,19 @@ struct InsightsView: View {
             Text(label)
                 .font(.body)
                 .foregroundStyle(.primary)
+                .lineLimit(1)
 
-            Spacer()
+            Spacer(minLength: 8)
 
             trendBadge(for: trend)
 
             Text(CurrencyConverter.format(double: amount, currencyCode: defaultCurrency))
                 .appAmountFont(.body, weight: .regular)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
+                .contentTransition(.numericText(value: amount))
+                .animation(fluidSpring, value: amount)
         }
     }
 
@@ -861,25 +1514,31 @@ struct InsightsView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("12-Month Cash Flow")
                     .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
 
-                Spacer()
+                Spacer(minLength: 8)
 
                 if let peak = peakPoint, peak.amount > 0.0 {
                     Text("Peak: \(peak.month.shortMonthLabel()) (\(CurrencyConverter.format(double: peak.amount, currencyCode: defaultCurrency)))")
                         .font(.caption.weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(appearance.effectiveAccentColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                        .layoutPriority(1)
                 }
             }
 
             HStack(alignment: .bottom, spacing: 5) {
-                ForEach(timeline) { point in
+                ForEach(Array(timeline.enumerated()), id: \.element.id) { index, point in
                     let isPeak = peakPoint?.month == point.month && point.amount > 0.0
                     let isSelected = selectedCashFlowMonth == point.month
                     let fraction = maxAmount > 0.0 ? min(max(point.amount / maxAmount, 0.06), 1.0) : 0.06
+                    let barHeight = animateCashFlowBars ? (58 * fraction) : 4
 
                     Button {
-                        withAnimation(.snappy) {
+                        withAnimation(fluidSpring) {
                             selectedCashFlowMonth = isSelected ? nil : point.month
                         }
                     } label: {
@@ -898,7 +1557,13 @@ struct InsightsView: View {
                                                 .strokeBorder(Color.primary.opacity(0.45), lineWidth: 1)
                                         }
                                     }
-                                    .frame(height: 58 * fraction)
+                                    .frame(height: barHeight)
+                                    .scaleEffect(isSelected ? 1.04 : 1.0, anchor: .bottom)
+                                    .animation(
+                                        barSpring(delay: reduceMotion ? 0 : Double(index) * 0.02),
+                                        value: animateCashFlowBars
+                                    )
+                                    .animation(fluidSpring, value: isSelected)
                             }
 
                             Text(point.month.narrowMonthLabel())
@@ -911,23 +1576,33 @@ struct InsightsView: View {
                     .buttonStyle(.plain)
                 }
             }
+            .task(id: hasEnteredScreen) {
+                guard hasEnteredScreen, !animateCashFlowBars else { return }
+                if !reduceMotion {
+                    try? await Task.sleep(for: .milliseconds(120))
+                }
+                guard !Task.isCancelled else { return }
+                animateCashFlowBars = true
+            }
 
             if let selected = selectedCashFlowMonth,
                let point = timeline.first(where: { $0.month == selected }) {
-                HStack {
+                HStack(spacing: 8) {
                     Text(point.month.fullMonthYearLabel())
                         .font(.caption.weight(.semibold))
-                    Spacer()
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
                     Text("\(CurrencyConverter.format(double: point.amount, currencyCode: defaultCurrency)) · \(point.paymentCount) \(point.paymentCount == 1 ? "payment" : "payments")")
                         .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
-                .background(Color(nsColorOrUIColor: .systemGroupedBackground).opacity(0.75))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .transition(.opacity)
+                .background(nestedTileBackground(cornerRadius: 8))
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
         }
     }
@@ -1016,7 +1691,7 @@ struct InsightsView: View {
                     .lineLimit(1)
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
             if let delta = change.deltaInMainCurrency {
                 let sign = delta >= 0.0 ? "+" : "-"
@@ -1028,6 +1703,8 @@ struct InsightsView: View {
                     .font(.footnote.weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(delta >= 0.0 ? Color.red : appearance.effectiveAccentColor)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
             }
         }
     }
@@ -1038,18 +1715,20 @@ struct InsightsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.78)
 
             Text(CurrencyConverter.format(double: amount, currencyCode: defaultCurrency))
                 .appAmountFont(.subheadline, weight: .semibold)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(0.72)
+                .contentTransition(.numericText(value: amount))
+                .animation(fluidSpring, value: amount)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 9)
         .padding(.vertical, 10)
-        .background(Color(nsColorOrUIColor: .systemGroupedBackground).opacity(0.7))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(nestedTileBackground(cornerRadius: 12))
     }
 
     // MARK: - 6. Savings & Expiring Soon
@@ -1078,7 +1757,7 @@ struct InsightsView: View {
             }
             .nativeSeparatorAlignedToText()
 
-            Spacer()
+            Spacer(minLength: 8)
         }
     }
 
@@ -1098,7 +1777,7 @@ struct InsightsView: View {
             }
             .nativeSeparatorAlignedToText()
 
-            Spacer()
+            Spacer(minLength: 8)
 
             if expiring.monthlyDropOff > 0.0 {
                 let formatted = CurrencyConverter.format(
@@ -1109,6 +1788,8 @@ struct InsightsView: View {
                     .font(.footnote.weight(.medium))
                     .monospacedDigit()
                     .foregroundStyle(appearance.effectiveAccentColor)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
             }
         }
     }
@@ -1196,6 +1877,7 @@ struct InsightsView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .desktopHoverCard(cornerRadius: 10)
 
                             if index < topFivePayables.count - 1 {
                                 Divider()
@@ -1244,15 +1926,7 @@ struct InsightsView: View {
         }
 
         return HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-            ZStack {
-                RoundedRectangle(cornerRadius: NativeMetrics.rowIconCornerRadius, style: .continuous)
-                    .fill(rankColor.gradient)
-                Text("#\(rank)")
-                    .font(.caption.bold())
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
-            }
-            .frame(width: NativeMetrics.rowIconSize, height: NativeMetrics.rowIconSize)
+            NativeTextBadge(text: "#\(rank)", tint: rankColor)
 
             VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                 Text(payable.title)
@@ -1271,17 +1945,22 @@ struct InsightsView: View {
 
             VStack(alignment: .trailing, spacing: 2) {
                 Text(primaryCostText)
-                    .font(.body)
-                    .monospacedDigit()
+                    .appAmountFont(.body, weight: .regular)
                     .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .fixedSize(horizontal: true, vertical: false)
 
                 if let cycleAmountDisplay {
                     Text(cycleAmountDisplay)
-                        .font(.caption)
-                        .monospacedDigit()
+                        .appAmountFont(.caption, weight: .regular)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
+            .layoutPriority(1)
         }
     }
 
@@ -1325,11 +2004,24 @@ struct InsightsView: View {
         }
     }
 
+    private func nestedTileBackground(cornerRadius: CGFloat = 12) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return shape
+            .fill(Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045))
+            .overlay {
+                if appearance.surfaceStyle != .standard {
+                    shape.strokeBorder(
+                        Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
+                        lineWidth: 0.5
+                    )
+                }
+            }
+    }
+
     private func cardContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         content()
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardCornerRadius, style: .continuous))
+            .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
     }
 
     private func emptyCardState(icon: String, message: String) -> some View {

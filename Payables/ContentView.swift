@@ -17,6 +17,7 @@ struct ContentView: View {
     @Environment(\.appAppearance) private var appearance
 
     @State private var biometricAuthManager = BiometricAuthManager.shared
+    @State private var notificationManager = NotificationManager.shared
     @AppStorage("biometricLockEnabled") private var biometricLockEnabled = false
     @AppStorage("autoLockTimeoutSeconds") private var autoLockTimeoutSeconds = 0
     @State private var backgroundedAt: Date? = nil
@@ -26,10 +27,20 @@ struct ContentView: View {
     @State private var sidebarSelection: SidebarItem? = Self.initialSidebarItem()
     @State private var splitDestination: SplitDetailDestination = Self.initialSplitDestination()
     @State private var deepLinkedPayable: Payable? = nil
+    @State private var showingNotificationAiAdvisor = false
     @State private var pendingDeepLink: WidgetDeepLink? = nil
     @State private var sharedEmailScanTarget: EmailScanLaunchTarget? = nil
     @State private var pendingSharedTargetForDisclosure: EmailScanLaunchTarget? = nil
     @State private var showingSharedScanDisclosure = false
+    #if os(macOS)
+    @State private var showingGlobalNewPayableSheet = false
+    @State private var showingGlobalNewCategorySheet = false
+    @State private var categoriesSectionExpanded = true
+    @State private var macCommands = MacAppCommandCoordinator.shared
+    @Query(sort: \Payable.nextDueDate) private var macAllPayables: [Payable]
+    @Query(sort: \Category.name) private var macCategories: [Category]
+    @State private var priceTrackerService = PriceIncreaseTrackerService.shared
+    #endif
 
     private static func initialTab() -> TabItem {
         switch AppAppearanceManager.shared.defaultLaunchTab {
@@ -71,7 +82,14 @@ struct ContentView: View {
     enum SidebarItem: Hashable {
         case dashboard
         case allPayables
+        case thisWeek
+        case thisMonth
         case insights
+        case aiAdvisor
+        case priceTracker
+        case category(id: UUID)
+        case paused
+        case finished
         case categories
         case paymentMethods
         case settings
@@ -101,6 +119,8 @@ struct ContentView: View {
             } else if newPhase == .active {
                 AppIconManager.shared.syncActiveIconFromSystem()
                 WidgetSyncCoordinator.shared.syncNow(modelContext: modelContext)
+                CalendarSyncManager.shared.refreshAuthorizationStatus()
+                AiSummaryNotificationService.shared.scheduleRefreshIfEnabled(delayMilliseconds: 300)
                 if biometricLockEnabled {
                     if let bgDate = backgroundedAt,
                        autoLockTimeoutSeconds > 0,
@@ -123,6 +143,12 @@ struct ContentView: View {
         }
         .onAppear {
             checkPendingSharedEmailsIfUnlocked()
+            consumePendingNotificationNavigationIfUnlocked()
+        }
+        .onChange(of: notificationManager.pendingNavigationTarget) { _, target in
+            if target != nil {
+                consumePendingNotificationNavigationIfUnlocked()
+            }
         }
         .onOpenURL { url in
             guard let link = WidgetDeepLink.parse(url) else { return }
@@ -137,6 +163,8 @@ struct ContentView: View {
                 if let pending = pendingDeepLink {
                     pendingDeepLink = nil
                     applyDeepLink(pending)
+                } else if notificationManager.pendingNavigationTarget != nil {
+                    consumePendingNotificationNavigationIfUnlocked()
                 } else {
                     checkPendingSharedEmailsIfUnlocked()
                 }
@@ -157,6 +185,7 @@ struct ContentView: View {
                     pendingSharedTargetForDisclosure = nil
                 }
             )
+            .macOSSheetFrame(minWidth: 500, idealWidth: 540, minHeight: 480, idealHeight: 540)
         }
         .sheet(item: $sharedEmailScanTarget) { target in
             NavigationStack {
@@ -169,6 +198,7 @@ struct ContentView: View {
                         }
                     }
             }
+            .macOSSheetFrame(minWidth: 620, idealWidth: 680, minHeight: 520, idealHeight: 600)
         }
         .sheet(item: $deepLinkedPayable) { payable in
             NavigationStack {
@@ -181,6 +211,66 @@ struct ContentView: View {
                         }
                     }
             }
+            .macOSSheetFrame(minWidth: 620, idealWidth: 720, minHeight: 520, idealHeight: 600)
+        }
+        .sheet(isPresented: $showingNotificationAiAdvisor) {
+            NavigationStack {
+                AiAdvisorView(embedInNavigationStack: false)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") {
+                                showingNotificationAiAdvisor = false
+                            }
+                        }
+                    }
+            }
+            .macOSSheetFrame(minWidth: 680, idealWidth: 780, minHeight: 560, idealHeight: 640)
+        }
+        #if os(macOS)
+        .sheet(isPresented: $showingGlobalNewPayableSheet) {
+            NavigationStack {
+                AddEditPayableSheet(initialCategory: selectedCategoryForNewPayable)
+            }
+            .macOSSheetFrame(minWidth: 560, idealWidth: 590, minHeight: 600, idealHeight: 690)
+        }
+        .sheet(isPresented: $showingGlobalNewCategorySheet) {
+            QuickAddCategorySheet()
+                .macOSSheetFrame(minWidth: 440, idealWidth: 460, minHeight: 420, idealHeight: 460)
+        }
+        .onChange(of: macCommands.pendingSidebarItem) { _, target in
+            guard let target else { return }
+            sidebarSelection = target
+            macCommands.pendingSidebarItem = nil
+        }
+        .onChange(of: macCommands.newPayableTrigger) { _, _ in
+            guard !biometricLockEnabled || biometricAuthManager.isUnlocked else { return }
+            showingGlobalNewPayableSheet = true
+        }
+        .onChange(of: macCommands.newCategoryTrigger) { _, _ in
+            guard !biometricLockEnabled || biometricAuthManager.isUnlocked else { return }
+            showingGlobalNewCategorySheet = true
+        }
+        #endif
+    }
+
+    private func consumePendingNotificationNavigationIfUnlocked() {
+        guard !biometricLockEnabled || biometricAuthManager.isUnlocked else { return }
+        guard let target = notificationManager.consumeNavigationTarget() else { return }
+        switch target {
+        case .payable(let id):
+            applyDeepLink(.payable(id: id))
+        case .aiAdvisor:
+            #if os(macOS)
+            sidebarSelection = .aiAdvisor
+            #elseif os(iOS)
+            if horizontalSizeClass == .regular {
+                splitDestination = .aiAdvisor
+            } else {
+                showingNotificationAiAdvisor = true
+            }
+            #else
+            showingNotificationAiAdvisor = true
+            #endif
         }
     }
 
@@ -380,11 +470,78 @@ struct ContentView: View {
 
     // MARK: - macOS Layout (Desktop Multi-column)
 
+    #if os(macOS)
+    private var macActivePayables: [Payable] {
+        macAllPayables.filter { $0.isActive }
+    }
+
+    private var macThisWeekCount: Int {
+        macActivePayables.filter { $0.isDueThisWeek() }.count
+    }
+
+    private var macThisMonthCount: Int {
+        macActivePayables.filter { $0.isDueThisMonth() }.count
+    }
+
+    private var macPausedCount: Int {
+        macAllPayables.filter { $0.isPaused && !$0.isFinished }.count
+    }
+
+    private var macFinishedCount: Int {
+        macAllPayables.filter { $0.isFinished }.count
+    }
+
+    private func macActiveCount(for category: Category) -> Int {
+        macActivePayables.filter { $0.category?.id == category.id }.count
+    }
+
+    private var selectedCategoryForNewPayable: Category? {
+        if case .category(let id) = sidebarSelection {
+            return macCategories.first { $0.id == id }
+        }
+        return nil
+    }
+
+    private var macAllPayablesCountBadge: Text? {
+        macActivePayables.count > 0 ? Text("\(macActivePayables.count)") : nil
+    }
+
+    private func macOptionalBadge(_ count: Int) -> Text? {
+        count > 0 ? Text("\(count)") : nil
+    }
+
+    private func sidebarItem(for filter: PayableFilter) -> SidebarItem {
+        switch filter {
+        case .all: return .allPayables
+        case .thisWeek: return .thisWeek
+        case .thisMonth: return .thisMonth
+        case .paused: return .paused
+        case .finished: return .finished
+        case .category(let id, _): return .category(id: id)
+        }
+    }
+
+    private func resolvedFilter(for item: SidebarItem) -> PayableFilter? {
+        switch item {
+        case .allPayables: return .all
+        case .thisWeek: return .thisWeek
+        case .thisMonth: return .thisMonth
+        case .paused: return .paused
+        case .finished: return .finished
+        case .category(let id):
+            let name = macCategories.first { $0.id == id }?.name ?? "Category"
+            return .category(id: id, name: name)
+        default:
+            return nil
+        }
+    }
+    #endif
+
     @ViewBuilder
     private var macOSLayout: some View {
         NavigationSplitView {
             sidebarContent
-                .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 280)
+                .navigationSplitViewColumnWidth(min: 220, ideal: 262, max: 310)
         } detail: {
             detailContentForSidebar
         }
@@ -394,6 +551,91 @@ struct ContentView: View {
 
     @ViewBuilder
     private var sidebarContent: some View {
+        #if os(macOS)
+        List(selection: $sidebarSelection) {
+            Section("Overview") {
+                NavigationLink(value: SidebarItem.dashboard) {
+                    Label("Dashboard", systemImage: "square.grid.2x2.fill")
+                }
+
+                NavigationLink(value: SidebarItem.allPayables) {
+                    Label("All Payables", systemImage: "list.bullet.rectangle.portrait.fill")
+                }
+                .badge(macOptionalBadge(macActivePayables.count))
+
+                NavigationLink(value: SidebarItem.thisWeek) {
+                    Label("This Week", systemImage: "calendar.badge.clock")
+                }
+                .badge(macOptionalBadge(macThisWeekCount))
+
+                NavigationLink(value: SidebarItem.thisMonth) {
+                    Label("This Month", systemImage: "calendar")
+                }
+                .badge(macOptionalBadge(macThisMonthCount))
+            }
+
+            Section("Analytics & AI") {
+                NavigationLink(value: SidebarItem.insights) {
+                    Label("Insights", systemImage: "chart.pie.fill")
+                }
+
+                NavigationLink(value: SidebarItem.aiAdvisor) {
+                    Label("AI Savings Advisor", systemImage: "sparkles")
+                }
+
+                NavigationLink(value: SidebarItem.priceTracker) {
+                    Label("Price Tracker", systemImage: "chart.line.uptrend.xyaxis")
+                }
+                .badge(macOptionalBadge(priceTrackerService.activeAlertCount))
+            }
+
+            if !macCategories.isEmpty {
+                Section("Categories", isExpanded: $categoriesSectionExpanded) {
+                    ForEach(macCategories) { category in
+                        let count = macActiveCount(for: category)
+                        NavigationLink(value: SidebarItem.category(id: category.id)) {
+                            Label {
+                                Text(category.name)
+                                    .lineLimit(1)
+                            } icon: {
+                                Image(systemName: category.iconName)
+                                    .foregroundStyle(category.color)
+                            }
+                        }
+                        .badge(macOptionalBadge(count))
+                    }
+                }
+            }
+
+            Section("Archive") {
+                NavigationLink(value: SidebarItem.paused) {
+                    Label("Paused", systemImage: "pause.circle.fill")
+                }
+                .badge(macOptionalBadge(macPausedCount))
+
+                NavigationLink(value: SidebarItem.finished) {
+                    Label("Finished", systemImage: "checkmark.seal.fill")
+                }
+                .badge(macOptionalBadge(macFinishedCount))
+            }
+
+            Section("Management") {
+                NavigationLink(value: SidebarItem.categories) {
+                    Label("Manage Categories", systemImage: "folder.fill")
+                }
+                NavigationLink(value: SidebarItem.paymentMethods) {
+                    Label("Payment Methods", systemImage: "creditcard.fill")
+                }
+            }
+
+            Section {
+                NavigationLink(value: SidebarItem.settings) {
+                    Label("Settings", systemImage: "gearshape.fill")
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        #else
         List(selection: $sidebarSelection) {
             Section("Overview") {
                 NavigationLink(value: SidebarItem.dashboard) {
@@ -423,17 +665,44 @@ struct ContentView: View {
             }
         }
         .listStyle(.sidebar)
+        #endif
     }
 
     @ViewBuilder
     private var detailContentForSidebar: some View {
-        switch sidebarSelection ?? .dashboard {
+        #if os(macOS)
+        let activeSelection = sidebarSelection ?? .dashboard
+        switch activeSelection {
         case .dashboard:
-            DashboardView()
-        case .allPayables:
-            PayablesListView()
+            NavigationStack {
+                DashboardView(
+                    onSelectFilter: { filter in
+                        sidebarSelection = sidebarItem(for: filter)
+                    },
+                    onOpenInsights: {
+                        sidebarSelection = .insights
+                    },
+                    onOpenAiAdvisor: {
+                        sidebarSelection = .aiAdvisor
+                    },
+                    onOpenPriceTracker: {
+                        sidebarSelection = .priceTracker
+                    },
+                    onManageCategories: {
+                        sidebarSelection = .categories
+                    }
+                )
+            }
+        case .allPayables, .thisWeek, .thisMonth, .paused, .finished, .category:
+            let filter = resolvedFilter(for: activeSelection) ?? .all
+            PayablesListView(filter: filter)
+                .id(filter.id)
         case .insights:
             InsightsView()
+        case .aiAdvisor:
+            AiAdvisorView()
+        case .priceTracker:
+            PriceIncreaseTrackerView()
         case .categories:
             NavigationStack {
                 CategoryManagerView()
@@ -445,6 +714,30 @@ struct ContentView: View {
         case .settings:
             SettingsView()
         }
+        #else
+        switch sidebarSelection ?? .dashboard {
+        case .dashboard:
+            DashboardView()
+        case .allPayables, .thisWeek, .thisMonth, .paused, .finished, .category:
+            PayablesListView()
+        case .insights:
+            InsightsView()
+        case .aiAdvisor:
+            AiAdvisorView()
+        case .priceTracker:
+            PriceIncreaseTrackerView()
+        case .categories:
+            NavigationStack {
+                CategoryManagerView()
+            }
+        case .paymentMethods:
+            NavigationStack {
+                PaymentMethodManagerView()
+            }
+        case .settings:
+            SettingsView()
+        }
+        #endif
     }
 }
 
