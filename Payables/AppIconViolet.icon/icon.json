@@ -1,0 +1,40 @@
+{
+  "fill": {
+    "automatic-gradient": "srgb:0.06667,0.05098,0.11765,1.00000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "blend-mode": "normal",
+          "fill": "none",
+          "glass": true,
+          "hidden": false,
+          "image-name": "PayableLogoViolet.png",
+          "name": "PayableLogoViolet",
+          "position": {
+            "scale": 0.8,
+            "translation-in-points": [
+              27.0,
+              10.6
+            ]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.55
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.32
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}

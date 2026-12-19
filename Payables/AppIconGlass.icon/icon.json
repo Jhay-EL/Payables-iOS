@@ -1,0 +1,40 @@
+{
+  "fill": {
+    "automatic-gradient": "srgb:0.99608,0.99608,0.99608,1.00000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "blend-mode": "normal",
+          "fill": "none",
+          "glass": true,
+          "hidden": false,
+          "image-name": "PayableLogoGlass.png",
+          "name": "PayableLogoGlass",
+          "position": {
+            "scale": 0.8,
+            "translation-in-points": [
+              27.0,
+              10.6
+            ]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.42
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.45
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}
