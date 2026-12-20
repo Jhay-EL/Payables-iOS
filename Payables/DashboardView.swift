@@ -227,12 +227,6 @@ struct DashboardView: View {
                     } label: {
                         Label("Add Category", systemImage: "folder.badge.plus")
                     }
-
-                    Button {
-                        showingEmailScannerSheet = true
-                    } label: {
-                        Label("Scan Email for Payables", systemImage: "envelope.badge.shield.half.filled.fill")
-                    }
                 } label: {
                     Label("Add", systemImage: "plus")
                 }

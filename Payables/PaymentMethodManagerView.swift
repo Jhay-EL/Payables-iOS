@@ -38,28 +38,34 @@ struct PaymentMethodManagerView: View {
             List {
                 Section("Payment Methods (\(paymentMethods.count))") {
                     ForEach(paymentMethods) { method in
-                        HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-                            NativeIconBadge(systemName: method.iconName, tint: method.color)
+                        Button {
+                            prepareEdit(method)
+                        } label: {
+                            HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                                NativeIconBadge(systemName: method.iconName, tint: method.color)
 
-                            VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                                Text(method.name)
-                                    .font(.body)
-                                    .foregroundStyle(.primary)
+                                VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
+                                    Text(method.name)
+                                        .font(.body)
+                                        .foregroundStyle(.primary)
 
-                                if let digits = method.lastFourDigits, !digits.isEmpty {
-                                    Text("Ending in ••\(digits)")
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
+                                    if let digits = method.lastFourDigits, !digits.isEmpty {
+                                        Text("Ending in ••\(digits)")
+                                            .font(.footnote)
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
+                                .nativeSeparatorAlignedToText()
+
+                                Spacer(minLength: 8)
+
+                                Text("\(method.payables?.count ?? 0)")
+                                    .appAmountFont(.body, weight: .regular)
+                                    .foregroundStyle(.secondary)
                             }
-                            .nativeSeparatorAlignedToText()
-
-                            Spacer(minLength: 8)
-
-                            Text("\(method.payables?.count ?? 0)")
-                                .appAmountFont(.body, weight: .regular)
-                                .foregroundStyle(.secondary)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                         .appRowDensity()
                     }
                     .onDelete(perform: deleteMethods)

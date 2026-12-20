@@ -326,14 +326,29 @@ public nonisolated enum BrandfetchService {
 
         guard !brandLogos.isEmpty else { return nil }
 
-        let brandColors: [BrandColor] = (dto.colors ?? []).compactMap { colorDTO in
+        let rawBrandColors: [BrandColor] = (dto.colors ?? []).compactMap { colorDTO in
             let hex = colorDTO.hex?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !hex.isEmpty else { return nil }
             let type = (colorDTO.type?.isEmpty == false ? colorDTO.type! : "unknown")
             return BrandColor(hex: hex, type: type)
         }
 
+        // Prioritize signature brand hues (accent/vibrant/brand/primary) ahead of pure dark/light neutrals
+        let brandColors = rawBrandColors.sorted { lhs, rhs in
+            colorTypePriority(lhs.type) < colorTypePriority(rhs.type)
+        }
+
         return BrandSearchResult(name: name, domain: domain, logos: brandLogos, colors: brandColors)
+    }
+
+    private static func colorTypePriority(_ type: String) -> Int {
+        switch type.lowercased() {
+        case "accent": return 0
+        case "vibrant", "brand", "primary": return 1
+        case "dark": return 3
+        case "light": return 4
+        default: return 2
+        }
     }
 
     // MARK: - Network Requests
@@ -533,11 +548,41 @@ public nonisolated struct SavedCustomIcon: Codable, Hashable, Identifiable, Send
     }
 }
 
+public nonisolated struct CustomIconVisualMetrics: Hashable, Sendable {
+    public let hasTransparentEdges: Bool
+    public let averageForegroundLuminance: Double
+    public let averageForegroundSaturation: Double
+    public let aspectRatio: CGFloat
+
+    /// True when a transparent logo is nearly pure dark ink and would disappear on dark surfaces.
+    public var needsLightBackingInDarkMode: Bool {
+        hasTransparentEdges && averageForegroundLuminance < 0.14 && averageForegroundSaturation < 0.25
+    }
+
+    /// True when a transparent logo is nearly pure white ink and would disappear on light surfaces.
+    public var needsDarkBackingInLightMode: Bool {
+        hasTransparentEdges && averageForegroundLuminance > 0.86 && averageForegroundSaturation < 0.25
+    }
+
+    /// True for wide horizontal wordmarks (e.g. aspect ratio > 1.45) that benefit from horizontal breathing room in hero views.
+    public var isWideWordmark: Bool {
+        hasTransparentEdges && aspectRatio > 1.45
+    }
+
+    public static let opaqueSquare = CustomIconVisualMetrics(
+        hasTransparentEdges: false,
+        averageForegroundLuminance: 0.5,
+        averageForegroundSaturation: 0.5,
+        aspectRatio: 1.0
+    )
+}
+
 public nonisolated final class CustomIconsStore: @unchecked Sendable {
     public static let shared = CustomIconsStore()
 
     private let defaultsKey = "payables_custom_icons_v1"
     private let imageCache = NSCache<NSString, PlatformImage>()
+    private var metricsCache: [String: CustomIconVisualMetrics] = [:]
     private let lock = NSLock()
 
     private init() {
@@ -727,6 +772,149 @@ public nonisolated final class CustomIconsStore: @unchecked Sendable {
         return image
     }
 
+    /// Returns cached visual metrics (alpha edge transparency, luminance, saturation, aspect ratio)
+    /// for a stored icon filename so UI badges can style transparent logos vs opaque app icons properly.
+    public func visualMetrics(for fileName: String?, fallbackImage: PlatformImage? = nil) -> CustomIconVisualMetrics {
+        if let fileName, !fileName.isEmpty {
+            lock.lock()
+            let cached = metricsCache[fileName]
+            lock.unlock()
+            if let cached {
+                return cached
+            }
+            if let image = loadImage(fileName: fileName) ?? fallbackImage {
+                let computed = Self.analyzeImage(image)
+                lock.lock()
+                metricsCache[fileName] = computed
+                lock.unlock()
+                return computed
+            }
+        }
+        if let fallbackImage {
+            return Self.analyzeImage(fallbackImage)
+        }
+        return .opaqueSquare
+    }
+
+    /// Analyzes a `PlatformImage` on a compact 32×32 RGBA canvas to detect transparent edges,
+    /// foreground brightness/saturation, and natural aspect ratio.
+    public static func analyzeImage(_ image: PlatformImage) -> CustomIconVisualMetrics {
+        #if canImport(UIKit)
+        guard let cgImage = image.cgImage else { return .opaqueSquare }
+        let naturalWidth = CGFloat(cgImage.width)
+        let naturalHeight = CGFloat(cgImage.height)
+        #elseif canImport(AppKit)
+        var rect = CGRect(origin: .zero, size: image.size)
+        guard let cgImage = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else {
+            return .opaqueSquare
+        }
+        let naturalWidth = CGFloat(cgImage.width)
+        let naturalHeight = CGFloat(cgImage.height)
+        #endif
+
+        guard naturalWidth > 0, naturalHeight > 0 else { return .opaqueSquare }
+        let aspectRatio = naturalWidth / naturalHeight
+
+        let sampleSize = 32
+        let bytesPerPixel = 4
+        let bytesPerRow = sampleSize * bytesPerPixel
+        var pixels = [UInt8](repeating: 0, count: sampleSize * sampleSize * bytesPerPixel)
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+
+        guard let context = CGContext(
+            data: &pixels,
+            width: sampleSize,
+            height: sampleSize,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return CustomIconVisualMetrics(
+                hasTransparentEdges: false,
+                averageForegroundLuminance: 0.5,
+                averageForegroundSaturation: 0.5,
+                aspectRatio: aspectRatio
+            )
+        }
+
+        context.clear(CGRect(x: 0, y: 0, width: sampleSize, height: sampleSize))
+        context.interpolationQuality = .low
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: sampleSize, height: sampleSize))
+
+        var perimeterCount = 0
+        var transparentPerimeterCount = 0
+        var opaquePixelCount = 0
+        var totalLuminance = 0.0
+        var totalSaturation = 0.0
+
+        func alphaAt(x: Int, y: Int) -> UInt8 {
+            pixels[(y * sampleSize + x) * 4 + 3]
+        }
+
+        // Check 4 corner pixels (slightly inset by 1px to ignore anti-aliasing fringe)
+        let cornerCoords = [(1, 1), (sampleSize - 2, 1), (1, sampleSize - 2), (sampleSize - 2, sampleSize - 2)]
+        var transparentCorners = 0
+        for (cx, cy) in cornerCoords {
+            if alphaAt(x: cx, y: cy) < 210 {
+                transparentCorners += 1
+            }
+        }
+
+        for y in 0..<sampleSize {
+            for x in 0..<sampleSize {
+                let offset = (y * sampleSize + x) * 4
+                let a = pixels[offset + 3]
+
+                let isPerimeter = (x <= 1 || x >= sampleSize - 2 || y <= 1 || y >= sampleSize - 2)
+                if isPerimeter {
+                    perimeterCount += 1
+                    if a < 210 {
+                        transparentPerimeterCount += 1
+                    }
+                }
+
+                if a >= 64 {
+                    // Un-premultiply RGB
+                    let af = Double(a) / 255.0
+                    let r = min(1.0, (Double(pixels[offset]) / 255.0) / af)
+                    let g = min(1.0, (Double(pixels[offset + 1]) / 255.0) / af)
+                    let b = min(1.0, (Double(pixels[offset + 2]) / 255.0) / af)
+
+                    let maxC = max(r, max(g, b))
+                    let minC = min(r, min(g, b))
+                    let sat = maxC > 0.001 ? (maxC - minC) / maxC : 0.0
+                    let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+                    totalLuminance += lum
+                    totalSaturation += sat
+                    opaquePixelCount += 1
+                }
+            }
+        }
+
+        let perimeterTransparentRatio = perimeterCount > 0
+            ? Double(transparentPerimeterCount) / Double(perimeterCount)
+            : 0.0
+
+        // Non-square logos (aspect ratio deviating from 1:1) or images with transparent borders/corners
+        // are transparent brand marks rather than full-bleed square app icons.
+        let isNonSquare = abs(aspectRatio - 1.0) > 0.14
+        let hasTransparentEdges = transparentCorners >= 3 || perimeterTransparentRatio >= 0.14 || isNonSquare
+
+        let avgLum = opaquePixelCount > 0 ? totalLuminance / Double(opaquePixelCount) : 0.5
+        let avgSat = opaquePixelCount > 0 ? totalSaturation / Double(opaquePixelCount) : 0.5
+
+        return CustomIconVisualMetrics(
+            hasTransparentEdges: hasTransparentEdges,
+            averageForegroundLuminance: avgLum,
+            averageForegroundSaturation: avgSat,
+            aspectRatio: aspectRatio
+        )
+    }
+
     /// Reads the raw PNG bytes for a cached icon filename (used to persist icons into CloudKit CKAsset storage).
     public func loadPNGData(fileName: String?) -> Data? {
         guard let fileName, !fileName.isEmpty else { return nil }
@@ -770,6 +958,9 @@ public nonisolated final class CustomIconsStore: @unchecked Sendable {
         current.removeAll { fileNames.contains($0.fileName) }
         if let encoded = try? JSONEncoder().encode(current) {
             UserDefaults.standard.set(encoded, forKey: defaultsKey)
+        }
+        for fileName in fileNames {
+            metricsCache.removeValue(forKey: fileName)
         }
         lock.unlock()
 

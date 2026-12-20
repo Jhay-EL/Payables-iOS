@@ -17,6 +17,7 @@ struct PayableDetailView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     @AppStorage("notificationsEnabled") private var notificationsEnabled = true
     @AppStorage("reminderDaysBefore") private var reminderDaysBefore = 1
@@ -85,15 +86,19 @@ struct PayableDetailView: View {
         return nil
     }
 
+    private var brandAccent: Color {
+        payable.color.adaptiveBrandAccent(for: colorScheme)
+    }
+
     private var statusInfo: (text: String, icon: String, color: Color) {
         if payable.isFinished {
-            return ("Finished", "checkmark.seal.fill", .indigo)
+            return ("Finished", "flag.checkered.circle.fill", .indigo)
         } else if payable.isPaused {
             return ("Paused", "pause.circle.fill", .orange)
         } else if payable.isOverdue {
             return (payable.relativeDueDateString, "exclamationmark.circle.fill", .red)
         } else {
-            return (payable.relativeDueDateString, "calendar", .blue)
+            return (payable.relativeDueDateString, "calendar", brandAccent)
         }
     }
 
@@ -196,6 +201,7 @@ struct PayableDetailView: View {
                 Button("Edit") {
                     showingEditSheet = true
                 }
+                .tint(brandAccent)
             }
         }
     }
@@ -338,11 +344,12 @@ struct PayableDetailView: View {
             NativePayableIconBadge(
                 iconName: payable.iconName,
                 customIconFileName: payable.customIconFileName,
+                customIconData: payable.customIconData,
                 tint: payable.color,
-                size: 72,
-                cornerRadius: 18
+                size: 68,
+                cornerRadius: 18,
+                presentation: .hero
             )
-            .shadow(color: payable.color.opacity(0.24), radius: 12, y: 5)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(payable.title)
@@ -374,7 +381,11 @@ struct PayableDetailView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(statusInfo.color.opacity(0.12))
+                .background(statusInfo.color.opacity(0.14))
+                .overlay(
+                    Capsule()
+                        .strokeBorder(statusInfo.color.opacity(0.28), lineWidth: 0.75)
+                )
                 .clipShape(Capsule())
             }
 
@@ -421,7 +432,7 @@ struct PayableDetailView: View {
             if !payable.isFinished {
                 macOSCompactActionButton(
                     title: payable.isPaused ? "Resume" : "Pause",
-                    systemImage: payable.isPaused ? "play.fill" : "pause.fill",
+                    systemImage: payable.isPaused ? "play.circle.fill" : "pause.circle.fill",
                     tint: .orange
                 ) {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
@@ -435,7 +446,7 @@ struct PayableDetailView: View {
 
             macOSCompactActionButton(
                 title: payable.isFinished ? "Reactivate" : "Finish",
-                systemImage: payable.isFinished ? "arrow.uturn.backward.circle.fill" : "checkmark.seal.fill",
+                systemImage: payable.isFinished ? "arrow.uturn.backward.circle.fill" : "flag.checkered.circle.fill",
                 tint: payable.isFinished ? .blue : .indigo
             ) {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
@@ -682,11 +693,12 @@ struct PayableDetailView: View {
             NativePayableIconBadge(
                 iconName: payable.iconName,
                 customIconFileName: payable.customIconFileName,
+                customIconData: payable.customIconData,
                 tint: payable.color,
-                size: 72,
-                cornerRadius: 18
+                size: 68,
+                cornerRadius: 18,
+                presentation: .hero
             )
-            .shadow(color: payable.color.opacity(0.25), radius: 14, y: 6)
 
             VStack(spacing: 3) {
                 Text(payable.title)
@@ -727,7 +739,7 @@ struct PayableDetailView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(statusInfo.color.opacity(0.12))
+            .background(statusInfo.color.opacity(0.14))
             .clipShape(Capsule())
         }
         .frame(maxWidth: .infinity)
@@ -766,7 +778,7 @@ struct PayableDetailView: View {
             if !payable.isFinished {
                 quickActionTile(
                     title: payable.isPaused ? "Resume" : "Pause",
-                    systemImage: payable.isPaused ? "play.fill" : "pause.fill",
+                    systemImage: payable.isPaused ? "play.circle.fill" : "pause.circle.fill",
                     tint: .orange
                 ) {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
@@ -780,7 +792,7 @@ struct PayableDetailView: View {
 
             quickActionTile(
                 title: payable.isFinished ? "Reactivate" : "Finish",
-                systemImage: payable.isFinished ? "arrow.uturn.backward.circle.fill" : "checkmark.seal.fill",
+                systemImage: payable.isFinished ? "arrow.uturn.backward.circle.fill" : "flag.checkered.circle.fill",
                 tint: payable.isFinished ? .blue : .indigo
             ) {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
@@ -802,8 +814,9 @@ struct PayableDetailView: View {
         Button(action: action) {
             VStack(spacing: 6) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(tint)
+                    .frame(width: 24, height: 24)
 
                 Text(title)
                     .font(.caption.weight(.semibold))
@@ -882,14 +895,9 @@ struct PayableDetailView: View {
         Section("Details") {
             LabeledContent("Category") {
                 if let category = payable.category {
-                    HStack(spacing: 6) {
-                        Image(systemName: category.iconName)
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(category.color)
-                        Text(category.name)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                    Text(category.name)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 } else {
                     Text("None")
                         .foregroundStyle(.tertiary)
@@ -898,14 +906,9 @@ struct PayableDetailView: View {
 
             LabeledContent("Payment Method") {
                 if let method = payable.paymentMethod {
-                    HStack(spacing: 6) {
-                        Image(systemName: method.iconName)
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(method.color)
-                        Text(method.displayTitle)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                    Text(method.displayTitle)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 } else {
                     Text("None")
                         .foregroundStyle(.tertiary)

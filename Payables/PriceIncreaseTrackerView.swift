@@ -231,6 +231,7 @@ struct PriceIncreaseTrackerView: View {
                                         NativePayableIconBadge(
                                             iconName: payable.iconName,
                                             customIconFileName: payable.customIconFileName,
+                                            customIconData: payable.customIconData,
                                             tint: payable.color,
                                             size: NativeMetrics.rowIconSize,
                                             cornerRadius: NativeMetrics.rowIconCornerRadius
@@ -387,6 +388,7 @@ struct PriceIncreaseTrackerView: View {
                         NativePayableIconBadge(
                             iconName: payable.iconName,
                             customIconFileName: payable.customIconFileName,
+                            customIconData: payable.customIconData,
                             tint: payable.color,
                             size: NativeMetrics.rowIconSize,
                             cornerRadius: NativeMetrics.rowIconCornerRadius

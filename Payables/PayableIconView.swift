@@ -16,6 +16,7 @@ struct PayableIconView: View {
     var symbolFontSize: CGFloat? = nil
     var foregroundColor: Color = .white
     var cornerRadius: CGFloat = 10
+    var clipCustomIcon: Bool = true
 
     private var resolvedImage: PlatformImage? {
         if let cached = CustomIconsStore.shared.loadImage(fileName: customIconFileName) {
@@ -29,14 +30,19 @@ struct PayableIconView: View {
 
     var body: some View {
         if let image = resolvedImage {
-            platformImage(image)
+            let img = platformImage(image)
                 .resizable()
                 .scaledToFit()
                 .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+
+            if clipCustomIcon {
+                img.clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            } else {
+                img
+            }
         } else {
             Image(systemName: iconName)
-                .font(.system(size: symbolFontSize ?? (size * 0.58), weight: .semibold))
+                .font(.system(size: symbolFontSize ?? (size * 0.56), weight: .semibold))
                 .foregroundStyle(foregroundColor)
                 .frame(width: size, height: size)
         }

@@ -38,20 +38,26 @@ struct CategoryManagerView: View {
             List {
                 Section("Categories (\(categories.count))") {
                     ForEach(categories) { category in
-                        HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-                            NativeIconBadge(systemName: category.iconName, tint: category.color)
+                        Button {
+                            prepareEdit(category)
+                        } label: {
+                            HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                                NativeIconBadge(systemName: category.iconName, tint: category.color)
 
-                            Text(category.name)
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                                .nativeSeparatorAlignedToText()
+                                Text(category.name)
+                                    .font(.body)
+                                    .foregroundStyle(.primary)
+                                    .nativeSeparatorAlignedToText()
 
-                            Spacer(minLength: 8)
+                                Spacer(minLength: 8)
 
-                            Text("\(category.payables?.count ?? 0)")
-                                .appAmountFont(.body, weight: .regular)
-                                .foregroundStyle(.secondary)
+                                Text("\(category.payables?.count ?? 0)")
+                                    .appAmountFont(.body, weight: .regular)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                         .appRowDensity()
                     }
                     .onDelete(perform: deleteCategories)

@@ -474,8 +474,8 @@ struct PayablesListView: View {
                                 defaultCurrency: defaultCurrency,
                                 rateTable: exchangeService.rateTable
                             )
-                            .appRowDensity()
                         }
+                        .appRowDensity()
                         .swipeActions(edge: .leading, allowsFullSwipe: true) {
                             if payable.isActive {
                                 Button {
@@ -496,7 +496,7 @@ struct PayablesListView: View {
                             } label: {
                                 Label(
                                     payable.isFinished ? "Reactivate" : "Finish",
-                                    systemImage: payable.isFinished ? "arrow.uturn.backward.circle.fill" : "checkmark.seal.fill"
+                                    systemImage: payable.isFinished ? "arrow.uturn.backward.circle.fill" : "flag.checkered.circle.fill"
                                 )
                             }
                             .tint(payable.isFinished ? .blue : .indigo)
@@ -511,7 +511,7 @@ struct PayablesListView: View {
                                 } label: {
                                     Label(
                                         payable.isPaused ? "Resume" : "Pause",
-                                        systemImage: payable.isPaused ? "play.fill" : "pause.fill"
+                                        systemImage: payable.isPaused ? "play.circle.fill" : "pause.circle.fill"
                                     )
                                 }
                                 .tint(.orange)
@@ -554,6 +554,7 @@ struct PayablesListView: View {
                             NativePayableIconBadge(
                                 iconName: payable.iconName,
                                 customIconFileName: payable.customIconFileName,
+                                customIconData: payable.customIconData,
                                 tint: payable.color,
                                 size: 28,
                                 cornerRadius: 7
@@ -823,7 +824,7 @@ struct PayablesListView: View {
             } label: {
                 Label(
                     payable.isPaused ? "Resume" : "Pause",
-                    systemImage: payable.isPaused ? "play.fill" : "pause.fill"
+                    systemImage: payable.isPaused ? "play.circle.fill" : "pause.circle.fill"
                 )
             }
         }
@@ -837,7 +838,7 @@ struct PayablesListView: View {
         } label: {
             Label(
                 payable.isFinished ? "Reactivate" : "Finish",
-                systemImage: payable.isFinished ? "arrow.uturn.backward.circle.fill" : "checkmark.seal.fill"
+                systemImage: payable.isFinished ? "arrow.uturn.backward.circle.fill" : "flag.checkered.circle.fill"
             )
         }
 
@@ -907,39 +908,65 @@ struct PayablesListView: View {
     @ViewBuilder
     private var emptyStateView: some View {
         if hasActiveInternalFilters {
-            ContentUnavailableView(
-                "No Matching Payables",
-                systemImage: "magnifyingglass",
-                description: Text("Try adjusting your search or active filters.")
-            )
-            .padding(.vertical, 24)
+            ContentUnavailableView {
+                Label("No Matching Payables", systemImage: "magnifyingglass")
+            } description: {
+                Text("Try adjusting your search or active filters.")
+            } actions: {
+                Button("Clear Filters") {
+                    withAnimation(.snappy) {
+                        searchText = ""
+                        selectedBillingCycle = nil
+                        selectedPaymentMethodIDs.removeAll()
+                    }
+                }
+                #if os(visionOS)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                #else
+                .buttonStyle(.glass)
+                #endif
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 36)
         } else {
-            VStack(spacing: 16) {
-                ContentUnavailableView(
+            ContentUnavailableView {
+                Label(
                     filter.isPausedList ? "No Paused Payables" :
                         (filter.isFinishedList ? "No Finished Payables" : "No Payables Yet"),
                     systemImage: filter.isPausedList ? "pause.circle" :
-                        (filter.isFinishedList ? "checkmark.circle" : "creditcard"),
-                    description: Text(
-                        filter.isPausedList ? "Paused subscriptions and bills will appear here." :
-                            (filter.isFinishedList ? "Completed subscriptions and bills will appear here." :
-                                "Add your subscriptions and recurring bills to track them here.")
-                    )
+                        (filter.isFinishedList ? "checkmark.circle" : "creditcard")
                 )
-
+            } description: {
+                Text(
+                    filter.isPausedList ? "Paused subscriptions and bills will appear here." :
+                        (filter.isFinishedList ? "Completed subscriptions and bills will appear here." :
+                            "Add your subscriptions and recurring bills to track them here.")
+                )
+            } actions: {
                 if !filter.isPausedList && !filter.isFinishedList {
                     Button {
                         showingAddSheet = true
                     } label: {
-                        Label("Add Payable", systemImage: "plus")
-                            .font(.headline)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 10)
+                        HStack(spacing: 6) {
+                            Image(systemName: "plus")
+                                .font(.body.weight(.semibold))
+                            Text("Add Payable")
+                                .font(.body.weight(.semibold))
+                        }
+                        .padding(.horizontal, 8)
                     }
+                    #if os(visionOS)
                     .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    #else
+                    .buttonStyle(.glassProminent)
+                    #endif
+                    .controlSize(.large)
                 }
             }
-            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 36)
         }
     }
 
@@ -1016,6 +1043,7 @@ private struct NativePayableRow: View {
             NativePayableIconBadge(
                 iconName: payable.iconName,
                 customIconFileName: payable.customIconFileName,
+                customIconData: payable.customIconData,
                 tint: payable.color
             )
 
@@ -1050,6 +1078,9 @@ private struct NativePayableRow: View {
                 }
             }
         }
+        // Snap row content to an exact integer point height so consecutive insetGrouped
+        // List cells never develop 1-pixel subpixel gaps on 3× Retina displays.
+        .frame(minHeight: 42)
     }
 }
 

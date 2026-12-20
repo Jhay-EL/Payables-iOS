@@ -27,19 +27,20 @@ struct LiquidGlassSearchBar: View {
     }
 
     var body: some View {
-        #if os(visionOS)
-        searchRowContent
-            .onChange(of: isPresented) { _, presented in
-                handlePresentationChange(presented)
-            }
-            .onAppear {
-                if isPresented && autoFocusOnAppear {
-                    handlePresentationChange(true)
+        Group {
+            #if os(visionOS)
+            searchRowContent
+            #else
+            if actionTitle != nil {
+                // Static search bar + prominent action button: render without GlassEffectContainer
+                // so sheet presentation transitions never trigger glass-morph layout clipping.
+                searchRowContent
+            } else {
+                GlassEffectContainer(spacing: 10) {
+                    searchRowContent
                 }
             }
-        #else
-        GlassEffectContainer(spacing: 10) {
-            searchRowContent
+            #endif
         }
         .onChange(of: isPresented) { _, presented in
             handlePresentationChange(presented)
@@ -49,7 +50,6 @@ struct LiquidGlassSearchBar: View {
                 handlePresentationChange(true)
             }
         }
-        #endif
     }
 
     private func handlePresentationChange(_ presented: Bool) {
@@ -75,6 +75,7 @@ struct LiquidGlassSearchBar: View {
 
                 TextField(prompt, text: $text)
                     .focused($isFocused)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     #if !os(macOS)
                     .textInputAutocapitalization(.never)
                     .submitLabel(.search)
@@ -84,24 +85,27 @@ struct LiquidGlassSearchBar: View {
                         onSubmit?()
                     }
 
-                if !text.isEmpty {
-                    Button {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
-                            text = ""
-                            onClear?()
-                        }
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        text = ""
+                        onClear?()
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear search")
-                    .transition(.scale(scale: 0.7).combined(with: .opacity))
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+                .opacity(text.isEmpty ? 0 : 1)
+                .scaleEffect(text.isEmpty ? 0.75 : 1)
+                .allowsHitTesting(!text.isEmpty)
+                .accessibilityHidden(text.isEmpty)
+                .animation(.easeInOut(duration: 0.18), value: text.isEmpty)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
+            .frame(maxWidth: .infinity)
             .modifier(LiquidGlassCapsuleModifier())
 
             if let actionTitle {
@@ -111,7 +115,9 @@ struct LiquidGlassSearchBar: View {
                 } label: {
                     Text(actionTitle)
                         .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 6)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                 }
                 #if os(visionOS)
@@ -120,6 +126,7 @@ struct LiquidGlassSearchBar: View {
                 #else
                 .buttonStyle(.glassProminent)
                 #endif
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(actionDisabled)
             } else if showsDismissControl {
                 Button {
@@ -142,8 +149,8 @@ struct LiquidGlassSearchBar: View {
                 .transition(.scale(scale: 0.72).combined(with: .opacity))
             }
         }
-        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: showsDismissControl)
-        .animation(.spring(response: 0.28, dampingFraction: 0.82), value: text.isEmpty)
+        .frame(maxWidth: .infinity)
+        .animation(actionTitle == nil ? .spring(response: 0.34, dampingFraction: 0.84) : nil, value: showsDismissControl)
     }
 }
 

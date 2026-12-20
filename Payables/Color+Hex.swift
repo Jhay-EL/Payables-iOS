@@ -101,6 +101,31 @@ extension Color {
         contrastingForegroundColor.opacity(relativeLuminance > 0.42 ? 0.72 : 0.82)
     }
 
+    /// Returns a legible version of this brand color for foreground accents, pills, and indicators
+    /// in the active color scheme (prevents pure black vanishing in Dark Mode or pure white in Light Mode).
+    func adaptiveBrandAccent(for colorScheme: ColorScheme) -> Color {
+        let lum = relativeLuminance
+        if colorScheme == .dark && lum < 0.045 {
+            return Color(white: 0.74)
+        }
+        if colorScheme == .light && lum > 0.86 {
+            return Color(white: 0.34)
+        }
+        return self
+    }
+
+    /// Returns a brand color suitable for soft ambient glows and row washes in the active color scheme.
+    func adaptiveBrandWash(for colorScheme: ColorScheme) -> Color {
+        let lum = relativeLuminance
+        if colorScheme == .dark && lum < 0.03 {
+            return Color(white: 0.55)
+        }
+        if colorScheme == .light && lum > 0.90 {
+            return Color(white: 0.45)
+        }
+        return self
+    }
+
     // MARK: - Multiplatform Grouped Backgrounds
 
     enum ColorType {
