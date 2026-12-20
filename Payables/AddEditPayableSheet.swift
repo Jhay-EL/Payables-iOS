@@ -23,6 +23,7 @@ private enum PriceChangeEffectiveMode: String, CaseIterable, Identifiable {
 struct AddEditPayableSheet: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     @Query(sort: \Category.name) private var categories: [Category]
     @Query(sort: \PaymentMethod.name) private var paymentMethods: [PaymentMethod]
@@ -30,6 +31,12 @@ struct AddEditPayableSheet: View {
     @AppStorage("defaultCurrency") private var defaultCurrency = "USD"
     @AppStorage("notificationsEnabled") private var notificationsEnabled = true
     @AppStorage("reminderDaysBefore") private var reminderDaysBefore = 1
+    @AppStorage(BrandGeneratorProvider.storageKey)
+    private var brandGeneratorProviderRaw: String = BrandGeneratorProvider.appleIntelligence.rawValue
+
+    private var activeBrandGenerator: BrandGeneratorProvider {
+        BrandGeneratorProvider(rawValue: brandGeneratorProviderRaw) ?? .appleIntelligence
+    }
     @State private var exchangeService = CurrencyExchangeService.shared
 
     var payableToEdit: Payable?
@@ -52,6 +59,10 @@ struct AddEditPayableSheet: View {
     @State private var customIconFileName: String? = nil
     @State private var brandColorHexes: [String] = []
     @State private var showingCustomIconsSheet: Bool = false
+    @State private var showingCategoryManager: Bool = false
+    @State private var showingPaymentMethodManager: Bool = false
+    @State private var categoryIDsBeforeManage: Set<UUID> = []
+    @State private var paymentMethodIDsBeforeManage: Set<UUID> = []
     @State private var selectedColorHex: String = "#007AFF"
     @State private var customColor: Color = Color(hex: "#007AFF")
     @State private var websiteURLString: String = ""
@@ -68,6 +79,15 @@ struct AddEditPayableSheet: View {
     @State private var dateError: String?
     @State private var showingDiscardDialog = false
     @State private var hasLoadedInitialState = false
+    @FocusState private var focusedField: Field?
+
+    private enum Field: Hashable {
+        case title
+        case amount
+        case plan
+        case website
+        case notes
+    }
 
     // Snapshot for unsaved-changes detection
     @State private var initialTitle: String = ""
@@ -86,13 +106,6 @@ struct AddEditPayableSheet: View {
     @State private var initialColorHex: String = "#007AFF"
     @State private var initialWebsite: String = ""
     @State private var initialNotes: String = ""
-
-    private let availableIcons = [
-        "creditcard.fill", "film.fill", "music.note", "tv.fill", "gamecontroller.fill",
-        "cloud.fill", "wifi", "bolt.fill", "house.fill", "car.fill",
-        "cart.fill", "fork.knife", "heart.fill", "graduationcap.fill", "sparkles",
-        "app.badge.fill", "newspaper.fill", "bag.fill", "lock.shield.fill", "shippingbox.fill"
-    ]
 
     private let availableColors = [
         "#007AFF", "#34C759", "#FF9500", "#FF2D55", "#5856D6",
@@ -158,10 +171,7 @@ struct AddEditPayableSheet: View {
         if !trimmedPlan.isEmpty {
             return trimmedPlan
         }
-        if let catName = selectedCategory?.name, !catName.isEmpty {
-            return isRecurring ? "\(catName) · \(billingCycle.displayName)" : "\(catName) · One-time"
-        }
-        return isRecurring ? billingCycle.displayName : "One-time payment"
+        return isRecurring ? billingCycle.displayName : ""
     }
 
     private var showPriceChangeOptions: Bool {
@@ -170,6 +180,18 @@ struct AddEditPayableSheet: View {
         let currencyChanged = currencyCode != existing.currencyCode
         let hasPastPayments = Calendar.current.startOfDay(for: startDate) <= Calendar.current.startOfDay(for: Date())
         return (amountChanged || currencyChanged) && hasPastPayments
+    }
+
+    private var canSave: Bool {
+        let hasTitle = !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasValidAmount = (parseDecimalAmount(amountString) ?? 0) > 0
+        return hasTitle && hasValidAmount
+    }
+
+    private var payableInfoErrorFooter: String? {
+        if let titleError { return titleError }
+        if let amountError { return amountError }
+        return nil
     }
 
     private var hasUnsavedChanges: Bool {
@@ -218,66 +240,72 @@ struct AddEditPayableSheet: View {
             }
 
             // MARK: - Payable Information
-            Section("Payable Information") {
-                VStack(alignment: .leading, spacing: 4) {
-                    TextField("Subscription / Bill Name", text: $title)
-                        #if !os(macOS)
-                        .textInputAutocapitalization(.never)
+            Section {
+                TextField("Name", text: $title)
+                    .focused($focusedField, equals: .title)
+                    #if !os(macOS)
+                    .textInputAutocapitalization(.never)
+                    .submitLabel(.next)
+                    #endif
+                    .autocorrectionDisabled()
+                    .onSubmit {
+                        focusedField = .amount
+                    }
+                    .onChange(of: title) { _, _ in
+                        if titleError != nil { titleError = nil }
+                    }
+
+                HStack(spacing: 8) {
+                    Text(currencySymbol)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                    TextField("Amount", text: $amountString)
+                        .focused($focusedField, equals: .amount)
+                        #if os(iOS)
+                        .keyboardType(.decimalPad)
                         #endif
-                        .autocorrectionDisabled()
-                        .onChange(of: title) { _, _ in
-                            if titleError != nil { titleError = nil }
+                        .onChange(of: amountString) { _, _ in
+                            if amountError != nil { amountError = nil }
                         }
-                    if let titleError {
-                        Text(titleError)
-                            .font(.caption)
-                            .foregroundStyle(.red)
+
+                    Picker("Currency", selection: $currencyCode) {
+                        ForEach(currencies) { option in
+                            Text(option.code).tag(option.code)
+                        }
+                        if !CurrencyOption.isSupported(currencyCode) {
+                            Text(currencyCode).tag(currencyCode)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .onChange(of: currencyCode) { _, newCode in
+                        if newCode.uppercased() != defaultCurrency.uppercased() {
+                            Task {
+                                await exchangeService.ensureRatesLoaded(
+                                    mainCurrency: defaultCurrency,
+                                    hasForeignPayables: true
+                                )
+                            }
+                        }
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(currencySymbol)
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(.secondary)
-
-                        TextField("Amount", text: $amountString)
-                            #if os(iOS)
-                            .keyboardType(.decimalPad)
-                            #endif
-                            .onChange(of: amountString) { _, _ in
-                                if amountError != nil { amountError = nil }
-                            }
-
-                        Picker("Currency", selection: $currencyCode) {
-                            ForEach(currencies) { option in
-                                Text("\(option.code) (\(option.symbol))").tag(option.code)
-                            }
-                            if !CurrencyOption.isSupported(currencyCode) {
-                                Text(currencyCode).tag(currencyCode)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .labelsHidden()
-                        .onChange(of: currencyCode) { _, newCode in
-                            if newCode.uppercased() != defaultCurrency.uppercased() {
-                                Task {
-                                    await exchangeService.ensureRatesLoaded(
-                                        mainCurrency: defaultCurrency,
-                                        hasForeignPayables: true
-                                    )
-                                }
-                            }
-                        }
+                TextField("Plan (Optional)", text: $planDetails)
+                    .focused($focusedField, equals: .plan)
+                    #if !os(macOS)
+                    .submitLabel(.done)
+                    #endif
+                    .onSubmit {
+                        focusedField = nil
                     }
-                    if let amountError {
-                        Text(amountError)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
+            } header: {
+                Text("Payable")
+            } footer: {
+                if let error = payableInfoErrorFooter {
+                    Text(error)
+                        .foregroundStyle(.red)
                 }
-
-                TextField("Plan Details (e.g. Standard, Family 2TB)", text: $planDetails)
             }
 
             // MARK: - Price Change Effective Date (Edit Mode Only)
@@ -305,20 +333,20 @@ struct AddEditPayableSheet: View {
             }
 
             // MARK: - Payment Type (Recurring vs One-Time)
-            Section("Payment Type") {
+            Section {
                 Picker("Payment Type", selection: $isRecurring) {
-                    Label("Recurring", systemImage: "repeat").tag(true)
-                    Label("One-Time", systemImage: "calendar").tag(false)
+                    Text("Recurring").tag(true)
+                    Text("One-Time").tag(false)
                 }
                 .pickerStyle(.segmented)
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             }
 
-            // MARK: - Billing Information
-            Section("Billing Information") {
+            // MARK: - Billing
+            Section {
                 DatePicker(
-                    isRecurring ? "Start / Billing Date" : "Due Date",
+                    isRecurring ? "Start Date" : "Due Date",
                     selection: $startDate,
                     displayedComponents: .date
                 )
@@ -332,45 +360,117 @@ struct AddEditPayableSheet: View {
                 if isRecurring {
                     Picker("Billing Cycle", selection: $billingCycle) {
                         ForEach(BillingCycle.allCases) { cycle in
-                            Label(cycle.displayName, systemImage: cycle.systemImageName).tag(cycle)
+                            Text(cycle.displayName).tag(cycle)
                         }
                     }
 
-                    Toggle("Set End / Cancellation Date", isOn: $hasEndDate)
+                    Toggle("End Date", isOn: $hasEndDate)
 
                     if hasEndDate {
                         DatePicker(
-                            "End Date",
+                            "Ends On",
                             selection: $endDate,
                             in: startDate...,
                             displayedComponents: .date
                         )
                     }
                 }
-
+            } header: {
+                Text("Billing")
+            } footer: {
                 if let dateError {
                     Text(dateError)
-                        .font(.caption)
                         .foregroundStyle(.red)
                 }
             }
 
             // MARK: - Category & Payment Method
-            Section("Category & Payment") {
+            Section {
                 Picker("Category", selection: $selectedCategory) {
                     Text("Not set").tag(nil as Category?)
                     ForEach(categories) { category in
-                        Label(category.name, systemImage: category.iconName)
+                        Text(category.name)
                             .tag(category as Category?)
                     }
                 }
 
-                Picker("Payment Method", selection: $selectedPaymentMethod) {
-                    Text("Not set").tag(nil as PaymentMethod?)
-                    ForEach(paymentMethods) { method in
-                        Label(method.displayTitle, systemImage: method.iconName)
-                            .tag(method as PaymentMethod?)
+                // Payment Method Dropdown Card
+                Menu {
+                    Picker("Payment Method", selection: $selectedPaymentMethod) {
+                        Text("Not set").tag(nil as PaymentMethod?)
+                        ForEach(paymentMethods) { method in
+                            Label(method.displayTitle, systemImage: method.iconName)
+                                .tag(method as PaymentMethod?)
+                        }
                     }
+                } label: {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            let badgeColors = paymentMethodBadgeColors(for: selectedPaymentMethod)
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(badgeColors.background)
+                                .frame(width: 38, height: 38)
+
+                            Image(systemName: selectedPaymentMethod?.iconName ?? "creditcard")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(badgeColors.foreground)
+                        }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(selectedPaymentMethod?.name ?? "Payment Method")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(selectedPaymentMethod != nil ? .primary : .secondary)
+                                .lineLimit(1)
+
+                            if let method = selectedPaymentMethod {
+                                if let digits = method.lastFourDigits, !digits.isEmpty {
+                                    Text("Payment Method · ••\(digits)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                } else {
+                                    Text("Payment Method")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            } else {
+                                Text("Not set")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+
+                        Spacer(minLength: 8)
+
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Payment Method")
+                .accessibilityValue(selectedPaymentMethod?.displayTitle ?? "Not set")
+            } header: {
+                HStack {
+                    Text("Category & Payment")
+                    Spacer()
+                    Menu("Manage") {
+                        Button {
+                            openCategoryManager()
+                        } label: {
+                            Label("Manage Categories", systemImage: "folder")
+                        }
+
+                        Button {
+                            openPaymentMethodManager()
+                        } label: {
+                            Label("Manage Payment Methods", systemImage: "creditcard")
+                        }
+                    }
+                    .font(.subheadline)
+                    .textCase(nil)
                 }
             }
 
@@ -382,30 +482,37 @@ struct AddEditPayableSheet: View {
                         showingCustomIconsSheet = true
                     } label: {
                         HStack(spacing: 12) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(Color(hex: selectedColorHex).opacity(0.16))
-                                    .frame(width: 40, height: 40)
+                            if let customIconFileName {
+                                NativePayableIconBadge(
+                                    iconName: selectedIcon,
+                                    customIconFileName: customIconFileName,
+                                    tint: Color(hex: selectedColorHex),
+                                    size: 40,
+                                    cornerRadius: 10
+                                )
+                            } else {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(Color(hex: selectedColorHex).opacity(0.16))
+                                        .frame(width: 40, height: 40)
 
-                                if let customIconFileName {
-                                    PayableIconView(
-                                        iconName: selectedIcon,
-                                        customIconFileName: customIconFileName,
-                                        size: 32,
-                                        cornerRadius: 8
-                                    )
-                                } else {
-                                    Image(systemName: "photo.badge.magnifyingglass")
+                                    Image(systemName: activeBrandGenerator.iconName)
                                         .font(.system(size: 17, weight: .semibold))
                                         .foregroundStyle(Color(hex: selectedColorHex))
                                 }
                             }
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(customIconFileName != nil ? "Custom Brand Icon" : "Search Brand Icon")
+                                Text(customIconFileName != nil ? "Custom Brand Icon" : "Brand Generator")
                                     .font(.body.weight(.medium))
                                     .foregroundStyle(.primary)
-                                Text(customIconFileName != nil ? "Tap to change via Brandfetch or Photos" : "Fetch official logos via Brandfetch")
+                                Text(
+                                    customIconFileName != nil
+                                        ? "Tap to change via Brand Generator or Photos"
+                                        : (activeBrandGenerator == .appleIntelligence
+                                            ? "Generate icon & colors with Apple Intelligence"
+                                            : "Fetch official logos via Brandfetch")
+                                )
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -506,139 +613,116 @@ struct AddEditPayableSheet: View {
                     }
                 }
 
-                // Preset Color Swatches
-                #if os(macOS)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 10)], spacing: 10) {
-                    ForEach(availableColors, id: \.self) { hex in
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                selectedColorHex = hex
-                                customColor = Color(hex: hex)
-                            }
-                        } label: {
-                            Circle()
-                                .fill(Color(hex: hex))
-                                .frame(width: 30, height: 30)
-                                .overlay {
-                                    if selectedColorHex.uppercased() == hex.uppercased() {
-                                        Image(systemName: "checkmark")
-                                            .font(.caption.bold())
-                                            .foregroundStyle(Color(hex: hex).contrastingForegroundColor)
+                // Merged Preset Swatches & Custom Color Picker
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Color")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+
+                    #if os(macOS)
+                    HStack(alignment: .center, spacing: 10) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 10)], spacing: 10) {
+                            ForEach(availableColors, id: \.self) { hex in
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.18)) {
+                                        selectedColorHex = hex
+                                        customColor = Color(hex: hex)
                                     }
-                                }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.vertical, 4)
-                #else
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(availableColors, id: \.self) { hex in
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.18)) {
-                                    selectedColorHex = hex
-                                    customColor = Color(hex: hex)
-                                }
-                            } label: {
-                                Circle()
-                                    .fill(Color(hex: hex))
-                                    .frame(width: 34, height: 34)
-                                    .overlay {
-                                        if selectedColorHex.uppercased() == hex.uppercased() {
-                                            Image(systemName: "checkmark")
-                                                .font(.caption.bold())
-                                                .foregroundStyle(Color(hex: hex).contrastingForegroundColor)
+                                } label: {
+                                    Circle()
+                                        .fill(Color(hex: hex))
+                                        .frame(width: 30, height: 30)
+                                        .overlay {
+                                            if selectedColorHex.uppercased() == hex.uppercased() {
+                                                Image(systemName: "checkmark")
+                                                    .font(.caption.bold())
+                                                    .foregroundStyle(Color(hex: hex).contrastingForegroundColor)
+                                            }
                                         }
-                                    }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.vertical, 6)
-                }
-                #endif
-
-                // Native Custom Color Picker
-                ColorPicker("Custom Color", selection: $customColor, supportsOpacity: false)
-                    .onChange(of: customColor) { _, newColor in
-                        selectedColorHex = newColor.toHex()
-                    }
-
-                // Built-in SF Symbol Selector
-                #if os(macOS)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 42), spacing: 10)], spacing: 10) {
-                    ForEach(availableIcons, id: \.self) { icon in
-                        let isSelected = (customIconFileName == nil) && (selectedIcon == icon)
-                        let activeColor = Color(hex: selectedColorHex)
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.15)) {
-                                selectedIcon = icon
-                                customIconFileName = nil
-                                brandColorHexes = []
-                            }
-                        } label: {
-                            Image(systemName: icon)
-                                .font(.title3)
-                                .frame(width: 40, height: 40)
-                                .background(isSelected ? activeColor : Color.secondary.opacity(0.12))
-                                .foregroundStyle(isSelected ? activeColor.contrastingForegroundColor : .primary)
-                                .clipShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.vertical, 4)
-                #else
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(availableIcons, id: \.self) { icon in
-                            let isSelected = (customIconFileName == nil) && (selectedIcon == icon)
-                            let activeColor = Color(hex: selectedColorHex)
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.15)) {
-                                    selectedIcon = icon
-                                    customIconFileName = nil
-                                    brandColorHexes = []
                                 }
-                            } label: {
-                                Image(systemName: icon)
-                                    .font(.title3)
-                                    .frame(width: 44, height: 44)
-                                    .background(isSelected ? activeColor : Color.secondary.opacity(0.12))
-                                    .foregroundStyle(isSelected ? activeColor.contrastingForegroundColor : .primary)
-                                    .clipShape(Circle())
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
+
+                        Divider()
+                            .frame(height: 28)
+
+                        ColorPicker("Custom Color", selection: $customColor, supportsOpacity: false)
+                            .labelsHidden()
+                            .onChange(of: customColor) { _, newColor in
+                                selectedColorHex = newColor.toHex()
+                            }
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 4)
+                    #else
+                    HStack(spacing: 10) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 12) {
+                                ForEach(availableColors, id: \.self) { hex in
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                            selectedColorHex = hex
+                                            customColor = Color(hex: hex)
+                                        }
+                                    } label: {
+                                        Circle()
+                                            .fill(Color(hex: hex))
+                                            .frame(width: 34, height: 34)
+                                            .overlay {
+                                                if selectedColorHex.uppercased() == hex.uppercased() {
+                                                    Image(systemName: "checkmark")
+                                                        .font(.caption.bold())
+                                                        .foregroundStyle(Color(hex: hex).contrastingForegroundColor)
+                                                }
+                                            }
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+
+                        Divider()
+                            .frame(height: 26)
+
+                        ColorPicker("Custom Color", selection: $customColor, supportsOpacity: false)
+                            .labelsHidden()
+                            .accessibilityLabel("Custom Color")
+                            .onChange(of: customColor) { _, newColor in
+                                selectedColorHex = newColor.toHex()
+                            }
+                    }
+                    #endif
                 }
-                #endif
             }
 
             // MARK: - Additional Details
-            Section("Additional Details") {
-                VStack(alignment: .leading, spacing: 4) {
-                    TextField("Website URL (e.g. https://netflix.com)", text: $websiteURLString)
-                        #if os(iOS)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        #endif
-                        .onChange(of: websiteURLString) { _, _ in
-                            if websiteError != nil { websiteError = nil }
-                        }
-
-                    if let websiteError {
-                        Text(websiteError)
-                            .font(.caption)
-                            .foregroundStyle(.red)
+            Section {
+                TextField("Website (Optional)", text: $websiteURLString)
+                    .focused($focusedField, equals: .website)
+                    #if os(iOS)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.next)
+                    #endif
+                    .onSubmit {
+                        focusedField = .notes
                     }
-                }
+                    .onChange(of: websiteURLString) { _, _ in
+                        if websiteError != nil { websiteError = nil }
+                    }
 
-                TextField("Notes (e.g., account email, cancellation steps)", text: $notes, axis: .vertical)
+                TextField("Notes", text: $notes, axis: .vertical)
+                    .focused($focusedField, equals: .notes)
                     .lineLimit(3...6)
+            } header: {
+                Text("Additional Details")
+            } footer: {
+                if let websiteError {
+                    Text(websiteError)
+                        .foregroundStyle(.red)
+                }
             }
         }
         .nativeGroupedFormStyle()
@@ -660,19 +744,35 @@ struct AddEditPayableSheet: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
+                    focusedField = nil
                     validateAndSave()
                 }
                 .fontWeight(.semibold)
+                #if !os(visionOS)
+                .buttonStyle(.glassProminent)
+                #endif
+                .disabled(!canSave)
                 .keyboardShortcut(.defaultAction)
             }
+            #if os(iOS)
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") {
+                    focusedField = nil
+                }
+                .fontWeight(.semibold)
+            }
+            #endif
         }
         .confirmationDialog(
             "Unsaved Changes",
             isPresented: $showingDiscardDialog,
             titleVisibility: .visible
         ) {
-            Button("Save") {
-                validateAndSave()
+            if canSave {
+                Button("Save") {
+                    validateAndSave()
+                }
             }
             Button("Discard Changes", role: .destructive) {
                 dismiss()
@@ -694,6 +794,32 @@ struct AddEditPayableSheet: View {
             }
             .macOSSheetFrame(minWidth: 640, idealWidth: 700, minHeight: 540, idealHeight: 600)
         }
+        .sheet(isPresented: $showingCategoryManager, onDismiss: syncSelectionAfterCategoryManage) {
+            NavigationStack {
+                CategoryManagerView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") {
+                                showingCategoryManager = false
+                            }
+                        }
+                    }
+            }
+            .macOSSheetFrame(minWidth: 560, idealWidth: 640, minHeight: 480, idealHeight: 560)
+        }
+        .sheet(isPresented: $showingPaymentMethodManager, onDismiss: syncSelectionAfterPaymentMethodManage) {
+            NavigationStack {
+                PaymentMethodManagerView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") {
+                                showingPaymentMethodManager = false
+                            }
+                        }
+                    }
+            }
+            .macOSSheetFrame(minWidth: 560, idealWidth: 640, minHeight: 480, idealHeight: 560)
+        }
         .onAppear {
             if !hasLoadedInitialState {
                 populateInitialState()
@@ -703,6 +829,56 @@ struct AddEditPayableSheet: View {
     }
 
     // MARK: - Helpers
+
+    private func paymentMethodBadgeColors(for method: PaymentMethod?) -> (foreground: Color, background: Color) {
+        guard let method else {
+            return (.secondary, Color.secondary.opacity(0.15))
+        }
+        let baseColor = method.color
+        let isAppleLogo = method.iconName == "apple.logo"
+        let isTooDarkInDarkMode = colorScheme == .dark && baseColor.relativeLuminance < 0.045
+        let isTooLightInLightMode = colorScheme == .light && baseColor.relativeLuminance > 0.86
+
+        if isAppleLogo || isTooDarkInDarkMode || isTooLightInLightMode {
+            return (
+                foreground: .primary,
+                background: Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
+            )
+        }
+        return (baseColor, baseColor.opacity(0.15))
+    }
+
+    private func openCategoryManager() {
+        focusedField = nil
+        categoryIDsBeforeManage = Set(categories.map(\.id))
+        showingCategoryManager = true
+    }
+
+    private func openPaymentMethodManager() {
+        focusedField = nil
+        paymentMethodIDsBeforeManage = Set(paymentMethods.map(\.id))
+        showingPaymentMethodManager = true
+    }
+
+    private func syncSelectionAfterCategoryManage() {
+        if let current = selectedCategory, !categories.contains(where: { $0.id == current.id }) {
+            selectedCategory = nil
+        }
+        if let newlyAdded = categories.first(where: { !categoryIDsBeforeManage.contains($0.id) }) {
+            selectedCategory = newlyAdded
+        }
+    }
+
+    private func syncSelectionAfterPaymentMethodManage() {
+        if let current = selectedPaymentMethod, !paymentMethods.contains(where: { $0.id == current.id }) {
+            selectedPaymentMethod = nil
+        }
+        if let newlyAdded = paymentMethods
+            .filter({ !paymentMethodIDsBeforeManage.contains($0.id) })
+            .max(by: { $0.createdAt < $1.createdAt }) {
+            selectedPaymentMethod = newlyAdded
+        }
+    }
 
     private var priceChangeFooterText: String {
         switch priceChangeMode {
@@ -965,7 +1141,7 @@ private struct PayableLivePreviewCard: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
 
-                Text("\(subtitle) · \(dueBadge)")
+                Text(subtitle.isEmpty ? dueBadge : "\(subtitle) · \(dueBadge)")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

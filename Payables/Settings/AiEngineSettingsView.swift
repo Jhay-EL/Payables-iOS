@@ -10,7 +10,13 @@ import SwiftUI
 struct AiEngineSettingsView: View {
     @State private var advisorService = AiSavingsAdvisorService.shared
     @State private var showingCacheClearedAlert = false
+    @AppStorage(BrandGeneratorProvider.storageKey)
+    private var brandGeneratorProviderRaw: String = BrandGeneratorProvider.appleIntelligence.rawValue
     @State private var brandfetchConfigured = BrandfetchKeyStore.isConfigured
+
+    private var activeBrandGeneratorProvider: BrandGeneratorProvider {
+        BrandGeneratorProvider(rawValue: brandGeneratorProviderRaw) ?? .appleIntelligence
+    }
     @State private var freecurrencyStatusText = Self.currentFreecurrencyStatus()
 
     private static func currentFreecurrencyStatus() -> String {
@@ -111,16 +117,19 @@ struct AiEngineSettingsView: View {
 
             Section {
                 NavigationLink {
-                    BrandfetchSettingsView()
+                    BrandGeneratorSettingsView()
                 } label: {
                     HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-                        NativeIconBadge(systemName: "photo.badge.magnifyingglass", tint: .indigo)
+                        NativeIconBadge(
+                            systemName: activeBrandGeneratorProvider.iconName,
+                            tint: activeBrandGeneratorProvider == .appleIntelligence ? .purple : .indigo
+                        )
 
                         VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                            Text("Brandfetch API")
+                            Text("Brand Generator")
                                 .font(.body)
                                 .foregroundStyle(.primary)
-                            Text("Fetch official brand logos & colors")
+                            Text(activeBrandGeneratorProvider.subtitle)
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -128,7 +137,7 @@ struct AiEngineSettingsView: View {
 
                         Spacer(minLength: 8)
 
-                        Text(brandfetchConfigured ? "Active" : "Off")
+                        Text(activeBrandGeneratorProvider.displayName)
                             .font(.body)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

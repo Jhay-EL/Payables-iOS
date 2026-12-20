@@ -9,9 +9,12 @@
 
 import SwiftUI
 import PhotosUI
+#if canImport(ImagePlayground)
+import ImagePlayground
+#endif
 
 private enum CustomIconsPickerTab: String, CaseIterable, Identifiable {
-    case searchBrand = "Search Brand"
+    case searchBrand = "Brand Generator"
     case myIcons = "My Icons"
 
     var id: String { rawValue }
@@ -32,28 +35,54 @@ struct CustomIconsPickerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appAppearance) private var appearance
     @Environment(\.colorScheme) private var colorScheme
+    #if canImport(ImagePlayground)
+    @Environment(\.supportsImagePlayground) private var supportsImagePlayground
+    #else
+    private let supportsImagePlayground = false
+    #endif
+
+    @AppStorage(BrandGeneratorProvider.storageKey)
+    private var generatorProviderRaw: String = BrandGeneratorProvider.appleIntelligence.rawValue
 
     var initialQuery: String = ""
     let onSelect: (_ fileName: String, _ brandColorHexes: [String]) -> Void
 
     @State private var activeTab: CustomIconsPickerTab = .searchBrand
 
-    // Brand Search State
-    @State private var searchQuery: String = ""
+    // Brand Search & Apple Intelligence Generation State
+    @State private var searchQuery: String
     @State private var searchResults: [BrandSearchResult] = []
+    @State private var aiProposal: BrandGenerationProposal? = nil
+    @State private var aiPreviews: [GeneratedBrandIconPreview] = []
+    @State private var isGeneratingAI: Bool = false
+    @State private var showingImagePlayground: Bool = false
     @State private var isSearching: Bool = false
     @State private var downloadingURL: String? = nil
     @State private var errorMessage: String? = nil
     @State private var showingApiSettings: Bool = false
     @State private var hasConfiguredApiKey: Bool = BrandfetchKeyStore.isConfigured
 
+    private var activeProvider: BrandGeneratorProvider {
+        BrandGeneratorProvider(rawValue: generatorProviderRaw) ?? .appleIntelligence
+    }
+
     // Saved / Imported Icons State
-    @State private var savedIcons: [SavedCustomIcon] = []
+    @State private var savedIcons: [SavedCustomIcon]
     @State private var isSelectionMode: Bool = false
     @State private var selectedFileNames: Set<String> = []
     @State private var showingDeleteConfirm: Bool = false
     @State private var selectedPhotoItem: PhotosPickerItem? = nil
     @State private var isImportingPhoto: Bool = false
+
+    init(
+        initialQuery: String = "",
+        onSelect: @escaping (_ fileName: String, _ brandColorHexes: [String]) -> Void
+    ) {
+        self.initialQuery = initialQuery
+        self.onSelect = onSelect
+        self._searchQuery = State(initialValue: initialQuery.trimmingCharacters(in: .whitespacesAndNewlines))
+        self._savedIcons = State(initialValue: CustomIconsStore.shared.listIcons())
+    }
 
     private let gridColumns = [
         GridItem(.adaptive(minimum: 144, maximum: 200), spacing: 12)
@@ -91,7 +120,14 @@ struct CustomIconsPickerView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 // Mode Switcher
-                Picker("Icon Source", selection: $activeTab) {
+                Picker("Icon Source", selection: Binding(
+                    get: { activeTab },
+                    set: { newTab in
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                            activeTab = newTab
+                        }
+                    }
+                )) {
                     ForEach(CustomIconsPickerTab.allCases) { tab in
                         Text(tab.rawValue).tag(tab)
                     }
@@ -107,15 +143,24 @@ struct CustomIconsPickerView: View {
                 }
 
                 // Active Tab Content
-                Group {
-                    switch activeTab {
-                    case .searchBrand:
+                ZStack {
+                    if activeTab == .searchBrand {
                         brandSearchContent
-                    case .myIcons:
+                            .transition(.asymmetric(
+                                insertion: .opacity.combined(with: .move(edge: .leading)),
+                                removal: .opacity.combined(with: .move(edge: .leading))
+                            ))
+                    } else {
                         myIconsContent
+                            .transition(.asymmetric(
+                                insertion: .opacity.combined(with: .move(edge: .trailing)),
+                                removal: .opacity.combined(with: .move(edge: .trailing))
+                            ))
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .animation(.spring(response: 0.34, dampingFraction: 0.86), value: activeTab)
             }
             .background(Color(nsColorOrUIColor: .systemGroupedBackground))
             .navigationTitle("Custom Icons")
@@ -132,9 +177,9 @@ struct CustomIconsPickerView: View {
                         Button {
                             showingApiSettings = true
                         } label: {
-                            Image(systemName: "key.fill")
+                            Image(systemName: "slider.horizontal.3")
                         }
-                        .accessibilityLabel("Brandfetch API Settings")
+                        .accessibilityLabel("Brand Generator Settings")
                     } else if !savedIcons.isEmpty {
                         if isSelectionMode {
                             HStack(spacing: 12) {
@@ -160,20 +205,39 @@ struct CustomIconsPickerView: View {
             }
             .sheet(isPresented: $showingApiSettings, onDismiss: {
                 hasConfiguredApiKey = BrandfetchKeyStore.isConfigured
-                if hasConfiguredApiKey {
-                    if errorMessage?.contains("API key") == true {
-                        errorMessage = nil
+                let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                if activeProvider == .brandfetch {
+                    if hasConfiguredApiKey {
+                        if errorMessage?.contains("API key") == true {
+                            errorMessage = nil
+                        }
+                        if !trimmed.isEmpty && searchResults.isEmpty {
+                            Task { await performBrandSearch() }
+                        }
                     }
-                    if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && searchResults.isEmpty {
-                        Task { await performBrandSearch() }
+                } else {
+                    errorMessage = nil
+                    if !trimmed.isEmpty && aiPreviews.isEmpty {
+                        Task { await performAppleIntelligenceGeneration() }
                     }
                 }
             }) {
                 NavigationStack {
-                    BrandfetchSettingsView(isPresentedInSheet: true)
+                    BrandGeneratorSettingsView(isPresentedInSheet: true)
                 }
-                .macOSSheetFrame(minWidth: 500, idealWidth: 540, minHeight: 420, idealHeight: 480)
+                .macOSSheetFrame(minWidth: 500, idealWidth: 540, minHeight: 420, idealHeight: 520)
             }
+            #if canImport(ImagePlayground)
+            .imagePlaygroundSheet(
+                isPresented: $showingImagePlayground,
+                concepts: [
+                    .text(aiProposal?.conceptPrompt ?? "Minimalist modern app icon for \(searchQuery.isEmpty ? "subscription" : searchQuery)")
+                ],
+                onCompletion: { url in
+                    Task { await saveImagePlaygroundResult(from: url) }
+                }
+            )
+            #endif
             .confirmationDialog(
                 "Delete Selected Icons",
                 isPresented: $showingDeleteConfirm,
@@ -191,144 +255,159 @@ struct CustomIconsPickerView: View {
             }
             .onAppear {
                 hasConfiguredApiKey = BrandfetchKeyStore.isConfigured
-                savedIcons = CustomIconsStore.shared.listIcons()
-                if searchQuery.isEmpty && !initialQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    searchQuery = initialQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                if activeProvider == .appleIntelligence && !trimmed.isEmpty && aiPreviews.isEmpty {
+                    Task { await performAppleIntelligenceGeneration() }
                 }
+            }
+        }
+        #if os(iOS)
+        .presentationDragIndicator(.visible)
+        #endif
+    }
+
+    // MARK: - Brand Generator Tab (Apple Intelligence / Brandfetch)
+
+    private var brandSearchContent: some View {
+        VStack(spacing: 0) {
+            // Search / Generate Input Bar
+            LiquidGlassSearchBar(
+                text: $searchQuery,
+                prompt: activeProvider == .appleIntelligence
+                    ? "Service or bill name (e.g., Spotify, Gym)"
+                    : "Brand name or domain (e.g., Spotify)",
+                actionTitle: activeProvider == .appleIntelligence ? "Generate" : "Search",
+                actionDisabled: searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || isSearching
+                    || isGeneratingAI
+                    || downloadingURL != nil,
+                onClear: {
+                    searchResults = []
+                    aiProposal = nil
+                    aiPreviews = []
+                    errorMessage = nil
+                },
+                onSubmit: {
+                    if activeProvider == .appleIntelligence {
+                        Task { await performAppleIntelligenceGeneration() }
+                    } else {
+                        Task { await performBrandSearch() }
+                    }
+                }
+            )
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+
+            // Active Generator Banner with Quick Switch
+            HStack(spacing: 8) {
+                Image(systemName: activeProvider.iconName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(activeProvider == .appleIntelligence ? .purple : .indigo)
+
+                Text("Using \(activeProvider.displayName)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                Button("Switch") {
+                    showingApiSettings = true
+                }
+                .font(.caption.weight(.semibold))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+
+            if activeProvider == .appleIntelligence {
+                appleIntelligenceGeneratorContent
+            } else {
+                brandfetchGeneratorContent
             }
         }
     }
 
-    // MARK: - Search Brand Tab
+    // MARK: - Apple Intelligence Generator Body
 
-    private var brandSearchContent: some View {
-        VStack(spacing: 0) {
-            // Search Input Bar
-            LiquidGlassSearchBar(
-                text: $searchQuery,
-                prompt: "Brand name or domain (e.g., Spotify)",
-                actionTitle: "Search",
-                actionDisabled: searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching || downloadingURL != nil,
-                onClear: {
-                    searchResults = []
-                    errorMessage = nil
-                },
-                onSubmit: {
-                    Task { await performBrandSearch() }
-                }
-            )
-            .padding(.horizontal, 16)
-            .padding(.bottom, 12)
-
-            // Missing API Key Callout
-            if !hasConfiguredApiKey {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "key.fill")
-                            .font(.title3)
-                            .foregroundStyle(.orange)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Brandfetch API Key Required")
-                                .font(.subheadline.weight(.semibold))
-                            Text("Add your free Brandfetch Brand API key to search official brand logos and colors.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    Button {
-                        showingApiSettings = true
-                    } label: {
-                        Label("Configure Brandfetch API Key", systemImage: "gearshape.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                }
-                .padding(14)
-                .background(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
-            }
-
-            // Error Banner
-            if let errorMessage {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
-                    Text(errorMessage)
-                        .font(.subheadline)
-                        .foregroundStyle(.primary)
-                    Spacer()
-                }
-                .padding(12)
-                .background(Color.red.opacity(0.12))
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
-            }
-
-            // Results / Loading / Empty State
-            if isSearching {
+    private var appleIntelligenceGeneratorContent: some View {
+        Group {
+            if isGeneratingAI {
                 Spacer()
                 VStack(spacing: 12) {
                     ProgressView()
                         .controlSize(.large)
-                    Text("Searching \"\(searchQuery)\"...")
+                    Text("Generating brand icon & colors…")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-            } else if !flattenedVariations.isEmpty {
+            } else if let proposal = aiProposal, !aiPreviews.isEmpty {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        // Header + Available Count
-                        HStack {
-                            Text("Logos")
-                                .font(.headline)
-                            Spacer()
-                            Text("\(flattenedVariations.count) available")
+                    VStack(alignment: .leading, spacing: 16) {
+                        // Inferred Brand Colors
+                        HStack(spacing: 8) {
+                            Text("Brand Colors")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(Color.secondary.opacity(0.14))
+
+                            ForEach(proposal.brandColorHexes, id: \.self) { hex in
+                                Circle()
+                                    .fill(Color(hex: hex))
+                                    .frame(width: 20, height: 20)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
+                                    )
+                            }
+
+                            Spacer()
+
+                            Text(proposal.usedOnDeviceAI ? "Apple Intelligence" : "Smart Match")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.purple)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.purple.opacity(0.14))
                                 .clipShape(Capsule())
                         }
                         .padding(.horizontal, 16)
 
-                        // Extracted Brand Colors preview
-                        if let firstBrand = searchResults.first, !firstBrand.colors.isEmpty {
-                            HStack(spacing: 8) {
-                                Text("Brand Colors")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                                ForEach(firstBrand.colors.prefix(6)) { color in
-                                    Circle()
-                                        .fill(Color(hex: color.hex))
-                                        .frame(width: 18, height: 18)
-                                        .overlay(
-                                            Circle()
-                                                .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
-                                        )
+                        // Native Apple Image Playground Launcher (when supported on device)
+                        if supportsImagePlayground {
+                            Button {
+                                showingImagePlayground = true
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "apple.intelligence")
+                                        .font(.subheadline.weight(.semibold))
+                                    Text("Generate Custom Artwork in Image Playground")
+                                        .font(.subheadline.weight(.semibold))
                                 }
-                                Spacer()
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
                             }
+                            #if os(visionOS)
+                            .buttonStyle(.borderedProminent)
+                            .buttonBorderShape(.capsule)
+                            #else
+                            .buttonStyle(.glassProminent)
+                            #endif
+                            .tint(.purple)
                             .padding(.horizontal, 16)
                         }
 
-                        // Logo Variation Cards Grid
+                        // Instant Styled Brand Icon Emblems
                         LazyVGrid(columns: gridColumns, spacing: 12) {
-                            ForEach(flattenedVariations) { item in
-                                LogoVariationCardView(
-                                    variation: item,
-                                    isDownloading: downloadingURL == item.logoURLString,
-                                    colorScheme: colorScheme
+                            ForEach(aiPreviews) { preview in
+                                GeneratedBrandPreviewCard(
+                                    preview: preview,
+                                    brandName: proposal.brandName
                                 ) {
-                                    Task { await downloadAndSelect(item) }
+                                    selectGeneratedPreview(preview, brandName: proposal.brandName)
                                 }
-                                .disabled(downloadingURL != nil)
                             }
                         }
                         .padding(.horizontal, 16)
@@ -341,23 +420,181 @@ struct CustomIconsPickerView: View {
                 VStack(spacing: 12) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(appearance.effectiveAccentColor.opacity(0.14))
+                            .fill(Color.purple.opacity(0.14))
                             .frame(width: 64, height: 64)
-                        Image(systemName: "magnifyingglass")
+                        Image(systemName: "apple.intelligence")
                             .font(.system(size: 28, weight: .semibold))
-                            .foregroundStyle(appearance.effectiveAccentColor)
+                            .foregroundStyle(.purple)
                     }
 
-                    Text("Search Brand Logos")
+                    Text("Generate Brand Icon")
                         .font(.headline)
 
-                    Text("Search by brand name or website domain (like Netflix, Spotify, or apple.com) to fetch official logos and matching brand colors.")
+                    Text("Enter a service or bill name (like Spotify, Netflix, or Gym) to generate a matching icon and color palette on-device with Apple Intelligence.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 32)
                 }
                 Spacer()
+            }
+        }
+    }
+
+    // MARK: - Brandfetch Generator Body
+
+    private var brandfetchGeneratorContent: some View {
+        Group {
+            if !hasConfiguredApiKey {
+                Spacer()
+                VStack(spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(Color.orange.opacity(0.14))
+                            .frame(width: 64, height: 64)
+                        Image(systemName: "key.fill")
+                            .font(.system(size: 28, weight: .semibold))
+                            .foregroundStyle(.orange)
+                    }
+
+                    Text("Brandfetch API Key Required")
+                        .font(.headline)
+
+                    Text("Add your free Brandfetch Brand API key in Brand Generator settings, or switch to Apple Intelligence.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
+
+                    Button {
+                        showingApiSettings = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.subheadline.weight(.semibold))
+                            Text("Open Brand Generator Settings")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .padding(.horizontal, 8)
+                    }
+                    #if os(visionOS)
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    #else
+                    .buttonStyle(.glassProminent)
+                    #endif
+                    .controlSize(.large)
+                    .padding(.top, 4)
+                }
+                Spacer()
+            } else {
+                // Error Banner
+                if let errorMessage {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
+                        Text(errorMessage)
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                        Spacer()
+                    }
+                    .padding(12)
+                    .background(Color.red.opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+                }
+
+                // Results / Loading / Empty State
+                if isSearching {
+                    Spacer()
+                    VStack(spacing: 12) {
+                        ProgressView()
+                            .controlSize(.large)
+                        Text("Searching \"\(searchQuery)\"...")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                } else if !flattenedVariations.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            // Header + Available Count
+                            HStack {
+                                Text("Logos")
+                                    .font(.headline)
+                                Spacer()
+                                Text("\(flattenedVariations.count) available")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(Color.secondary.opacity(0.14))
+                                    .clipShape(Capsule())
+                            }
+                            .padding(.horizontal, 16)
+
+                            // Extracted Brand Colors preview
+                            if let firstBrand = searchResults.first, !firstBrand.colors.isEmpty {
+                                HStack(spacing: 8) {
+                                    Text("Brand Colors")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                    ForEach(firstBrand.colors.prefix(6)) { color in
+                                        Circle()
+                                            .fill(Color(hex: color.hex))
+                                            .frame(width: 18, height: 18)
+                                            .overlay(
+                                                Circle()
+                                                    .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
+                                            )
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 16)
+                            }
+
+                            // Logo Variation Cards Grid
+                            LazyVGrid(columns: gridColumns, spacing: 12) {
+                                ForEach(flattenedVariations) { item in
+                                    LogoVariationCardView(
+                                        variation: item,
+                                        isDownloading: downloadingURL == item.logoURLString,
+                                        colorScheme: colorScheme
+                                    ) {
+                                        Task { await downloadAndSelect(item) }
+                                    }
+                                    .disabled(downloadingURL != nil)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 24)
+                        }
+                        .padding(.top, 4)
+                    }
+                } else {
+                    Spacer()
+                    VStack(spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(appearance.effectiveAccentColor.opacity(0.14))
+                                .frame(width: 64, height: 64)
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 28, weight: .semibold))
+                                .foregroundStyle(appearance.effectiveAccentColor)
+                        }
+
+                        Text("Search Brand Logos")
+                            .font(.headline)
+
+                        Text("Search by brand name or website domain (like Netflix, Spotify, or apple.com) to fetch official logos and matching brand colors.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 32)
+                    }
+                    Spacer()
+                }
             }
         }
     }
@@ -434,16 +671,28 @@ struct CustomIconsPickerView: View {
                                 }
                             } label: {
                                 VStack(spacing: 6) {
+                                    let metrics = CustomIconsStore.shared.visualMetrics(for: icon.fileName)
+                                    let tileBackdrop: Color = {
+                                        if colorScheme == .dark && metrics.needsLightBackingInDarkMode {
+                                            return Color(hex: "#EAEFF8")
+                                        }
+                                        if colorScheme == .light && metrics.needsDarkBackingInLightMode {
+                                            return Color(hex: "#1C212C")
+                                        }
+                                        return Color(nsColorOrUIColor: .secondarySystemGroupedBackground)
+                                    }()
+
                                     ZStack(alignment: .topTrailing) {
                                         PayableIconView(
                                             iconName: "photo",
                                             customIconFileName: icon.fileName,
-                                            size: 56,
-                                            cornerRadius: 12
+                                            size: 52,
+                                            cornerRadius: 12,
+                                            clipCustomIcon: !metrics.hasTransparentEdges
                                         )
                                         .frame(maxWidth: .infinity)
                                         .frame(height: 76)
-                                        .background(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
+                                        .background(tileBackdrop)
                                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -498,15 +747,64 @@ struct CustomIconsPickerView: View {
             errorMessage = "No brand found for \"\(domain)\". Try entering the website domain directly (e.g. netflix.com)."
         case .missingApiKey:
             hasConfiguredApiKey = false
-            errorMessage = "No Brandfetch API key configured. Tap the key icon or open Settings → AI Engine → Brandfetch API."
+            errorMessage = "No Brandfetch API key configured. Tap Switch or open Settings → AI Engine → Brand Generator."
         case .invalidApiKey:
-            errorMessage = "Brandfetch rejected your API key (401/403). Update your key in Settings → AI Engine → Brandfetch API."
+            errorMessage = "Brandfetch rejected your API key (401/403). Update your key in Settings → AI Engine → Brand Generator."
         case .rateLimitExceeded:
             errorMessage = "Brandfetch rate limit reached (429). Try again later."
         case .httpError(let code):
             errorMessage = "Brand search failed (HTTP \(code)). Please try again."
         case .networkError(let msg):
             errorMessage = "Network error while searching logos: \(msg)"
+        }
+    }
+
+    private func performAppleIntelligenceGeneration() async {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+
+        isGeneratingAI = true
+        errorMessage = nil
+
+        let proposal = await BrandGeneratorService.generateProposal(for: query)
+        let previews = BrandGeneratorService.renderPreviewVariants(for: proposal)
+
+        aiProposal = proposal
+        aiPreviews = previews
+        isGeneratingAI = false
+    }
+
+    private func selectGeneratedPreview(_ preview: GeneratedBrandIconPreview, brandName: String) {
+        if let fileName = CustomIconsStore.shared.saveImageData(
+            preview.imageData,
+            name: "\(brandName)_\(preview.style.rawValue)",
+            brandColorHexes: preview.brandColorHexes
+        ) {
+            savedIcons = CustomIconsStore.shared.listIcons()
+            onSelect(fileName, preview.brandColorHexes)
+            dismiss()
+        } else {
+            errorMessage = "Could not save the generated icon. Please try again."
+        }
+    }
+
+    private func saveImagePlaygroundResult(from url: URL) async {
+        guard let data = try? Data(contentsOf: url) else {
+            errorMessage = "Could not load the generated Image Playground icon."
+            return
+        }
+        let brandName = aiProposal?.brandName ?? searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let colors = aiProposal?.brandColorHexes ?? []
+        if let fileName = CustomIconsStore.shared.saveImageData(
+            data,
+            name: brandName.isEmpty ? "ai_icon" : brandName,
+            brandColorHexes: colors
+        ) {
+            savedIcons = CustomIconsStore.shared.listIcons()
+            onSelect(fileName, colors)
+            dismiss()
+        } else {
+            errorMessage = "Could not save the generated Image Playground icon."
         }
     }
 
@@ -622,6 +920,78 @@ private struct LogoVariationCardView: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Color.secondary.opacity(0.14))
+                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+            }
+            .padding(10)
+            .background(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+            .desktopHoverCard(cornerRadius: 16)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Generated Brand Preview Card (Apple Intelligence)
+
+private struct GeneratedBrandPreviewCard: View {
+    let preview: GeneratedBrandIconPreview
+    let brandName: String
+    let onTap: () -> Void
+
+    private var previewImage: PlatformImage? {
+        PlatformImage(data: preview.imageData)
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.secondary.opacity(0.1))
+
+                    if let image = previewImage {
+                        #if canImport(UIKit)
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .padding(12)
+                        #elseif canImport(AppKit)
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .padding(12)
+                        #endif
+                    }
+                }
+                .frame(height: 112)
+                .frame(maxWidth: .infinity)
+
+                Text(brandName)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                HStack(spacing: 6) {
+                    Text(preview.style.rawValue)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    Text("AI")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.purple)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.purple.opacity(0.14))
                         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
             }
