@@ -8,6 +8,7 @@
 import Foundation
 import Observation
 import LocalAuthentication
+import OSLog
 
 @Observable
 @MainActor
@@ -75,7 +76,7 @@ final class BiometricAuthManager {
             isUnlocked = success
             return success
         } catch {
-            print("Authentication failed or cancelled: \(error.localizedDescription)")
+            AppLogger.security.error("Authentication failed or cancelled: \(error.localizedDescription, privacy: .private)")
             return false
         }
     }

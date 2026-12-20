@@ -2,27 +2,24 @@
 //  DashboardView.swift
 //  Payables
 //
-//  Redesigned to mirror the Android Payables Dashboard architecture & logic,
-//  crafted natively for iOS, iPadOS, foldables, and macOS.
-//
 
 import SwiftUI
 import SwiftData
 
 struct DashboardView: View {
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.appAppearance) private var appearance
+    @Environment(\.modelContext) var modelContext
+    @Environment(\.appAppearance) var appearance
 
-    @AppStorage("defaultCurrency") private var defaultCurrency = "USD"
-    @AppStorage("reminderDaysBefore") private var reminderDaysBefore = 1
-    @AppStorage("notificationsEnabled") private var notificationsEnabled = true
-    @AppStorage("dashboardHideUpcoming") private var hideUpcomingPayments = false
-    @AppStorage("dashboardHideCategories") private var hideCategories = false
-    @AppStorage("dashboardHideInsights") private var hideInsights = false
-    @AppStorage("dashboardHidePausedFinished") private var hidePausedFinished = false
+    @AppStorage("defaultCurrency") var defaultCurrency = "USD"
+    @AppStorage("reminderDaysBefore") var reminderDaysBefore = 1
+    @AppStorage("notificationsEnabled") var notificationsEnabled = true
+    @AppStorage("dashboardHideUpcoming") var hideUpcomingPayments = false
+    @AppStorage("dashboardHideCategories") var hideCategories = false
+    @AppStorage("dashboardHideInsights") var hideInsights = false
+    @AppStorage("dashboardHidePausedFinished") var hidePausedFinished = false
 
-    @Query(sort: \Payable.nextDueDate) private var allPayables: [Payable]
-    @Query(sort: \Category.name) private var categories: [Category]
+    @Query(sort: \Payable.nextDueDate) var allPayables: [Payable]
+    @Query(sort: \Category.name) var categories: [Category]
 
     /// Optional callbacks used when embedded in a NavigationSplitView (iPad / Foldable / macOS).
     var selectedFilter: PayableFilter? = nil
@@ -33,49 +30,68 @@ struct DashboardView: View {
     var onManageCategories: (() -> Void)? = nil
     var resetNavigationTrigger: Int = 0
 
-    @State private var priceTrackerService = PriceIncreaseTrackerService.shared
-    @State private var exchangeService = CurrencyExchangeService.shared
-    @State private var navigationFilter: PayableFilter?
-    @State private var selectedPayableForDetail: Payable?
-    @State private var payableToEdit: Payable?
-    @State private var showingInsightsPush = false
-    @State private var showingAiAdvisorPush = false
-    @State private var showingPriceTrackerPush = false
-    @State private var showingAddPayableSheet = false
-    @State private var showingAddCategorySheet = false
-    @State private var showingEmailScannerSheet = false
-    @State private var showingCategoryManager = false
+    @State var priceTrackerService = PriceIncreaseTrackerService.shared
+    @State var exchangeService = CurrencyExchangeService.shared
+    @State var navigationFilter: PayableFilter?
+    @State var selectedPayableForDetail: Payable?
+    @State var payableToEdit: Payable?
+    @State var showingInsightsPush = false
+    @State var showingAiAdvisorPush = false
+    @State var showingPriceTrackerPush = false
+    @State var showingAddPayableSheet = false
+    @State var showingAddCategorySheet = false
+    @State var showingEmailScannerSheet = false
+    @State var showingCategoryManager = false
     #if os(macOS)
-    @State private var macContainerWidth: CGFloat = 920
+    @State var macContainerWidth: CGFloat = 920
     #endif
+
+
+    init(
+        selectedFilter: PayableFilter? = nil,
+        onSelectFilter: ((PayableFilter) -> Void)? = nil,
+        onOpenInsights: (() -> Void)? = nil,
+        onOpenAiAdvisor: (() -> Void)? = nil,
+        onOpenPriceTracker: (() -> Void)? = nil,
+        onManageCategories: (() -> Void)? = nil,
+        resetNavigationTrigger: Int = 0
+    ) {
+        self.selectedFilter = selectedFilter
+        self.onSelectFilter = onSelectFilter
+        self.onOpenInsights = onOpenInsights
+        self.onOpenAiAdvisor = onOpenAiAdvisor
+        self.onOpenPriceTracker = onOpenPriceTracker
+        self.onManageCategories = onManageCategories
+        self.resetNavigationTrigger = resetNavigationTrigger
+    }
 
     // MARK: - Derived Data (Matching Android Dashboard Logic)
 
-    private var activePayables: [Payable] {
+    var activePayables: [Payable] {
         allPayables.filter { $0.isActive }
     }
 
-    private var pausedPayables: [Payable] {
+    var pausedPayables: [Payable] {
         allPayables.filter { $0.isPaused && !$0.isFinished }
     }
 
-    private var finishedPayables: [Payable] {
+    var finishedPayables: [Payable] {
         allPayables.filter { $0.isFinished }
     }
 
-    private var payablesDueThisWeek: [Payable] {
+    var payablesDueThisWeek: [Payable] {
         activePayables.filter { $0.isDueThisWeek() }
     }
 
-    private var payablesDueThisMonth: [Payable] {
+    var payablesDueThisMonth: [Payable] {
         activePayables.filter { $0.isDueThisMonth() }
     }
 
-    private var upcomingPayments: [Payable] {
+    var upcomingPayments: [Payable] {
         payablesDueThisMonth.sorted { $0.nextDueDate < $1.nextDueDate }
     }
 
-    private var dashboardInsightsSummary: DashboardInsightsSummary {
+    var dashboardInsightsSummary: DashboardInsightsSummary {
         let rates = exchangeService.ratesPerUSD.isEmpty ? nil : exchangeService.ratesPerUSD
         return SpendingInsightsCalculator.summarizeForDashboard(
             activePayables: activePayables,
@@ -84,11 +100,11 @@ struct DashboardView: View {
         )
     }
 
-    private func activeCount(for category: Category) -> Int {
+    func activeCount(for category: Category) -> Int {
         activePayables.filter { $0.category?.id == category.id }.count
     }
 
-    private func openFilter(_ filter: PayableFilter) {
+    func openFilter(_ filter: PayableFilter) {
         if let onSelectFilter {
             onSelectFilter(filter)
         } else {
@@ -173,7 +189,7 @@ struct DashboardView: View {
 
     // MARK: - Main Scroll Content
 
-    private var dashboardScrollContent: some View {
+    var dashboardScrollContent: some View {
         Group {
             #if os(macOS)
             macOSDashboardContent
@@ -251,7 +267,7 @@ struct DashboardView: View {
         }
     }
 
-    private var iOSDashboardListContent: some View {
+    var iOSDashboardListContent: some View {
         List {
             // 1. Overview Section (All, This Week, This Month)
             overviewSection
@@ -280,19 +296,19 @@ struct DashboardView: View {
     }
 
     #if os(macOS)
-    private var macThisWeekTotal: Decimal {
+    var macThisWeekTotal: Decimal {
         payablesDueThisWeek.reduce(Decimal(0)) {
             $0 + ($1.convertedAmountIfAvailable(targetCurrency: defaultCurrency, rateTable: exchangeService.rateTable) ?? 0)
         }
     }
 
-    private var macThisMonthTotal: Decimal {
+    var macThisMonthTotal: Decimal {
         payablesDueThisMonth.reduce(Decimal(0)) {
             $0 + ($1.convertedAmountIfAvailable(targetCurrency: defaultCurrency, rateTable: exchangeService.rateTable) ?? 0)
         }
     }
 
-    private var macOSDashboardContent: some View {
+    var macOSDashboardContent: some View {
         let showTwoColumns = macContainerWidth >= 700
         let showCategories = !hideCategories
         let showRightColumn = !hideInsights || !hidePausedFinished
@@ -488,7 +504,7 @@ struct DashboardView: View {
         }
     }
 
-    private var macCategoriesCard: some View {
+    var macCategoriesCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             DesktopSectionHeader(
                 title: "Categories",
@@ -564,7 +580,7 @@ struct DashboardView: View {
         }
     }
 
-    private var macInsightsCard: some View {
+    var macInsightsCard: some View {
         let alertCount = priceTrackerService.activeAlertCount
 
         return VStack(alignment: .leading, spacing: 12) {
@@ -623,7 +639,7 @@ struct DashboardView: View {
         }
     }
 
-    private func macFeatureCardRow(
+    func macFeatureCardRow(
         title: String,
         subtitle: String,
         subtitleColor: Color = .secondary,
@@ -673,7 +689,7 @@ struct DashboardView: View {
         .desktopHoverCard(cornerRadius: 10)
     }
 
-    private var macPausedFinishedStrip: some View {
+    var macPausedFinishedStrip: some View {
         VStack(alignment: .leading, spacing: 12) {
             DesktopSectionHeader(title: "Archive")
 
@@ -701,7 +717,7 @@ struct DashboardView: View {
         }
     }
 
-    private func updateNotification(for payable: Payable) {
+    func updateNotification(for payable: Payable) {
         if notificationsEnabled && payable.isActive {
             NotificationManager.shared.scheduleNotification(for: payable, daysBefore: reminderDaysBefore)
         } else {
@@ -710,609 +726,4 @@ struct DashboardView: View {
     }
     #endif
 
-    // MARK: - 1. Overview Section
-
-    private var overviewSection: some View {
-        Section("Overview") {
-            filterRow(
-                title: "All",
-                count: activePayables.count,
-                iconName: "square.grid.2x2.fill",
-                tint: appearance.effectiveAccentColor,
-                filter: .all
-            )
-
-            filterRow(
-                title: "This Week",
-                count: payablesDueThisWeek.count,
-                iconName: "calendar.badge.clock",
-                tint: .indigo,
-                filter: .thisWeek
-            )
-
-            filterRow(
-                title: "This Month",
-                count: payablesDueThisMonth.count,
-                iconName: "calendar",
-                tint: .teal,
-                filter: .thisMonth
-            )
-        }
-        .nativeAdaptiveRowBackground()
-    }
-
-    // MARK: - 2. Upcoming Payments Carousel
-
-    private var upcomingPaymentsSection: some View {
-        Section {
-            if upcomingPayments.isEmpty {
-                HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-                    NativeIconBadge(systemName: "calendar.badge.checkmark", tint: .gray)
-                    Text("No upcoming payments due this month")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .nativeSeparatorAlignedToText()
-                }
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 12) {
-                        ForEach(upcomingPayments) { payable in
-                            UpcomingPaymentCardView(
-                                payable: payable,
-                                defaultCurrency: defaultCurrency,
-                                rateTable: exchangeService.rateTable
-                            ) {
-                                selectedPayableForDetail = payable
-                            }
-                            .frame(width: 212, height: 138)
-                        }
-                    }
-                    .scrollTargetLayout()
-                    .padding(.vertical, 2)
-                }
-                .scrollTargetBehavior(.viewAligned)
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            }
-        } header: {
-            HStack {
-                Text("Upcoming Payments")
-                Spacer()
-                if !upcomingPayments.isEmpty {
-                    Text("\(upcomingPayments.count)")
-                        .monospacedDigit()
-                }
-            }
-        }
-    }
-
-    // MARK: - 3. Categories Section
-
-    private var categoriesSection: some View {
-        Section {
-            if categories.isEmpty {
-                HStack {
-                    Text("No categories yet")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Add") {
-                        showingAddCategorySheet = true
-                    }
-                    .font(.subheadline.weight(.semibold))
-                }
-            } else {
-                ForEach(categories) { category in
-                    let filter = PayableFilter.category(id: category.id, name: category.name)
-                    filterRow(
-                        title: category.name,
-                        count: activeCount(for: category),
-                        iconName: category.iconName,
-                        tint: category.color,
-                        filter: filter
-                    )
-                }
-            }
-        } header: {
-            HStack {
-                Text("Categories")
-                Spacer()
-                if onSelectFilter == nil {
-                    Button("Manage") {
-                        showingCategoryManager = true
-                    }
-                    .font(.subheadline)
-                    .textCase(nil)
-                }
-            }
-        }
-        .nativeAdaptiveRowBackground()
-    }
-
-    // MARK: - 4. Insights, AI Savings Advisor & Price Increase Tracker Section
-
-    private var insightsSection: some View {
-        Section("Insights") {
-            // Row 1: Spending Insights
-            featureRow(
-                title: "Spending Insights",
-                subtitle: insightsSubtitle,
-                iconName: "chart.bar.xaxis",
-                tint: appearance.effectiveAccentColor,
-                destination: { InsightsView(embedInNavigationStack: false) },
-                splitAction: onOpenInsights
-            )
-
-            // Row 2: AI Savings Advisor
-            featureRow(
-                title: "AI Savings Advisor",
-                subtitle: activePayables.isEmpty
-                    ? "Add payables to unlock AI savings tips"
-                    : "Spot overlaps, simulate cuts & ask AI",
-                iconName: "sparkles",
-                tint: .purple,
-                destination: { AiAdvisorView(embedInNavigationStack: false) },
-                splitAction: onOpenAiAdvisor
-            )
-
-            // Row 3: Price Increase Tracker
-            let alertCount = priceTrackerService.activeAlertCount
-            featureRow(
-                title: "Price Increase Tracker",
-                subtitle: priceTrackerSubtitle(alertCount: alertCount),
-                subtitleColor: alertCount > 0 ? .red : .secondary,
-                iconName: "chart.line.uptrend.xyaxis",
-                tint: alertCount > 0 ? .red : .teal,
-                badgeCount: alertCount > 0 ? alertCount : nil,
-                badgeTint: .red,
-                destination: { PriceIncreaseTrackerView(embedInNavigationStack: false) },
-                splitAction: onOpenPriceTracker
-            )
-        }
-        .nativeAdaptiveRowBackground()
-    }
-
-    private func priceTrackerSubtitle(alertCount: Int) -> String {
-        if alertCount == 1 {
-            return "1 price hike alert detected"
-        } else if alertCount > 1 {
-            return "\(alertCount) price hike alerts detected"
-        } else if !activePayables.isEmpty {
-            return "Monitor subscription price hikes"
-        } else {
-            return "Add recurring bills to track price hikes"
-        }
-    }
-
-    private var insightsSubtitle: String {
-        guard !activePayables.isEmpty else {
-            return "Add payables to see spending breakdown"
-        }
-        let summary = dashboardInsightsSummary
-        guard summary.activeRecurringCount > 0 else {
-            return "Add recurring bills to see monthly run-rate"
-        }
-        let formattedMonthly = CurrencyConverter.format(double: summary.monthlyTotal, currencyCode: defaultCurrency)
-        if let top = summary.topCategoryName {
-            return "\(formattedMonthly)/mo · Top: \(top)"
-        }
-        return "\(formattedMonthly)/mo across \(summary.activeRecurringCount) active"
-    }
-
-    // MARK: - 5. Paused & Finished Section
-
-    private var pausedFinishedSection: some View {
-        Section("Paused & Finished") {
-            filterRow(
-                title: "Paused",
-                count: pausedPayables.count,
-                iconName: "pause.fill",
-                tint: .orange,
-                filter: .paused
-            )
-
-            filterRow(
-                title: "Finished",
-                count: finishedPayables.count,
-                iconName: "checkmark",
-                tint: .green,
-                filter: .finished
-            )
-        }
-        .nativeAdaptiveRowBackground()
-    }
-
-    // MARK: - Native Row Builders
-
-    @ViewBuilder
-    private func filterRow(
-        title: String,
-        count: Int,
-        iconName: String,
-        tint: Color,
-        filter: PayableFilter
-    ) -> some View {
-        let isSelected = selectedFilter == filter
-
-        if onSelectFilter != nil {
-            Button {
-                openFilter(filter)
-            } label: {
-                HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-                    NativeIconBadge(systemName: iconName, tint: tint)
-
-                    Text(title)
-                        .font(.body)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .nativeSeparatorAlignedToText()
-
-                    Spacer(minLength: 8)
-
-                    Text("\(count)")
-                        .appAmountFont(.body, weight: .regular)
-                        .foregroundStyle(.secondary)
-
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .appRowDensity()
-            .nativeAdaptiveRowBackground(highlight: isSelected ? tint.opacity(0.12) : nil)
-        } else {
-            NavigationLink {
-                PayablesListView(filter: filter, embedInNavigationStack: false)
-            } label: {
-                HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-                    NativeIconBadge(systemName: iconName, tint: tint)
-
-                    Text(title)
-                        .font(.body)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .nativeSeparatorAlignedToText()
-
-                    Spacer(minLength: 8)
-
-                    Text("\(count)")
-                        .appAmountFont(.body, weight: .regular)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .appRowDensity()
-        }
-    }
-
-    @ViewBuilder
-    private func featureRow<Destination: View>(
-        title: String,
-        subtitle: String,
-        subtitleColor: Color = .secondary,
-        iconName: String,
-        tint: Color,
-        badgeCount: Int? = nil,
-        badgeTint: Color = .red,
-        @ViewBuilder destination: () -> Destination,
-        splitAction: (() -> Void)?
-    ) -> some View {
-        let rowContent = HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-            NativeIconBadge(systemName: iconName, tint: tint)
-
-            VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                Text(title)
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                Text(subtitle)
-                    .font(.footnote)
-                    .foregroundStyle(subtitleColor)
-                    .lineLimit(1)
-            }
-            .nativeSeparatorAlignedToText()
-
-            Spacer(minLength: 8)
-
-            if let badgeCount {
-                Text("\(badgeCount)")
-                    .font(.caption.bold())
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(badgeTint)
-                    .clipShape(Capsule())
-            }
-        }
-
-        if let splitAction, onSelectFilter != nil {
-            Button(action: splitAction) {
-                HStack(spacing: 8) {
-                    rowContent
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .appRowDensity()
-        } else {
-            NavigationLink {
-                destination()
-            } label: {
-                rowContent
-            }
-            .appRowDensity()
-        }
-    }
-}
-
-// MARK: - Upcoming Payment Card (Native Apple Grouped Surface)
-
-private struct UpcomingPaymentCardView: View {
-    @Environment(\.appAppearance) private var appearance
-
-    let payable: Payable
-    let defaultCurrency: String
-    let rateTable: CachedExchangeRateTable?
-    let onTap: () -> Void
-
-    private var dayString: String {
-        payable.nextDueDate.formatted(.dateTime.day(.twoDigits))
-    }
-
-    private var monthString: String {
-        payable.nextDueDate.formatted(.dateTime.month(.abbreviated)).uppercased()
-    }
-
-    private var displayPrice: String {
-        if payable.currencyCode.uppercased() != defaultCurrency.uppercased(),
-           let converted = payable.convertedAmountIfAvailable(targetCurrency: defaultCurrency, rateTable: rateTable) {
-            return converted.formatted(.currency(code: defaultCurrency))
-        }
-        return payable.formattedAmount
-    }
-
-    @ViewBuilder
-    private var dateBadge: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-
-        switch appearance.badgeStyle {
-        case .gradient:
-            VStack(spacing: 0) {
-                Text(dayString)
-                    .appAmountFont(.headline, weight: .bold)
-                    .foregroundStyle(payable.color.contrastingForegroundColor)
-
-                Text(monthString)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(payable.color.secondaryContrastingForegroundColor)
-            }
-            .frame(width: 42, height: 44)
-            .background(payable.color.gradient)
-            .clipShape(shape)
-
-        case .tintedGlass:
-            VStack(spacing: 0) {
-                Text(dayString)
-                    .appAmountFont(.headline, weight: .bold)
-                    .foregroundStyle(payable.color)
-
-                Text(monthString)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(payable.color.opacity(0.85))
-            }
-            .frame(width: 42, height: 44)
-            .background(shape.fill(payable.color.opacity(0.16)))
-            .overlay(shape.strokeBorder(payable.color.opacity(0.32), lineWidth: 0.75))
-
-        case .monochrome:
-            VStack(spacing: 0) {
-                Text(dayString)
-                    .appAmountFont(.headline, weight: .bold)
-                    .foregroundStyle(.primary.opacity(0.88))
-
-                Text(monthString)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(width: 42, height: 44)
-            .background(shape.fill(Color.primary.opacity(0.09)))
-        }
-    }
-
-    var body: some View {
-        Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 0) {
-                // Top Row: Date Badge + Title & Relative Due Date
-                HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
-                    dateBadge
-
-                    VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                        Text(payable.title)
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-
-                        Text(payable.relativeDueDateString)
-                            .font(.footnote)
-                            .foregroundStyle(payable.isOverdue ? .red : .secondary)
-                    }
-
-                    Spacer(minLength: 0)
-                }
-
-                Spacer(minLength: 8)
-
-                // Bottom Row: Billing Cycle + Converted Price
-                HStack(alignment: .firstTextBaseline) {
-                    Text(payable.billingCycle.displayName)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-
-                    Spacer()
-
-                    Text(displayPrice)
-                        .appAmountFont(.headline, weight: .semibold)
-                        .foregroundStyle(.primary)
-                }
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius, interactive: true)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-// MARK: - Quick Add Category Sheet
-
-struct QuickAddCategorySheet: View {
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var name = ""
-    @State private var selectedIcon = "folder.fill"
-    @State private var selectedColorHex = "#007AFF"
-
-    private let availableIcons = [
-        "folder.fill", "sparkles", "film.fill", "bolt.fill", "house.fill",
-        "cloud.fill", "heart.fill", "car.fill", "fork.knife", "graduationcap.fill",
-        "bag.fill", "gamecontroller.fill", "airplane", "gift.fill", "briefcase.fill"
-    ]
-
-    private let availableColors = [
-        "#007AFF", "#34C759", "#FF9500", "#FF2D55", "#5856D6",
-        "#AF52DE", "#5AC8FA", "#FFCC00", "#E50914", "#1DB954"
-    ]
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Category Name") {
-                    TextField("e.g. Subscriptions, Utilities", text: $name)
-                }
-
-                Section("Icon") {
-                    #if os(macOS)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 42), spacing: 10)], spacing: 10) {
-                        ForEach(availableIcons, id: \.self) { icon in
-                            Button {
-                                selectedIcon = icon
-                            } label: {
-                                Image(systemName: icon)
-                                    .font(.title3)
-                                    .frame(width: 40, height: 40)
-                                    .background(selectedIcon == icon ? Color(hex: selectedColorHex) : Color.secondary.opacity(0.12))
-                                    .foregroundStyle(selectedIcon == icon ? .white : .primary)
-                                    .clipShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    #else
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            ForEach(availableIcons, id: \.self) { icon in
-                                Button {
-                                    selectedIcon = icon
-                                } label: {
-                                    Image(systemName: icon)
-                                        .font(.title3)
-                                        .frame(width: 44, height: 44)
-                                        .background(selectedIcon == icon ? Color(hex: selectedColorHex) : Color.secondary.opacity(0.12))
-                                        .foregroundStyle(selectedIcon == icon ? .white : .primary)
-                                        .clipShape(Circle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    #endif
-                }
-
-                Section("Color") {
-                    #if os(macOS)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 10)], spacing: 10) {
-                        ForEach(availableColors, id: \.self) { hex in
-                            Button {
-                                selectedColorHex = hex
-                            } label: {
-                                Circle()
-                                    .fill(Color(hex: hex))
-                                    .frame(width: 32, height: 32)
-                                    .overlay {
-                                        if selectedColorHex == hex {
-                                            Image(systemName: "checkmark")
-                                                .font(.caption.bold())
-                                                .foregroundStyle(.white)
-                                        }
-                                    }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    #else
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            ForEach(availableColors, id: \.self) { hex in
-                                Button {
-                                    selectedColorHex = hex
-                                } label: {
-                                    Circle()
-                                        .fill(Color(hex: hex))
-                                        .frame(width: 36, height: 36)
-                                        .overlay {
-                                            if selectedColorHex == hex {
-                                                Image(systemName: "checkmark")
-                                                    .font(.caption.bold())
-                                                    .foregroundStyle(.white)
-                                            }
-                                        }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    #endif
-                }
-            }
-            .nativeGroupedFormStyle()
-            .navigationTitle("New Category")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                        .keyboardShortcut(.cancelAction)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") {
-                        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !trimmed.isEmpty else { return }
-                        let category = Category(name: trimmed, iconName: selectedIcon, hexColor: selectedColorHex)
-                        modelContext.insert(category)
-                        try? modelContext.save()
-                        dismiss()
-                    }
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .keyboardShortcut(.defaultAction)
-                }
-            }
-        }
-        #if os(iOS)
-        .presentationDetents([.medium])
-        #endif
-    }
 }

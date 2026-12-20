@@ -2,16 +2,11 @@
 //  AddEditPayableSheet.swift
 //  Payables
 //
-//  Mirrors Android Payables' AddPayableScreen logic & fields with a live
-//  Payable preview card at the top, Plan Details, Recurring/One-Time toggle,
-//  Price Change effective-date options, custom ColorPicker, validation,
-//  and unsaved-changes protection.
-//
 
 import SwiftUI
 import SwiftData
 
-private enum PriceChangeEffectiveMode: String, CaseIterable, Identifiable {
+enum PriceChangeEffectiveMode: String, CaseIterable, Identifiable {
     case nextCycle = "Next Cycle"
     case currentCycle = "Current Cycle"
     case customDate = "Custom Date"
@@ -21,67 +16,67 @@ private enum PriceChangeEffectiveMode: String, CaseIterable, Identifiable {
 }
 
 struct AddEditPayableSheet: View {
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.modelContext) var modelContext
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.colorScheme) var colorScheme
 
-    @Query(sort: \Category.name) private var categories: [Category]
-    @Query(sort: \PaymentMethod.name) private var paymentMethods: [PaymentMethod]
+    @Query(sort: \Category.name) var categories: [Category]
+    @Query(sort: \PaymentMethod.name) var paymentMethods: [PaymentMethod]
 
-    @AppStorage("defaultCurrency") private var defaultCurrency = "USD"
-    @AppStorage("notificationsEnabled") private var notificationsEnabled = true
-    @AppStorage("reminderDaysBefore") private var reminderDaysBefore = 1
+    @AppStorage("defaultCurrency") var defaultCurrency = "USD"
+    @AppStorage("notificationsEnabled") var notificationsEnabled = true
+    @AppStorage("reminderDaysBefore") var reminderDaysBefore = 1
     @AppStorage(BrandGeneratorProvider.storageKey)
-    private var brandGeneratorProviderRaw: String = BrandGeneratorProvider.appleIntelligence.rawValue
+    var brandGeneratorProviderRaw: String = BrandGeneratorProvider.appleIntelligence.rawValue
 
-    private var activeBrandGenerator: BrandGeneratorProvider {
+    var activeBrandGenerator: BrandGeneratorProvider {
         BrandGeneratorProvider(rawValue: brandGeneratorProviderRaw) ?? .appleIntelligence
     }
-    @State private var exchangeService = CurrencyExchangeService.shared
+    @State var exchangeService = CurrencyExchangeService.shared
 
     var payableToEdit: Payable?
     var initialCategory: Category? = nil
 
     // MARK: - Form State
 
-    @State private var title: String = ""
-    @State private var amountString: String = ""
-    @State private var planDetails: String = ""
-    @State private var currencyCode: String = "USD"
-    @State private var isRecurring: Bool = true
-    @State private var billingCycle: BillingCycle = .monthly
-    @State private var startDate: Date = Date()
-    @State private var hasEndDate: Bool = false
-    @State private var endDate: Date = Calendar.current.date(byAdding: .year, value: 1, to: Date()) ?? Date()
-    @State private var selectedCategory: Category?
-    @State private var selectedPaymentMethod: PaymentMethod?
-    @State private var selectedIcon: String = "creditcard.fill"
-    @State private var customIconFileName: String? = nil
-    @State private var brandColorHexes: [String] = []
-    @State private var showingCustomIconsSheet: Bool = false
-    @State private var showingCategoryManager: Bool = false
-    @State private var showingPaymentMethodManager: Bool = false
-    @State private var categoryIDsBeforeManage: Set<UUID> = []
-    @State private var paymentMethodIDsBeforeManage: Set<UUID> = []
-    @State private var selectedColorHex: String = "#007AFF"
-    @State private var customColor: Color = Color(hex: "#007AFF")
-    @State private var websiteURLString: String = ""
-    @State private var notes: String = ""
+    @State var title: String = ""
+    @State var amountString: String = ""
+    @State var planDetails: String = ""
+    @State var currencyCode: String = "USD"
+    @State var isRecurring: Bool = true
+    @State var billingCycle: BillingCycle = .monthly
+    @State var startDate: Date = Date()
+    @State var hasEndDate: Bool = false
+    @State var endDate: Date = Calendar.current.date(byAdding: .year, value: 1, to: Date()) ?? Date()
+    @State var selectedCategory: Category?
+    @State var selectedPaymentMethod: PaymentMethod?
+    @State var selectedIcon: String = "creditcard.fill"
+    @State var customIconFileName: String? = nil
+    @State var brandColorHexes: [String] = []
+    @State var showingCustomIconsSheet: Bool = false
+    @State var showingCategoryManager: Bool = false
+    @State var showingPaymentMethodManager: Bool = false
+    @State var categoryIDsBeforeManage: Set<UUID> = []
+    @State var paymentMethodIDsBeforeManage: Set<UUID> = []
+    @State var selectedColorHex: String = "#007AFF"
+    @State var customColor: Color = Color(hex: "#007AFF")
+    @State var websiteURLString: String = ""
+    @State var notes: String = ""
 
     // Price change effective date (when editing recurring payable with past payments)
-    @State private var priceChangeMode: PriceChangeEffectiveMode = .nextCycle
-    @State private var customEffectiveDate: Date = Date()
+    @State var priceChangeMode: PriceChangeEffectiveMode = .nextCycle
+    @State var customEffectiveDate: Date = Date()
 
     // Validation & Unsaved Changes
-    @State private var titleError: String?
-    @State private var amountError: String?
-    @State private var websiteError: String?
-    @State private var dateError: String?
-    @State private var showingDiscardDialog = false
-    @State private var hasLoadedInitialState = false
-    @FocusState private var focusedField: Field?
+    @State var titleError: String?
+    @State var amountError: String?
+    @State var websiteError: String?
+    @State var dateError: String?
+    @State var showingDiscardDialog = false
+    @State var hasLoadedInitialState = false
+    @FocusState var focusedField: Field?
 
-    private enum Field: Hashable {
+    enum Field: Hashable {
         case title
         case amount
         case plan
@@ -90,49 +85,55 @@ struct AddEditPayableSheet: View {
     }
 
     // Snapshot for unsaved-changes detection
-    @State private var initialTitle: String = ""
-    @State private var initialAmountString: String = ""
-    @State private var initialPlanDetails: String = ""
-    @State private var initialCurrencyCode: String = "USD"
-    @State private var initialIsRecurring: Bool = true
-    @State private var initialBillingCycle: BillingCycle = .monthly
-    @State private var initialStartDate: Date = Date()
-    @State private var initialHasEndDate: Bool = false
-    @State private var initialEndDate: Date = Date()
-    @State private var initialCategoryID: UUID?
-    @State private var initialPaymentMethodID: UUID?
-    @State private var initialIcon: String = "creditcard.fill"
-    @State private var initialCustomIconFileName: String? = nil
-    @State private var initialColorHex: String = "#007AFF"
-    @State private var initialWebsite: String = ""
-    @State private var initialNotes: String = ""
+    @State var initialTitle: String = ""
+    @State var initialAmountString: String = ""
+    @State var initialPlanDetails: String = ""
+    @State var initialCurrencyCode: String = "USD"
+    @State var initialIsRecurring: Bool = true
+    @State var initialBillingCycle: BillingCycle = .monthly
+    @State var initialStartDate: Date = Date()
+    @State var initialHasEndDate: Bool = false
+    @State var initialEndDate: Date = Date()
+    @State var initialCategoryID: UUID?
+    @State var initialPaymentMethodID: UUID?
+    @State var initialIcon: String = "creditcard.fill"
+    @State var initialCustomIconFileName: String? = nil
+    @State var initialColorHex: String = "#007AFF"
+    @State var initialWebsite: String = ""
+    @State var initialNotes: String = ""
 
-    private let availableColors = [
+    let availableColors = [
         "#007AFF", "#34C759", "#FF9500", "#FF2D55", "#5856D6",
         "#AF52DE", "#5AC8FA", "#FFCC00", "#E50914", "#1DB954"
     ]
 
-    private let currencies = CurrencyOption.supported
+    let currencies = CurrencyOption.supported
 
     var isEditing: Bool {
         payableToEdit != nil
     }
 
+
+    init(payableToEdit: Payable? = nil, initialCategory: Category? = nil) {
+        self.payableToEdit = payableToEdit
+        self.initialCategory = initialCategory
+    }
+
     // MARK: - Derived Preview & Validation Helpers
 
-    private var parsedAmount: Decimal {
+    var parsedAmount: Decimal {
         parseDecimalAmount(amountString) ?? 0
     }
 
-    private var currencySymbol: String {
+    var currencySymbol: String {
         currencies.first(where: { $0.code == currencyCode })?.symbol ?? currencyCode
     }
 
-    private var previewNextDueDate: Date {
+    var previewNextDueDate: Date {
         isRecurring ? billingCycle.calculateNextDueDate(from: startDate) : startDate
     }
 
-    private var previewDueBadgeText: String {
+    var previewDueBadgeText: String {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
         let due = calendar.startOfDay(for: previewNextDueDate)
@@ -166,7 +167,7 @@ struct AddEditPayableSheet: View {
         }
     }
 
-    private var previewSubtitleText: String {
+    var previewSubtitleText: String {
         let trimmedPlan = planDetails.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedPlan.isEmpty {
             return trimmedPlan
@@ -174,7 +175,7 @@ struct AddEditPayableSheet: View {
         return isRecurring ? billingCycle.displayName : ""
     }
 
-    private var showPriceChangeOptions: Bool {
+    var showPriceChangeOptions: Bool {
         guard let existing = payableToEdit, isRecurring else { return false }
         let amountChanged = parsedAmount != existing.amount
         let currencyChanged = currencyCode != existing.currencyCode
@@ -182,19 +183,19 @@ struct AddEditPayableSheet: View {
         return (amountChanged || currencyChanged) && hasPastPayments
     }
 
-    private var canSave: Bool {
+    var canSave: Bool {
         let hasTitle = !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasValidAmount = (parseDecimalAmount(amountString) ?? 0) > 0
         return hasTitle && hasValidAmount
     }
 
-    private var payableInfoErrorFooter: String? {
+    var payableInfoErrorFooter: String? {
         if let titleError { return titleError }
         if let amountError { return amountError }
         return nil
     }
 
-    private var hasUnsavedChanges: Bool {
+    var hasUnsavedChanges: Bool {
         guard hasLoadedInitialState else { return false }
         return title != initialTitle ||
             amountString != initialAmountString ||
@@ -828,345 +829,4 @@ struct AddEditPayableSheet: View {
         }
     }
 
-    // MARK: - Helpers
-
-    private func paymentMethodBadgeColors(for method: PaymentMethod?) -> (foreground: Color, background: Color) {
-        guard let method else {
-            return (.secondary, Color.secondary.opacity(0.15))
-        }
-        let baseColor = method.color
-        let isAppleLogo = method.iconName == "apple.logo"
-        let isTooDarkInDarkMode = colorScheme == .dark && baseColor.relativeLuminance < 0.045
-        let isTooLightInLightMode = colorScheme == .light && baseColor.relativeLuminance > 0.86
-
-        if isAppleLogo || isTooDarkInDarkMode || isTooLightInLightMode {
-            return (
-                foreground: .primary,
-                background: Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
-            )
-        }
-        return (baseColor, baseColor.opacity(0.15))
-    }
-
-    private func openCategoryManager() {
-        focusedField = nil
-        categoryIDsBeforeManage = Set(categories.map(\.id))
-        showingCategoryManager = true
-    }
-
-    private func openPaymentMethodManager() {
-        focusedField = nil
-        paymentMethodIDsBeforeManage = Set(paymentMethods.map(\.id))
-        showingPaymentMethodManager = true
-    }
-
-    private func syncSelectionAfterCategoryManage() {
-        if let current = selectedCategory, !categories.contains(where: { $0.id == current.id }) {
-            selectedCategory = nil
-        }
-        if let newlyAdded = categories.first(where: { !categoryIDsBeforeManage.contains($0.id) }) {
-            selectedCategory = newlyAdded
-        }
-    }
-
-    private func syncSelectionAfterPaymentMethodManage() {
-        if let current = selectedPaymentMethod, !paymentMethods.contains(where: { $0.id == current.id }) {
-            selectedPaymentMethod = nil
-        }
-        if let newlyAdded = paymentMethods
-            .filter({ !paymentMethodIDsBeforeManage.contains($0.id) })
-            .max(by: { $0.createdAt < $1.createdAt }) {
-            selectedPaymentMethod = newlyAdded
-        }
-    }
-
-    private var priceChangeFooterText: String {
-        switch priceChangeMode {
-        case .nextCycle:
-            return "Records the previous price in history and applies the new price starting \(previewNextDueDate.formatted(date: .abbreviated, time: .omitted))."
-        case .currentCycle:
-            return "Records the previous price in history and applies the new price from today."
-        case .customDate:
-            return "Applies the new price starting \(customEffectiveDate.formatted(date: .abbreviated, time: .omitted))."
-        case .allPayments:
-            return "Updates the price across all past and future cycles without adding a price-change history entry."
-        }
-    }
-
-    private func parseDecimalAmount(_ text: String) -> Decimal? {
-        let cleaned = text
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: ",", with: ".")
-        guard !cleaned.isEmpty else { return nil }
-        return Decimal(string: cleaned)
-    }
-
-    private func normalizedWebsiteURL(_ raw: String) -> (valid: Bool, normalized: String) {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return (true, "") }
-
-        let candidate = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
-        guard let url = URL(string: candidate),
-              let host = url.host,
-              host.contains(".") else {
-            return (false, trimmed)
-        }
-        return (true, candidate)
-    }
-
-    private func populateInitialState() {
-        if let payable = payableToEdit {
-            title = payable.title
-            amountString = "\(payable.amount)"
-            planDetails = payable.planDetails
-            currencyCode = payable.currencyCode
-            isRecurring = payable.isRecurring
-            billingCycle = payable.billingCycle
-            startDate = payable.startDate
-            if let end = payable.endDate {
-                hasEndDate = true
-                endDate = end
-            } else {
-                hasEndDate = false
-            }
-            selectedCategory = payable.category
-            selectedPaymentMethod = payable.paymentMethod
-            selectedIcon = payable.iconName
-            customIconFileName = payable.customIconFileName
-            brandColorHexes = payable.brandColorHexes
-            selectedColorHex = payable.hexColor
-            customColor = Color(hex: payable.hexColor)
-            websiteURLString = payable.websiteURLString
-            notes = payable.notes
-        } else {
-            currencyCode = defaultCurrency
-            selectedCategory = initialCategory ?? categories.first
-            selectedPaymentMethod = paymentMethods.first
-            customColor = Color(hex: selectedColorHex)
-        }
-
-        // Capture initial snapshot
-        initialTitle = title
-        initialAmountString = amountString
-        initialPlanDetails = planDetails
-        initialCurrencyCode = currencyCode
-        initialIsRecurring = isRecurring
-        initialBillingCycle = billingCycle
-        initialStartDate = startDate
-        initialHasEndDate = hasEndDate
-        initialEndDate = endDate
-        initialCategoryID = selectedCategory?.id
-        initialPaymentMethodID = selectedPaymentMethod?.id
-        initialIcon = selectedIcon
-        initialCustomIconFileName = customIconFileName
-        initialColorHex = selectedColorHex
-        initialWebsite = websiteURLString
-        initialNotes = notes
-    }
-
-    private func validateAndSave() {
-        titleError = nil
-        amountError = nil
-        websiteError = nil
-        dateError = nil
-
-        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedTitle.isEmpty {
-            titleError = "Please enter a name for this payable."
-        }
-
-        let validAmount = parseDecimalAmount(amountString)
-        if validAmount == nil || (validAmount ?? 0) <= 0 {
-            amountError = "Please enter a valid amount greater than 0."
-        }
-
-        let websiteCheck = normalizedWebsiteURL(websiteURLString)
-        if !websiteCheck.valid {
-            websiteError = "Please enter a valid website URL (e.g. netflix.com)."
-        }
-
-        let effectiveEndDate: Date? = (isRecurring && hasEndDate) ? endDate : nil
-        if let end = effectiveEndDate,
-           Calendar.current.startOfDay(for: end) < Calendar.current.startOfDay(for: startDate) {
-            dateError = "End date cannot be before the start date."
-        }
-
-        guard titleError == nil, amountError == nil, websiteError == nil, dateError == nil,
-              let finalAmount = validAmount else {
-            return
-        }
-
-        let trimmedPlan = planDetails.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let savedPayable: Payable
-        if let payable = payableToEdit {
-            // Record price history if editing a recurring payable's price/currency
-            if showPriceChangeOptions && priceChangeMode != .allPayments {
-                var history = payable.priceHistory
-                if history.isEmpty {
-                    history.append(
-                        PayablePriceHistoryEntry(
-                            effectiveDate: payable.startDate,
-                            amount: payable.amount,
-                            currencyCode: payable.currencyCode
-                        )
-                    )
-                }
-                let effectiveDate: Date
-                switch priceChangeMode {
-                case .nextCycle: effectiveDate = previewNextDueDate
-                case .currentCycle: effectiveDate = Date()
-                case .customDate: effectiveDate = customEffectiveDate
-                case .allPayments: effectiveDate = startDate
-                }
-                history.append(
-                    PayablePriceHistoryEntry(
-                        effectiveDate: effectiveDate,
-                        amount: finalAmount,
-                        currencyCode: currencyCode
-                    )
-                )
-                payable.priceHistory = history
-            }
-
-            payable.title = trimmedTitle
-            payable.planDetails = trimmedPlan
-            payable.amount = finalAmount
-            payable.currencyCode = currencyCode
-            payable.billingCycle = billingCycle
-            payable.startDate = startDate
-            payable.endDate = effectiveEndDate
-            payable.isRecurring = isRecurring
-            payable.category = selectedCategory
-            payable.paymentMethod = selectedPaymentMethod
-            payable.iconName = selectedIcon
-            payable.customIconFileName = customIconFileName
-            payable.customIconData = CustomIconsStore.shared.loadPNGData(fileName: customIconFileName)
-            payable.brandColorHexes = brandColorHexes
-            payable.hexColor = selectedColorHex
-            payable.websiteURLString = websiteCheck.normalized
-            payable.notes = trimmedNotes
-            payable.updatedAt = Date()
-            payable.nextDueDate = isRecurring ? billingCycle.calculateNextDueDate(from: startDate) : startDate
-            savedPayable = payable
-        } else {
-            let newPayable = Payable(
-                title: trimmedTitle,
-                planDetails: trimmedPlan,
-                amount: finalAmount,
-                currencyCode: currencyCode,
-                billingCycle: billingCycle,
-                startDate: startDate,
-                endDate: effectiveEndDate,
-                isRecurring: isRecurring,
-                notes: trimmedNotes,
-                websiteURLString: websiteCheck.normalized,
-                iconName: selectedIcon,
-                customIconFileName: customIconFileName,
-                brandColorsCSV: brandColorHexes.isEmpty ? nil : brandColorHexes.joined(separator: ","),
-                hexColor: selectedColorHex,
-                category: selectedCategory,
-                paymentMethod: selectedPaymentMethod,
-                createdAt: Date(),
-                updatedAt: Date()
-            )
-            modelContext.insert(newPayable)
-            savedPayable = newPayable
-        }
-
-        if notificationsEnabled && savedPayable.isActive {
-            NotificationManager.shared.scheduleNotification(for: savedPayable, daysBefore: reminderDaysBefore)
-        } else {
-            NotificationManager.shared.cancelNotification(for: savedPayable)
-        }
-
-        try? modelContext.save()
-        dismiss()
-    }
-}
-
-// MARK: - Live Payable Preview Card (Matches NativePayableRow)
-
-private struct PayableLivePreviewCard: View {
-    let title: String
-    let subtitle: String
-    let dueBadge: String
-    let amount: Decimal
-    let currencyCode: String
-    let defaultCurrency: String
-    let rateTable: CachedExchangeRateTable?
-    let iconName: String
-    let customIconFileName: String?
-    let billingCycleLabel: String
-    let backgroundColor: Color
-
-    private var hasDifferentCurrency: Bool {
-        currencyCode.uppercased() != defaultCurrency.uppercased()
-    }
-
-    private var convertedAmount: Decimal? {
-        guard hasDifferentCurrency else { return nil }
-        return CurrencyConverter.convertDecimalIfAvailable(
-            amount: amount,
-            from: currencyCode,
-            to: defaultCurrency,
-            rateTable: rateTable
-        )
-    }
-
-    private var formattedPrimaryAmount: String {
-        if let convertedAmount {
-            return convertedAmount.formatted(.currency(code: defaultCurrency))
-        }
-        return amount.formatted(.currency(code: currencyCode))
-    }
-
-    private var formattedOriginalAmount: String {
-        amount.formatted(.currency(code: currencyCode))
-    }
-
-    var body: some View {
-        HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-            NativePayableIconBadge(
-                iconName: iconName,
-                customIconFileName: customIconFileName,
-                tint: backgroundColor
-            )
-            .animation(.easeInOut(duration: 0.2), value: backgroundColor)
-
-            VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                Text(title)
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                Text(subtitle.isEmpty ? dueBadge : "\(subtitle) · \(dueBadge)")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 8)
-
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(formattedPrimaryAmount)
-                    .font(.body)
-                    .monospacedDigit()
-                    .foregroundStyle(.primary)
-
-                if convertedAmount != nil {
-                    Text(formattedOriginalAmount)
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text(billingCycleLabel)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .padding(.vertical, 2)
-    }
 }

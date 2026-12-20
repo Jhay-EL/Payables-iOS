@@ -7,6 +7,7 @@
 
 import Foundation
 import Observation
+import OSLog
 import SwiftData
 import UserNotifications
 
@@ -252,7 +253,7 @@ final class NotificationManager {
             await checkAuthorizationStatus()
             return granted
         } catch {
-            print("Error requesting notification authorization: \(error)")
+            AppLogger.notifications.error("Error requesting notification authorization: \(error.localizedDescription, privacy: .private)")
             isAuthorized = false
             return false
         }
@@ -338,7 +339,7 @@ final class NotificationManager {
             let title = payable.title
             center.add(request) { error in
                 if let error {
-                    print("Failed to schedule advance reminder for \(title): \(error)")
+                    AppLogger.notifications.error("Failed to schedule advance reminder for \(title, privacy: .private): \(error.localizedDescription, privacy: .private)")
                 }
             }
         } else {
@@ -373,7 +374,7 @@ final class NotificationManager {
             let title = payable.title
             center.add(request) { error in
                 if let error {
-                    print("Failed to schedule due-date notification for \(title): \(error)")
+                    AppLogger.notifications.error("Failed to schedule due-date notification for \(title, privacy: .private): \(error.localizedDescription, privacy: .private)")
                 }
             }
         } else {
@@ -585,7 +586,7 @@ final class NotificationManager {
                 do {
                     try await center.add(request)
                 } catch {
-                    print("Failed to schedule notification \(request.identifier): \(error)")
+                    AppLogger.notifications.error("Failed to schedule notification \(request.identifier, privacy: .public): \(error.localizedDescription, privacy: .private)")
                 }
             }
         }
@@ -699,7 +700,7 @@ final class NotificationManager {
         do {
             try await center.add(request)
         } catch {
-            print("Failed to schedule 1-hour snooze notification: \(error)")
+            AppLogger.notifications.error("Failed to schedule 1-hour snooze notification: \(error.localizedDescription, privacy: .private)")
         }
     }
 

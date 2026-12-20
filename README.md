@@ -166,31 +166,38 @@ Apple Platform Storage (SwiftData SQLite + Private CloudKit + Apple Keychain + A
 
 ```text
 Payables/
-├── PayablesApp.swift                   # Universal @main App entry, SwiftData ModelContainer, macOS window/menu commands
-├── ContentView.swift                   # Privacy lock overlay + adaptive iOS / iPadOS / macOS / visionOS navigation
-├── Payable.swift                       # @Model Payable entity, price history, due-date & state transition logic
-├── BillingCycle.swift                  # Billing interval arithmetic & monthly equivalent normalization
-├── Category.swift & PaymentMethod.swift # @Model Category and PaymentMethod entities
-├── DataSeedHelper.swift                # Default category seeding on first launch
-├── DashboardView.swift                 # Overview cards, upcoming renewals, quick actions
-├── PayablesListView.swift              # Filterable payables list & Payables detail navigation
-├── PayableDetailView.swift             # Payable details, price history, quick actions
-├── AddEditPayableSheet.swift           # Create/edit form with custom brand icon & color integration
-├── InsightsView.swift                  # Native Swift Charts category & billing cycle analytics
-├── AiAdvisorView.swift                 # AI Savings Advisor UI, What-If Cancellation Simulator, Ask AI Q&A
-├── AiSavingsAdvisorService.swift       # Apple Intelligence (FoundationModels) + deterministic on-device advisor engine
-├── PriceIncreaseTrackerView.swift      # Price hike alerts UI & region-aware scan controls
-├── PriceIncreaseTrackerService.swift   # Google News RSS parser + Apple Intelligence / heuristic verification
-├── BrandfetchService.swift             # Brandfetch API client, Keychain key store, Application Support icon cache
-├── CustomIconsPickerView.swift         # Brand search + PhotosPicker custom icon importer
-├── PayableIconView.swift               # Reusable cached brand logo / SF Symbol renderer
-├── BiometricAuthManager.swift          # Face ID / Touch ID / Optic ID / Passcode authentication manager
-├── NotificationManager.swift           # Local UNUserNotificationCenter due-date reminder scheduler
-├── PayablesAppIntents.swift            # Siri, Spotlight & Shortcuts AppIntents provider
-├── CurrencyConverter.swift             # Offline Decimal multi-currency conversion & formatting
-├── BackupManager.swift                 # Codable JSON backup/restore & FileDocument
-├── CSVExporter.swift                   # Spreadsheet-ready CSV generator & FileDocument
-└── Settings/                           # Appearance, Currency, Language, Notifications, Security, AI Engine, Brandfetch API, Siri & Shortcuts, Backup/Restore, About & Erase Data
+├── App/                                # App entry, adaptive multiplatform shell, macOS commands, AppIntents
+│   ├── PayablesApp.swift
+│   ├── ContentView.swift
+│   ├── MacAppCommandCoordinator.swift
+│   └── PayablesAppIntents.swift
+├── Core/                               # Shared SwiftData models, design system, security, OSLog logging
+│   ├── Models/                         # Payable, BillingCycle, Category, PaymentMethod, PayableFilter, DataSeedHelper
+│   ├── DesignSystem/                   # AppAppearanceManager, AppIconManager, Color+Hex, LiquidGlassSearchBar, PayableIconView, NativeDesignSystem/
+│   ├── Logging/                        # AppLogger (privacy-safe OSLog categories)
+│   └── Security/                       # BiometricAuthManager
+├── Services/                           # Cross-feature infrastructure & integrations
+│   ├── Sync/                           # CloudKitSyncCoordinator, WidgetSyncCoordinator, CalendarSyncManager
+│   ├── Notifications/                  # NotificationManager, AiSummaryNotificationService
+│   ├── Currency/                       # CurrencyConverter, FreecurrencyApiClient, FreecurrencyModels, FreecurrencyKeyStore
+│   ├── Branding/                       # BrandfetchService, BrandfetchModels, BrandfetchKeyStore, CustomIconsStore, BrandGeneratorService
+│   └── DataPortability/                # BackupManager, BackupModels, AndroidBackupConverter, CSVExporter
+├── Features/                           # Self-contained vertical feature slices
+│   ├── Dashboard/                      # DashboardView (+ Sections), UpcomingPaymentCardView, QuickAddCategorySheet
+│   ├── Payables/                       # PayablesListView, NativePayableRow, PayablesFilterViews, PayableDetailView, AddEditPayableSheet (+ Helpers, LivePreviewCard)
+│   ├── Organization/                   # CategoryManagerView, PaymentMethodManagerView, CustomIconsPickerView, CustomIconPickerCards
+│   ├── Insights/                       # InsightsView (+ Sections/), SpendingInsightsCalculator (+ Models, BreakdownAndForecast, HistoryAndRankings)
+│   ├── AiAdvisor/                      # AiAdvisorView, AiSavingsAdvisorService
+│   ├── PriceTracker/                   # PriceIncreaseTrackerView, PriceIncreaseTrackerService
+│   ├── EmailScanner/                   # Models/, Services/ (Apple Intelligence, PreFilter, Deduplicator, Gmail/Outlook/IMAP/OAuth), Views/
+│   └── Settings/                       # SettingsView, General/, Integrations/, DataAndInfo/
+├── Resources/AppIcons/                 # 12 native Liquid Glass App Icon Composer (.icon) bundles
+└── Assets.xcassets, Info.plist, *.entitlements, PrivacyInfo.xcprivacy
+
+PayablesWidget/ & PayablesWidgetShared/         # Home Screen & Lock Screen WidgetKit extension + shared snapshot/card code
+PayablesShareExtension/ & PayablesShareShared/  # Receipt/email Share Extension + shared App Group handoff store
+PayablesTests/                                  # Domain-mirrored unit test suites (Models, DataPortability, Branding, Insights, Widget, Appearance, Currency, EmailScanner, NotificationsAndCalendar)
+PayablesUITests/                                # UI & launch tests
 ```
 
 ### Tech Stack

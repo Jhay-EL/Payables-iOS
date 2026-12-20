@@ -9,6 +9,7 @@
 
 import Foundation
 import Observation
+import OSLog
 import SwiftData
 import CoreData
 import UserNotifications
@@ -316,7 +317,7 @@ final class AiSummaryNotificationService {
             do {
                 try await center.add(request)
             } catch {
-                print("Failed to schedule AI summary notification (\(request.identifier)): \(error)")
+                AppLogger.notifications.error("Failed to schedule AI summary notification (\(request.identifier, privacy: .public)): \(error.localizedDescription, privacy: .private)")
             }
         }
 
