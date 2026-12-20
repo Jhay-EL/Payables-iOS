@@ -87,6 +87,33 @@ public struct CurrencyOption: Identifiable, Hashable, Sendable {
         }
         return code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
     }
+
+    /// Detects the device region's ISO-4217 currency code if supported by Payables,
+    /// falling back to `"USD"` when the region has no currency or uses an unsupported code.
+    public nonisolated static func detectedRegionalCurrencyCode(locale: Locale = .current) -> String {
+        if let code = locale.currency?.identifier
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased(),
+           isSupported(code) {
+            return code
+        }
+        return "USD"
+    }
+
+    /// Sets `"defaultCurrency"` in `UserDefaults` on first launch based on the device's region.
+    /// Does nothing if a default currency has already been saved (preserving user choices).
+    public nonisolated static func seedDefaultCurrencyFromRegionIfNeeded(
+        userDefaults: UserDefaults = .standard,
+        locale: Locale = .current
+    ) {
+        let key = "defaultCurrency"
+        if let existing = userDefaults.string(forKey: key)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !existing.isEmpty {
+            return
+        }
+        userDefaults.set(detectedRegionalCurrencyCode(locale: locale), forKey: key)
+    }
 }
 
 struct CurrencySettingsView: View {

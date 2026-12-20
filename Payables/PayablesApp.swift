@@ -42,7 +42,7 @@ final class MacAppCommandCoordinator {
 struct PayablesApp: App {
     @State private var appearance = AppAppearanceManager.shared
     @State private var iconManager = AppIconManager.shared
-    @AppStorage("defaultCurrency") private var defaultCurrency = "USD"
+    @AppStorage("defaultCurrency") private var defaultCurrency = CurrencyOption.detectedRegionalCurrencyCode()
     @State private var exchangeService = CurrencyExchangeService.shared
 
     private var preferredColorScheme: ColorScheme? {
@@ -111,6 +111,7 @@ struct PayablesApp: App {
     }()
 
     init() {
+        CurrencyOption.seedDefaultCurrencyFromRegionIfNeeded()
         NotificationManager.shared.configure(modelContainer: sharedModelContainer)
         AiSummaryNotificationService.shared.registerBackgroundTask(modelContainer: sharedModelContainer)
     }
