@@ -21,6 +21,8 @@ public nonisolated final class GmailOAuthScannerClient: Sendable {
     private static let authEndpoint = "https://accounts.google.com/o/oauth2/v2/auth"
     private static let tokenEndpoint = "https://oauth2.googleapis.com/token"
     private static let gmailAPIBase = "https://gmail.googleapis.com/gmail/v1/users/me"
+    private static let messageFetchFields = "id,internalDate,snippet,payload(mimeType,headers,body/data,parts(mimeType,headers,body/data,parts(mimeType,body/data)))"
+    private static let concurrentMessageBatchSize = 6
     public static let defaultMaxCandidates = 80
 
     private let session: URLSession
@@ -260,57 +262,42 @@ public nonisolated final class GmailOAuthScannerClient: Sendable {
             let refs = listPayload.messages ?? []
             if refs.isEmpty { return .success([]) }
 
+            // Fetch Gmail message details in bounded concurrent windows (6 in flight) with trimmed
+            // `fields` payloads to cut cellular/Wi-Fi radio active time by ~5x vs serial fetches.
             var candidates: [FilteredEmailMessage] = []
-            for ref in refs {
+            candidates.reserveCapacity(min(refs.count, maxCandidates))
+
+            for batchStart in stride(from: 0, to: refs.count, by: Self.concurrentMessageBatchSize) {
                 try Task.checkCancellation()
                 if candidates.count >= maxCandidates { break }
 
-                var msgComps = URLComponents(string: "\(Self.gmailAPIBase)/messages/\(ref.id)")
-                msgComps?.queryItems = [URLQueryItem(name: "format", value: "full")]
-                guard let msgURL = msgComps?.url else { continue }
+                let batchEnd = min(batchStart + Self.concurrentMessageBatchSize, refs.count)
+                let batch = Array(refs[batchStart..<batchEnd])
 
-                var msgReq = URLRequest(url: msgURL, timeoutInterval: 20)
-                msgReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                let batchResults = await withTaskGroup(of: (Int, FilteredEmailMessage?).self) { group in
+                    for (localIdx, ref) in batch.enumerated() {
+                        group.addTask {
+                            let parsed = await self.fetchAndFilterGmailMessage(
+                                messageId: ref.id,
+                                token: token,
+                                accountEmail: account.email
+                            )
+                            return (localIdx, parsed)
+                        }
+                    }
 
-                guard let (msgData, msgResp) = try? await session.data(for: msgReq),
-                      let msgHTTP = msgResp as? HTTPURLResponse,
-                      msgHTTP.statusCode == 200,
-                      let msg = try? JSONDecoder().decode(GmailMessageDTO.self, from: msgData) else {
-                    continue
+                    var ordered = Array<FilteredEmailMessage?>(repeating: nil, count: batch.count)
+                    for await (localIdx, msg) in group {
+                        ordered[localIdx] = msg
+                    }
+                    return ordered
                 }
 
-                let headers = msg.payload?.headers ?? []
-                let subject = headers.first(where: { $0.name.caseInsensitiveCompare("Subject") == .orderedSame })?.value.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let sender = headers.first(where: { $0.name.caseInsensitiveCompare("From") == .orderedSame })?.value.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-
-                let dateIso: String
-                if let millisStr = msg.internalDate, let millis = Double(millisStr) {
-                    dateIso = DetectedSubscription.formatISODate(Date(timeIntervalSince1970: millis / 1000.0))
-                } else {
-                    dateIso = DetectedSubscription.formatISODate(Date())
+                for candidate in batchResults.compactMap({ $0 }) {
+                    if candidates.count >= maxCandidates { break }
+                    candidates.append(candidate)
+                    onMatchedProgress(candidates.count)
                 }
-
-                let (rawBody, isHtml) = extractBodyFromPayload(msg.payload, fallbackSnippet: msg.snippet ?? "")
-                let plainForCheck = isHtml ? EmailPreFilter.stripHtmlToPlainText(rawBody) : rawBody
-
-                guard EmailPreFilter.isBillingCandidate(subject: subject, sender: sender, plainBody: plainForCheck) else {
-                    continue
-                }
-
-                let snippet = EmailPreFilter.prepareSnippet(rawBody: rawBody, isHtml: isHtml)
-                guard !snippet.isEmpty || !subject.isEmpty else { continue }
-
-                candidates.append(
-                    FilteredEmailMessage(
-                        messageId: msg.id,
-                        accountEmail: account.email,
-                        sender: sender,
-                        subject: subject,
-                        dateIso: dateIso,
-                        bodySnippet: snippet
-                    )
-                )
-                onMatchedProgress(candidates.count)
             }
 
             return .success(EmailPreFilter.deduplicateCandidates(candidates))
@@ -319,6 +306,61 @@ public nonisolated final class GmailOAuthScannerClient: Sendable {
         } catch {
             return .error(error.localizedDescription)
         }
+    }
+
+    private func fetchAndFilterGmailMessage(
+        messageId: String,
+        token: String,
+        accountEmail: String
+    ) async -> FilteredEmailMessage? {
+        guard !Task.isCancelled else { return nil }
+        var msgComps = URLComponents(string: "\(Self.gmailAPIBase)/messages/\(messageId)")
+        msgComps?.queryItems = [
+            URLQueryItem(name: "format", value: "full"),
+            URLQueryItem(name: "fields", value: Self.messageFetchFields)
+        ]
+        guard let msgURL = msgComps?.url else { return nil }
+
+        var msgReq = URLRequest(url: msgURL, timeoutInterval: 20)
+        msgReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        guard let (msgData, msgResp) = try? await session.data(for: msgReq),
+              let msgHTTP = msgResp as? HTTPURLResponse,
+              msgHTTP.statusCode == 200,
+              let msg = try? JSONDecoder().decode(GmailMessageDTO.self, from: msgData) else {
+            return nil
+        }
+
+        let headers = msg.payload?.headers ?? []
+        let subject = headers.first(where: { $0.name.caseInsensitiveCompare("Subject") == .orderedSame })?.value.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let sender = headers.first(where: { $0.name.caseInsensitiveCompare("From") == .orderedSame })?.value.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        let dateIso: String
+        if let millisStr = msg.internalDate, let millis = Double(millisStr) {
+            dateIso = DetectedSubscription.formatISODate(Date(timeIntervalSince1970: millis / 1000.0))
+        } else {
+            dateIso = DetectedSubscription.formatISODate(Date())
+        }
+
+        let (rawBody, isHtml) = extractBodyFromPayload(msg.payload, fallbackSnippet: msg.snippet ?? "")
+        let plainForCheck = isHtml ? EmailPreFilter.stripHtmlToPlainText(rawBody) : rawBody
+
+        guard EmailPreFilter.isBillingCandidate(subject: subject, sender: sender, plainBody: plainForCheck) else {
+            return nil
+        }
+
+        // Reuse already-stripped plain text instead of running HTML stripping a second time
+        let snippet = EmailPreFilter.prepareSnippet(fromPlainText: plainForCheck)
+        guard !snippet.isEmpty || !subject.isEmpty else { return nil }
+
+        return FilteredEmailMessage(
+            messageId: msg.id,
+            accountEmail: accountEmail,
+            sender: sender,
+            subject: subject,
+            dateIso: dateIso,
+            bodySnippet: snippet
+        )
     }
 
     // MARK: - Token Refresh & Payload Helpers

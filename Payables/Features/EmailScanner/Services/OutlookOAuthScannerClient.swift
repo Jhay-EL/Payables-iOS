@@ -214,6 +214,9 @@ public nonisolated final class OutlookOAuthScannerClient: Sendable {
 
         var request = URLRequest(url: url, timeoutInterval: 25)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        // Request compact plain-text bodies from Microsoft Graph to cut network payload
+        // size by ~5-10x and avoid client-side HTML regex stripping on large marketing emails.
+        request.setValue(#"outlook.body-content-type="text""#, forHTTPHeaderField: "Prefer")
 
         do {
             let (data, response) = try await session.data(for: request)
@@ -259,7 +262,8 @@ public nonisolated final class OutlookOAuthScannerClient: Sendable {
                     continue
                 }
 
-                let snippet = EmailPreFilter.prepareSnippet(rawBody: rawBody, isHtml: isHtml)
+                // Reuse already-stripped plain text instead of stripping HTML twice
+                let snippet = EmailPreFilter.prepareSnippet(fromPlainText: plainForCheck)
                 guard !snippet.isEmpty || !subject.isEmpty else { continue }
 
                 candidates.append(

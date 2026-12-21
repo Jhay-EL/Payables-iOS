@@ -28,6 +28,8 @@ enum EmailScanLaunchTarget: Hashable, Identifiable {
 struct EmailScanReviewView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appAppearance) private var appearance
 
     @Query(sort: \Payable.title) private var existingPayables: [Payable]
     @Query(sort: \Category.name) private var categories: [Category]
@@ -48,6 +50,8 @@ struct EmailScanReviewView: View {
     @State private var editingIndex: Int?
     @State private var isImporting = false
     @State private var importSummaryMessage: String?
+    @State private var selectionFeedbackTrigger = 0
+    @State private var importSuccessTrigger = 0
 
     private var selectedCount: Int {
         reviewItems.filter(\.isSelected).count
@@ -83,7 +87,10 @@ struct EmailScanReviewView: View {
         .navigationTitle("Email Scan Results")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         #endif
+        .sensoryFeedback(.selection, trigger: selectionFeedbackTrigger)
+        .sensoryFeedback(.success, trigger: importSuccessTrigger)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 if case .completed = progress {
@@ -136,16 +143,34 @@ struct EmailScanReviewView: View {
     // MARK: - Progress View
 
     private var scanProgressView: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 22) {
             Spacer()
 
             ZStack {
                 Circle()
-                    .fill(Color.purple.opacity(0.14))
-                    .frame(width: 88, height: 88)
+                    .fill(
+                        RadialGradient(
+                            colors: [Color.purple.opacity(0.24), Color.indigo.opacity(0.08), .clear],
+                            center: .center,
+                            startRadius: 8,
+                            endRadius: 60
+                        )
+                    )
+                    .frame(width: 112, height: 112)
+
+                Circle()
+                    .fill(Color.purple.opacity(colorScheme == .dark ? 0.22 : 0.14))
+                    .frame(width: 80, height: 80)
+
                 Image(systemName: "apple.intelligence")
-                    .font(.system(size: 38, weight: .semibold))
-                    .foregroundStyle(.purple.gradient)
+                    .font(.system(size: 36, weight: .semibold))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [.pink, .purple, .indigo],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
                     .symbolEffect(.pulse)
             }
 
@@ -158,26 +183,32 @@ struct EmailScanReviewView: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 28)
 
             if let fraction = progressFraction {
                 ProgressView(value: fraction)
+                    .tint(appearance.effectiveAccentColor)
                     .frame(maxWidth: 240)
             } else {
                 ProgressView()
+                    .tint(appearance.effectiveAccentColor)
             }
 
             Button(role: .cancel) {
                 dismiss()
             } label: {
                 Text("Cancel")
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 12)
             }
             .buttonStyle(.bordered)
-            .padding(.top, 8)
+            .buttonBorderShape(.capsule)
+            .padding(.top, 6)
 
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColorOrUIColor: .systemGroupedBackground))
     }
 
     private var progressHeadline: String {
@@ -255,195 +286,347 @@ struct EmailScanReviewView: View {
 
     // MARK: - Review List
 
+    private var importButtonTitle: String {
+        if isImporting {
+            return "Importing…"
+        }
+        guard selectedCount > 0 else {
+            return "Select Subscriptions to Import"
+        }
+        let selectedItems = reviewItems.filter(\.isSelected)
+        let newCount = selectedItems.filter { $0.status != .priceChanged }.count
+        let updateCount = selectedItems.filter { $0.status == .priceChanged }.count
+        if newCount > 0 && updateCount > 0 {
+            return "Import & Update (\(selectedCount))"
+        } else if updateCount > 0 {
+            return "Update \(updateCount) Price\(updateCount == 1 ? "" : "s")"
+        } else {
+            return "Import \(newCount) Subscription\(newCount == 1 ? "" : "s")"
+        }
+    }
+
     private func reviewResultsList(summary: EmailScanSummary) -> some View {
         List {
-            // Summary & Warnings
+            // 1. Apple Intelligence Summary & Metric Strip
             Section {
-                HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-                    NativeIconBadge(systemName: "apple.intelligence", tint: .purple)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Found \(reviewItems.count) subscription\(reviewItems.count == 1 ? "" : "s")")
-                            .font(.headline)
-                        Text("Analyzed \(summary.emailsAnalyzed) redacted billing email\(summary.emailsAnalyzed == 1 ? "" : "s") 100% on-device")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                        NativeIconBadge(
+                            systemName: "apple.intelligence",
+                            tint: .purple,
+                            size: NativeMetrics.featureRowIconSize,
+                            cornerRadius: NativeMetrics.featureRowIconCornerRadius,
+                            symbolSize: NativeMetrics.featureRowIconSymbolSize
+                        )
+
+                        VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
+                            Text("\(reviewItems.count) Subscription\(reviewItems.count == 1 ? "" : "s") Found")
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                            Text("Analyzed \(summary.emailsAnalyzed) redacted email\(summary.emailsAnalyzed == 1 ? "" : "s") on-device")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    // Compact semantic status breakdown pills
+                    HStack(spacing: 8) {
+                        if !newItemsIndices.isEmpty {
+                            statusMetricPill(
+                                count: newItemsIndices.count,
+                                label: "New",
+                                tint: appearance.effectiveAccentColor
+                            )
+                        }
+                        if !priceChangedIndices.isEmpty {
+                            statusMetricPill(
+                                count: priceChangedIndices.count,
+                                label: priceChangedIndices.count == 1 ? "Price Update" : "Price Updates",
+                                tint: .orange
+                            )
+                        }
+                        if !alreadyTrackedIndices.isEmpty {
+                            statusMetricPill(
+                                count: alreadyTrackedIndices.count,
+                                label: "Tracked",
+                                tint: .secondary
+                            )
+                        }
+                        Spacer(minLength: 0)
                     }
                 }
+                .padding(.vertical, 4)
 
                 if !summary.warnings.isEmpty {
                     ForEach(summary.warnings, id: \.self) { warning in
-                        HStack(alignment: .top, spacing: 8) {
+                        HStack(alignment: .top, spacing: 10) {
                             Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.subheadline)
                                 .foregroundStyle(.orange)
                             Text(warning)
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
+                        .padding(.vertical, 2)
                     }
                 }
             }
+            .nativeAdaptiveRowBackground()
 
-            // New Subscriptions
+            // 2. New Subscriptions
             if !newItemsIndices.isEmpty {
                 Section {
                     ForEach(newItemsIndices, id: \.self) { idx in
                         reviewedItemRow(index: idx)
                     }
                 } header: {
-                    HStack {
+                    HStack(alignment: .firstTextBaseline) {
                         Text("New Subscriptions (\(newItemsIndices.count))")
                         Spacer()
-                        Button(allNewSelected ? "Deselect New" : "Select All New") {
+                        Button(allNewSelected ? "Deselect All" : "Select All") {
                             let targetState = !allNewSelected
                             for idx in newItemsIndices {
                                 reviewItems[idx].isSelected = targetState
                             }
+                            selectionFeedbackTrigger += 1
                         }
-                        .font(.caption.weight(.semibold))
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(appearance.effectiveAccentColor)
+                        .textCase(nil)
                     }
+                } footer: {
+                    Text("Tap the checkmark to include or exclude, or tap any subscription to review and edit details before importing.")
                 }
+                .nativeAdaptiveRowBackground()
             }
 
-            // Price Changes Detected
+            // 3. Price Changes Detected
             if !priceChangedIndices.isEmpty {
-                Section("Price Changes Detected (\(priceChangedIndices.count))") {
+                Section {
                     ForEach(priceChangedIndices, id: \.self) { idx in
                         reviewedItemRow(index: idx)
                     }
+                } header: {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Price Updates (\(priceChangedIndices.count))")
+                        Spacer()
+                        Button(allPriceChangedSelected ? "Deselect All" : "Select All") {
+                            let targetState = !allPriceChangedSelected
+                            for idx in priceChangedIndices {
+                                reviewItems[idx].isSelected = targetState
+                            }
+                            selectionFeedbackTrigger += 1
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(appearance.effectiveAccentColor)
+                        .textCase(nil)
+                    }
                 }
+                .nativeAdaptiveRowBackground()
             }
 
-            // Already Tracked
+            // 4. Already Tracked
             if !alreadyTrackedIndices.isEmpty {
                 Section("Already Tracked (\(alreadyTrackedIndices.count))") {
                     ForEach(alreadyTrackedIndices, id: \.self) { idx in
                         reviewedItemRow(index: idx)
                     }
                 }
+                .nativeAdaptiveRowBackground()
             }
         }
         .nativeGroupedListStyle()
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 0) {
-                Divider()
-                HStack(spacing: 12) {
-                    Button {
-                        Task { await performImport() }
-                    } label: {
-                        HStack {
-                            if isImporting {
-                                ProgressView().controlSize(.small)
-                            }
-                            Text(isImporting ? "Importing…" : "Import Selected (\(selectedCount))")
-                                .fontWeight(.semibold)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 8) {
+                Button {
+                    Task { await performImport() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if isImporting {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        } else if selectedCount > 0 {
+                            Image(systemName: "square.and.arrow.down.fill")
+                                .font(.subheadline.weight(.semibold))
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
+                        Text(importButtonTitle)
+                            .font(.body.weight(.semibold))
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(selectedCount == 0 || isImporting)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
                 }
-                .padding()
-                .background(.ultraThinMaterial)
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
+                .tint(appearance.effectiveAccentColor)
+                .disabled(selectedCount == 0 || isImporting)
+                .shadow(
+                    color: appearance.effectiveAccentColor.opacity(selectedCount > 0 ? (colorScheme == .dark ? 0.30 : 0.22) : 0),
+                    radius: 12,
+                    y: 4
+                )
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
+            .background {
+                LinearGradient(
+                    colors: [
+                        Color(nsColorOrUIColor: .systemGroupedBackground).opacity(0.0),
+                        Color(nsColorOrUIColor: .systemGroupedBackground).opacity(0.92),
+                        Color(nsColorOrUIColor: .systemGroupedBackground)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .ignoresSafeArea(edges: .bottom)
             }
         }
+    }
+
+    private func statusMetricPill(count: Int, label: String, tint: Color) -> some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(tint)
+                .frame(width: 6, height: 6)
+            Text("\(count) \(label)")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.primary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(tint.opacity(colorScheme == .dark ? 0.16 : 0.10))
+        .clipShape(Capsule())
     }
 
     private var allNewSelected: Bool {
         !newItemsIndices.isEmpty && newItemsIndices.allSatisfy { reviewItems[$0].isSelected }
     }
 
+    private var allPriceChangedSelected: Bool {
+        !priceChangedIndices.isEmpty && priceChangedIndices.allSatisfy { reviewItems[$0].isSelected }
+    }
+
     @ViewBuilder
     private func reviewedItemRow(index: Int) -> some View {
         let item = reviewItems[index]
         let detected = item.detected
+        let isMutedTracked = item.status == .alreadyTracked && !item.isSelected
 
-        HStack(alignment: .top, spacing: 12) {
+        let cleanedPlan = detected.planDetails.trimmingCharacters(in: .whitespacesAndNewlines)
+        let showPlan = !cleanedPlan.isEmpty &&
+            cleanedPlan.caseInsensitiveCompare(detected.title.trimmingCharacters(in: .whitespacesAndNewlines)) != .orderedSame
+
+        let metadataParts: [String] = {
+            var parts: [String] = [detected.isRecurring ? detected.billingCycle.displayName : "One-time"]
+            if showPlan {
+                parts.append(cleanedPlan)
+            }
+            if detected.receiptCount > 1 {
+                parts.append("\(detected.receiptCount) receipts")
+            }
+            return parts
+        }()
+
+        HStack(alignment: .center, spacing: NativeMetrics.iconToLabelSpacing) {
+            // Leading multi-select circle with generous Apple HIG touch target
             Button {
                 reviewItems[index].isSelected.toggle()
+                selectionFeedbackTrigger += 1
             } label: {
                 Image(systemName: item.isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
-                    .foregroundStyle(item.isSelected ? Color.accentColor : Color.secondary)
+                    .font(.system(size: 22, weight: .regular))
+                    .foregroundStyle(item.isSelected ? appearance.effectiveAccentColor : Color.secondary.opacity(0.55))
+                    .frame(width: 28, height: 36)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.top, 2)
+            .accessibilityLabel(item.isSelected ? "Deselect \(detected.title)" : "Select \(detected.title)")
 
+            // Brand Logo Badge
             NativePayableIconBadge(
                 iconName: detected.iconName,
                 customIconFileName: detected.customIconFileName,
                 tint: Color(hex: detected.brandColorHex),
-                size: 38,
-                cornerRadius: 9
+                size: NativeMetrics.payableRowIconSize,
+                cornerRadius: NativeMetrics.payableRowIconCornerRadius
             )
+            .opacity(isMutedTracked ? 0.65 : 1.0)
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(detected.title)
-                        .font(.body.weight(.semibold))
-                        .lineLimit(1)
+            // Main Row Body — Tap anywhere to inspect & edit (no noisy Edit pill!)
+            Button {
+                editingIndex = index
+            } label: {
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(detected.title)
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(isMutedTracked ? .secondary : .primary)
+                                .lineLimit(1)
 
-                    Spacer(minLength: 6)
+                            Spacer(minLength: 4)
 
-                    Text(detected.formattedAmount)
-                        .appAmountFont(.body, weight: .semibold)
-                }
+                            Text(detected.formattedAmount)
+                                .appAmountFont(.body, weight: .semibold)
+                                .foregroundStyle(isMutedTracked ? .secondary : .primary)
+                                .layoutPriority(1)
+                        }
 
-                HStack(spacing: 6) {
-                    Text(detected.isRecurring ? detected.billingCycle.displayName : "One-time")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    if !detected.planDetails.isEmpty {
-                        Text("· \(detected.planDetails)")
-                            .font(.caption)
+                        Text(metadataParts.joined(separator: " · "))
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+
+                        if item.status == .priceChanged,
+                           let oldAmount = item.matchedPayableAmount,
+                           let oldCurrency = item.matchedPayableCurrency {
+                            let oldFormatted = CurrencyConverter.format(amount: oldAmount, currencyCode: oldCurrency)
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.up.right.circle.fill")
+                                    .font(.caption2)
+                                Text("\(oldFormatted) → \(detected.formattedAmount)")
+                                    .font(.caption2.weight(.semibold))
+                                    .monospacedDigit()
+                            }
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.orange.opacity(colorScheme == .dark ? 0.18 : 0.12))
+                            .clipShape(Capsule())
+                            .padding(.top, 1)
+                        } else if item.status == .alreadyTracked, let existingTitle = item.matchedPayableTitle {
+                            Text("Already tracked as \(existingTitle)")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        } else if !detected.sourceSubject.isEmpty {
+                            Text(detected.sourceSubject)
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
                     }
 
-                    if detected.receiptCount > 1 {
-                        Text("· \(detected.receiptCount) receipts")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                if item.status == .priceChanged,
-                   let oldAmount = item.matchedPayableAmount,
-                   let oldCurrency = item.matchedPayableCurrency {
-                    let oldFormatted = CurrencyConverter.format(amount: oldAmount, currencyCode: oldCurrency)
-                    Text("Price update: \(oldFormatted) → \(detected.formattedAmount)")
+                    Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.orange)
-                } else if item.status == .alreadyTracked, let existingTitle = item.matchedPayableTitle {
-                    Text("Matches existing \"\(existingTitle)\"")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.tertiary)
                 }
-
-                HStack(spacing: 8) {
-                    if !detected.sourceSubject.isEmpty {
-                        Text(detected.sourceSubject)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                    }
-
-                    Spacer()
-
-                    Button {
-                        editingIndex = index
-                    } label: {
-                        Label("Edit", systemImage: "pencil")
-                            .font(.caption.weight(.medium))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                }
-                .padding(.top, 2)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .nativeSeparatorAlignedToText()
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 3)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button {
+                editingIndex = index
+            } label: {
+                Label("Edit", systemImage: "pencil")
+            }
+            .tint(.indigo)
+        }
     }
 
     // MARK: - Pipeline Execution
@@ -571,9 +754,9 @@ struct EmailScanReviewView: View {
                 existingPayables: existingPayables
             )
 
-            // Optional Brandfetch logo & color enrichment
+            // Brand logo & color enrichment (offline theSVG catalog first, Brandfetch fallback if configured)
             let enriched: [ReviewedSubscriptionItem]
-            if !classified.isEmpty && BrandfetchKeyStore.isConfigured {
+            if !classified.isEmpty {
                 progress = .enriching(completed: 0, total: classified.count)
                 enriched = await scannerService.enrichWithBrandAssets(items: classified) { done, total in
                     progress = .enriching(completed: done, total: total)
@@ -617,24 +800,16 @@ struct EmailScanReviewView: View {
             if item.status == .priceChanged,
                let matchedID = item.matchedPayableID,
                let existing = existingPayables.first(where: { $0.id == matchedID }) {
-                var history = existing.priceHistory
-                if history.isEmpty {
-                    history.append(
-                        PayablePriceHistoryEntry(
-                            effectiveDate: existing.startDate,
-                            amount: existing.amount,
-                            currencyCode: existing.currencyCode
-                        )
-                    )
-                }
-                history.append(
-                    PayablePriceHistoryEntry(
-                        effectiveDate: billingDate,
-                        amount: detected.amount,
-                        currencyCode: detected.currencyCode
-                    )
+                let updatedHistory = Payable.applyPriceChange(
+                    existingStartDate: existing.startDate,
+                    existingAmount: existing.amount,
+                    existingCurrencyCode: existing.currencyCode,
+                    existingPriceHistory: existing.priceHistory,
+                    newAmount: detected.amount,
+                    newCurrencyCode: detected.currencyCode,
+                    effectiveDate: billingDate
                 )
-                existing.priceHistory = history
+                existing.priceHistory = updatedHistory
                 existing.amount = detected.amount
                 existing.currencyCode = detected.currencyCode
                 existing.updatedAt = Date()
@@ -703,6 +878,9 @@ struct EmailScanReviewView: View {
 
         try? modelContext.save()
         WidgetSyncCoordinator.shared.syncNow(modelContext: modelContext)
+        if insertedCount > 0 || updatedCount > 0 {
+            importSuccessTrigger += 1
+        }
 
         switch (insertedCount, updatedCount) {
         case (let ins, let upd) where ins > 0 && upd > 0:

@@ -185,12 +185,16 @@ struct EmailScannerSettingsView: View {
 
             // MARK: - 4. Scan Range
             Section {
-                Picker("Scan Range", selection: $accountStore.scanWindowMonths) {
-                    Text("3 Months").tag(3)
-                    Text("6 Months").tag(6)
-                    Text("12 Months").tag(12)
-                }
-                .pickerStyle(.segmented)
+                NativeSegmentedControl(
+                    "Scan Range",
+                    selection: $accountStore.scanWindowMonths,
+                    options: [
+                        NativeSegmentedOption(value: 3, title: "3 Months"),
+                        NativeSegmentedOption(value: 6, title: "6 Months"),
+                        NativeSegmentedOption(value: 12, title: "12 Months"),
+                    ]
+                )
+                .padding(.vertical, 2)
             } header: {
                 Text("Scan Range")
             } footer: {

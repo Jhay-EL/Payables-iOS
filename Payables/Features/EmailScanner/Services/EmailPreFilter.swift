@@ -120,6 +120,35 @@ public nonisolated enum EmailPreFilter {
         options: []
     )
 
+    private static let rfc2047Regex = try! NSRegularExpression(
+        pattern: #"=\?([^?]+)\?([BbQq])\?([^?]+)\?="#,
+        options: []
+    )
+
+    private static let mimeBoundaryRegex = try! NSRegularExpression(
+        pattern: #"boundary\s*=\s*"?([^";\s]+)"?"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let rfc2822DateLock = NSLock()
+    private static let rfc2822DateFormatters: [DateFormatter] = {
+        let formats = [
+            "EEE, d MMM yyyy HH:mm:ss Z",
+            "EEE, dd MMM yyyy HH:mm:ss Z",
+            "d MMM yyyy HH:mm:ss Z",
+            "EEE, d MMM yyyy HH:mm Z",
+            "EEE, d MMM yyyy HH:mm:ss zzz",
+            "yyyy-MM-dd'T'HH:mm:ssZ",
+            "yyyy-MM-dd"
+        ]
+        return formats.map { fmt in
+            let df = DateFormatter()
+            df.locale = Locale(identifier: "en_US_POSIX")
+            df.dateFormat = fmt
+            return df
+        }
+    }()
+
     // MARK: - Candidate Classification
 
     /// Returns true if the email looks like a billing/subscription receipt or invoice.
@@ -199,11 +228,47 @@ public nonisolated enum EmailPreFilter {
             plain = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
-        let redacted = redactPii(plain)
+        return prepareSnippet(fromPlainText: plain, maxLength: maxLength)
+    }
+
+    /// Redacts PII and truncates an already-normalized plain-text email body without
+    /// re-running HTML stripping (avoids double-processing HTML emails during inbox scans).
+    public static func prepareSnippet(
+        fromPlainText plainText: String,
+        maxLength: Int = maxSnippetLength
+    ) -> String {
+        var cleaned = replacing(urlRegex, in: plainText, with: "[link]")
+        cleaned = replacing(multiWhitespaceRegex, in: cleaned, with: " ")
+        cleaned = replacing(multiNewlineRegex, in: cleaned, with: "\n\n")
+        let normalized = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let redacted = redactPii(normalized)
         if redacted.count <= maxLength {
             return redacted
         }
         return String(redacted.prefix(maxLength)).trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+    }
+
+    /// Scores how strongly a pre-filtered email resembles a recurring bill or receipt so
+    /// on-device AI extraction can prioritize high-confidence receipts first.
+    public static func billingSignalScore(for email: FilteredEmailMessage) -> Int {
+        let lowerSubject = email.subject.lowercased()
+        let lowerSender = email.sender.lowercased()
+        let lowerBody = email.bodySnippet.lowercased()
+
+        var score = 0
+        if hasMatch(currencyOrAmountRegex, in: email.subject) { score += 4 }
+        if hasMatch(currencyOrAmountRegex, in: email.bodySnippet) { score += 3 }
+
+        let strongTerms = ["receipt", "invoice", "subscription", "renewal", "renewed", "auto-renew", "charged", "billing", "payment confirmation", "fattura", "ricevuta", "abbonamento"]
+        for term in strongTerms {
+            if lowerSubject.contains(term) { score += 3 }
+            else if lowerBody.contains(term) { score += 1 }
+        }
+        if lowerSender.contains("billing") || lowerSender.contains("receipt") || lowerSender.contains("invoice") || lowerSender.contains("payments") {
+            score += 2
+        }
+        return score
     }
 
     /// Deduplicates near-identical emails (same sender domain + normalized subject + same date).
@@ -298,13 +363,9 @@ public nonisolated enum EmailPreFilter {
     /// Decodes RFC 2047 encoded-word header sequences (`=?UTF-8?B?...?=` and `=?UTF-8?Q?...?=`).
     public static func decodeRFC2047(_ input: String) -> String {
         guard input.contains("=?") else { return input }
-        let pattern = #"=\?([^?]+)\?([BbQq])\?([^?]+)\?="#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
-            return input
-        }
 
         let ns = input as NSString
-        let matches = regex.matches(in: input, options: [], range: NSRange(location: 0, length: ns.length))
+        let matches = rfc2047Regex.matches(in: input, options: [], range: NSRange(location: 0, length: ns.length))
         guard !matches.isEmpty else { return input }
 
         var output = ""
@@ -437,20 +498,9 @@ public nonisolated enum EmailPreFilter {
             value = String(value[..<parenStart]).trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
-        let formats = [
-            "EEE, d MMM yyyy HH:mm:ss Z",
-            "EEE, dd MMM yyyy HH:mm:ss Z",
-            "d MMM yyyy HH:mm:ss Z",
-            "EEE, d MMM yyyy HH:mm Z",
-            "EEE, d MMM yyyy HH:mm:ss zzz",
-            "yyyy-MM-dd'T'HH:mm:ssZ",
-            "yyyy-MM-dd"
-        ]
-
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        for fmt in formats {
-            formatter.dateFormat = fmt
+        rfc2822DateLock.lock()
+        defer { rfc2822DateLock.unlock() }
+        for formatter in rfc2822DateFormatters {
             if let date = formatter.date(from: value) {
                 return DetectedSubscription.formatISODate(date)
             }
@@ -495,12 +545,8 @@ public nonisolated enum EmailPreFilter {
     }
 
     private static func extractBoundary(from contentType: String) -> String? {
-        let pattern = #"boundary\s*=\s*"?([^";\s]+)"?"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-            return nil
-        }
         let ns = contentType as NSString
-        guard let match = regex.firstMatch(in: contentType, options: [], range: NSRange(location: 0, length: ns.length)),
+        guard let match = mimeBoundaryRegex.firstMatch(in: contentType, options: [], range: NSRange(location: 0, length: ns.length)),
               match.numberOfRanges > 1 else {
             return nil
         }

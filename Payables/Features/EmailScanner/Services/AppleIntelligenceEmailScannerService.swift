@@ -188,8 +188,68 @@ public final class AppleIntelligenceEmailScannerService {
     public static let shared = AppleIntelligenceEmailScannerService()
 
     public static let maxPromptSnippetCharacters = 900
+    public static let defaultMaxLLMInferencesPerScan = 50
+    public static let lowPowerMaxLLMInferencesPerScan = 25
+    private static let nonBillingCacheKey = "payables_ai_scanned_non_billing_ids_v1"
+    private static let nonBillingCacheTTL: TimeInterval = 30 * 24 * 3600
+    private static let maxNonBillingCacheEntries = 500
+    private static let maxConcurrentBrandfetchRequests = 4
 
     private init() {}
+
+    /// Clears the persisted non-billing message ID cache so all messages are re-analyzed on next scan.
+    public func clearScannedCache(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: Self.nonBillingCacheKey)
+    }
+
+    static func loadNonBillingCache(
+        now: Date = Date(),
+        defaults: UserDefaults = .standard
+    ) -> [String: TimeInterval] {
+        guard let data = defaults.data(forKey: nonBillingCacheKey),
+              let decoded = try? JSONDecoder().decode([String: TimeInterval].self, from: data) else {
+            return [:]
+        }
+        let cutoff = now.timeIntervalSince1970 - nonBillingCacheTTL
+        return decoded.filter { $0.value >= cutoff }
+    }
+
+    static func saveNonBillingCache(
+        _ cache: [String: TimeInterval],
+        now: Date = Date(),
+        defaults: UserDefaults = .standard
+    ) {
+        let cutoff = now.timeIntervalSince1970 - nonBillingCacheTTL
+        var pruned = cache.filter { $0.value >= cutoff }
+        if pruned.count > maxNonBillingCacheEntries {
+            let newest = pruned.sorted { $0.value > $1.value }.prefix(maxNonBillingCacheEntries)
+            pruned = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })
+        }
+        if let data = try? JSONEncoder().encode(pruned) {
+            defaults.set(data, forKey: nonBillingCacheKey)
+        }
+    }
+
+    /// Selects and prioritizes emails for on-device LLM inference: skips previously confirmed
+    /// non-billing message IDs, ranks highest-signal receipts first, and applies a battery-safe cap.
+    public static func selectCandidatesForInference(
+        emails: [FilteredEmailMessage],
+        nonBillingCache: [String: TimeInterval],
+        maxInferences: Int
+    ) -> [FilteredEmailMessage] {
+        let unseen = emails.filter { nonBillingCache[$0.messageId] == nil }
+        guard unseen.count > maxInferences else { return unseen }
+        let scored = unseen.enumerated().map { (idx, email) in
+            (email: email, score: EmailPreFilter.billingSignalScore(for: email), originalIndex: idx)
+        }
+        return scored
+            .sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                return lhs.originalIndex < rhs.originalIndex
+            }
+            .prefix(maxInferences)
+            .map(\.email)
+    }
 
     /// Inspects live on-device Apple Intelligence (`SystemLanguageModel.default`) availability.
     public var availabilityStatus: AppleIntelligenceAvailabilityStatus {
@@ -247,11 +307,42 @@ public final class AppleIntelligenceEmailScannerService {
                 ? "Apple Pay, PayPal, Credit Card, Debit Card, Bank Transfer"
                 : Array(existingPaymentMethods.prefix(12)).joined(separator: ", ")
 
-            var collected: [DetectedSubscription] = []
+            let isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            let inferenceLimit = isLowPower
+                ? Self.lowPowerMaxLLMInferencesPerScan
+                : Self.defaultMaxLLMInferencesPerScan
 
-            for (index, email) in emails.enumerated() {
+            var nonBillingCache = Self.loadNonBillingCache()
+            var nonBillingCacheDirty = false
+            let prioritizedEmails = Self.selectCandidatesForInference(
+                emails: emails,
+                nonBillingCache: nonBillingCache,
+                maxInferences: inferenceLimit
+            )
+            guard !prioritizedEmails.isEmpty else { return [] }
+
+            var collected: [DetectedSubscription] = []
+            let scanTimestamp = Date().timeIntervalSince1970
+
+            defer {
+                if nonBillingCacheDirty {
+                    Self.saveNonBillingCache(nonBillingCache)
+                }
+            }
+
+            for (index, email) in prioritizedEmails.enumerated() {
                 try Task.checkCancellation()
-                onEmailProgress(index + 1, emails.count)
+
+                // Thermal protection: stop cleanly on critical thermal pressure and pace gently on serious heat
+                let thermalState = ProcessInfo.processInfo.thermalState
+                if thermalState == .critical {
+                    break
+                } else if thermalState == .serious && index > 0 {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    try Task.checkCancellation()
+                }
+
+                onEmailProgress(index + 1, prioritizedEmails.count)
 
                 let prompt = Self.buildSingleEmailPrompt(
                     email: email,
@@ -272,8 +363,13 @@ public final class AppleIntelligenceEmailScannerService {
                     let response = try await session.respond(to: prompt, generating: GeneratedEmailScanResult.self)
                     let result = response.content
 
-                    guard result.isBillingEmail else { continue }
+                    guard result.isBillingEmail else {
+                        nonBillingCache[email.messageId] = scanTimestamp
+                        nonBillingCacheDirty = true
+                        continue
+                    }
 
+                    var extractedAnyForEmail = false
                     for rawItem in result.subscriptions {
                         let bridge = RawExtractedSubscription(
                             title: rawItem.title,
@@ -298,7 +394,13 @@ public final class AppleIntelligenceEmailScannerService {
                             defaultCurrency: defaultCurrency
                         ) {
                             collected.append(normalized)
+                            extractedAnyForEmail = true
                         }
+                    }
+
+                    if !extractedAnyForEmail {
+                        nonBillingCache[email.messageId] = scanTimestamp
+                        nonBillingCacheDirty = true
                     }
                 } catch is CancellationError {
                     throw CancellationError()
@@ -315,64 +417,217 @@ public final class AppleIntelligenceEmailScannerService {
         throw EmailScannerError.appleIntelligenceUnavailable(.deviceNotEligible)
     }
 
-    // MARK: - Optional Brandfetch Logo & Color Enrichment
+    // MARK: - Brand Logo & Color Enrichment (theSVG Offline First -> Brandfetch Fallback)
 
-    /// Enriches reviewed items with official Brandfetch logos & brand colors when a Brandfetch API key is configured.
+    /// Enriches reviewed items with official brand logos & colors:
+    /// 1. Searches the bundled offline theSVG catalog first (zero API key, instant, offline).
+    /// 2. Falls back to Brandfetch Brand API for unmatched brands when a Brandfetch key is configured.
     public func enrichWithBrandAssets(
         items: [ReviewedSubscriptionItem],
         onProgress: @escaping @MainActor (Int, Int) -> Void = { _, _ in }
     ) async -> [ReviewedSubscriptionItem] {
-        guard !items.isEmpty, BrandfetchKeyStore.isConfigured else {
+        guard !items.isEmpty else {
             return items
         }
 
+        // Release offscreen WKWebView helper processes immediately once enrichment finishes
+        defer { SVGRasterizer.shared.releaseIdleRenderers() }
+
+        let brandfetchEnabled = BrandfetchKeyStore.isConfigured
         var enriched = items
+        var completedCount = 0
+
+        struct OfflineAssetResult {
+            let fileName: String
+            let host: String?
+            let hex: String?
+        }
+
+        var offlineSlugCache: [String: OfflineAssetResult] = [:]
+        var unmatchedForBrandfetch: [(index: Int, query: String, title: String)] = []
+
+        // Phase 1: Offline theSVG Brand Catalog (O(1) lookup + per-slug deduplication)
         for idx in enriched.indices {
             if Task.isCancelled { break }
             let item = enriched[idx]
-            let query = item.detected.website.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? item.detected.title
-                : item.detected.website
+            var didMatchOffline = false
 
-            let outcome = await BrandfetchService.searchBrands(query: query)
-            if case .success(let results) = outcome, let brand = results.first {
-                var updated = item
-                if !brand.domain.isEmpty, updated.detected.website.isEmpty {
-                    updated.detected.website = brand.domain
-                }
+            if let svgBrand = TheSVGCatalogService.shared.findBestMatch(
+                title: item.detected.title,
+                website: item.detected.website
+            ) {
+                let variant = svgBrand.primaryVariant
+                let slugKey = "\(svgBrand.slug)/\(variant)"
 
-                let colorHexes = brand.colors
-                    .map(\.hex)
-                    .filter { Self.isValidHexColor($0) }
-                if !colorHexes.isEmpty {
-                    updated.detected.brandColorsCSV = colorHexes.joined(separator: ",")
-                    if let accent = brand.colors.first(where: { $0.type.lowercased() == "accent" || $0.type.lowercased() == "vibrant" })?.hex,
-                       Self.isValidHexColor(accent) {
-                        updated.detected.brandColorHex = accent
-                    } else if let firstHex = colorHexes.first {
-                        updated.detected.brandColorHex = firstHex
+                if let cached = offlineSlugCache[slugKey] {
+                    var updated = item
+                    updated.detected.customIconFileName = cached.fileName
+                    if let host = cached.host, updated.detected.website.isEmpty {
+                        updated.detected.website = host
                     }
-                }
+                    if let hex = cached.hex {
+                        updated.detected.brandColorHex = hex
+                        updated.detected.brandColorsCSV = hex
+                    }
+                    enriched[idx] = updated
+                    didMatchOffline = true
+                } else if let svgString = TheSVGCatalogService.shared.loadSVGString(
+                    slug: svgBrand.slug,
+                    variant: variant
+                ) {
+                    let monoColor = variant.lowercased() == "mono"
+                        ? (svgBrand.normalizedHexColor ?? "#111111")
+                        : nil
+                    if let pngData = await SVGRasterizer.shared.renderPNGData(
+                        svgString: svgString,
+                        cacheKey: "thesvg_\(svgBrand.slug)_\(variant)",
+                        pixelSize: 512,
+                        currentColorHex: monoColor
+                    ),
+                       let savedFileName = CustomIconsStore.shared.saveImageData(
+                           pngData,
+                           name: svgBrand.title,
+                           brandColorHexes: svgBrand.brandColorHexes
+                       ) {
+                        let validHex = svgBrand.normalizedHexColor.flatMap { Self.isValidHexColor($0) ? $0 : nil }
+                        offlineSlugCache[slugKey] = OfflineAssetResult(
+                            fileName: savedFileName,
+                            host: svgBrand.domainHost,
+                            hex: validHex
+                        )
 
-                // Prefer square icon or symbol logo in raster format
-                let preferredLogo = brand.logos.first(where: { $0.type.lowercased() == "icon" })
-                    ?? brand.logos.first(where: { $0.type.lowercased() == "symbol" })
-                    ?? brand.logos.first
-                if let logoSrc = preferredLogo?.formats.first(where: \.isNativelyRenderable)?.src
-                    ?? preferredLogo?.formats.first?.src {
-                    if let savedFileName = await BrandfetchService.downloadAndCacheLogo(
-                        from: logoSrc,
-                        brandName: updated.detected.title,
-                        brandColorHexes: colorHexes
-                    ) {
+                        var updated = item
                         updated.detected.customIconFileName = savedFileName
+                        if let host = svgBrand.domainHost, updated.detected.website.isEmpty {
+                            updated.detected.website = host
+                        }
+                        if let hex = validHex {
+                            updated.detected.brandColorHex = hex
+                            updated.detected.brandColorsCSV = hex
+                        }
+                        enriched[idx] = updated
+                        didMatchOffline = true
                     }
                 }
-                enriched[idx] = updated
             }
 
-            onProgress(idx + 1, enriched.count)
+            if didMatchOffline || !brandfetchEnabled {
+                completedCount += 1
+                onProgress(completedCount, enriched.count)
+            } else {
+                let query = item.detected.website.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? item.detected.title
+                    : item.detected.website
+                unmatchedForBrandfetch.append((idx, query, item.detected.title))
+            }
         }
+
+        // Phase 2: Bounded concurrent Brandfetch fallback (deduplicated by query, max 4 in flight)
+        if brandfetchEnabled && !unmatchedForBrandfetch.isEmpty && !Task.isCancelled {
+            struct BrandfetchResolvedAsset: Sendable {
+                let domain: String
+                let colorHexes: [String]
+                let primaryHex: String?
+                let savedFileName: String?
+            }
+
+            // Deduplicate unique normalized queries so repeated merchants hit Brandfetch only once
+            var uniqueQueries: [(key: String, query: String, title: String)] = []
+            var seenQueryKeys = Set<String>()
+            for entry in unmatchedForBrandfetch {
+                let key = entry.query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if seenQueryKeys.insert(key).inserted {
+                    uniqueQueries.append((key, entry.query, entry.title))
+                }
+            }
+
+            var resolvedByQueryKey: [String: BrandfetchResolvedAsset] = [:]
+
+            for batchStart in stride(from: 0, to: uniqueQueries.count, by: Self.maxConcurrentBrandfetchRequests) {
+                if Task.isCancelled { break }
+                let batchEnd = min(batchStart + Self.maxConcurrentBrandfetchRequests, uniqueQueries.count)
+                let batch = Array(uniqueQueries[batchStart..<batchEnd])
+
+                let batchResults = await withTaskGroup(of: (String, BrandfetchResolvedAsset?).self) { group in
+                    for spec in batch {
+                        group.addTask {
+                            let outcome = await BrandfetchService.searchBrands(query: spec.query)
+                            guard case .success(let results) = outcome, let brand = results.first else {
+                                return (spec.key, nil)
+                            }
+                            let colorHexes = brand.colors
+                                .map(\.hex)
+                                .filter { Self.isValidHexColor($0) }
+                            var primaryHex: String? = nil
+                            if let accent = brand.colors.first(where: { $0.type.lowercased() == "accent" || $0.type.lowercased() == "vibrant" })?.hex,
+                               Self.isValidHexColor(accent) {
+                                primaryHex = accent
+                            } else if let firstHex = colorHexes.first {
+                                primaryHex = firstHex
+                            }
+
+                            let preferredLogo = brand.logos.first(where: { $0.type.lowercased() == "icon" })
+                                ?? brand.logos.first(where: { $0.type.lowercased() == "symbol" })
+                                ?? brand.logos.first
+                            var savedFileName: String? = nil
+                            if let logoSrc = preferredLogo?.formats.first(where: \.isNativelyRenderable)?.src
+                                ?? preferredLogo?.formats.first?.src {
+                                savedFileName = await BrandfetchService.downloadAndCacheLogo(
+                                    from: logoSrc,
+                                    brandName: spec.title,
+                                    brandColorHexes: colorHexes
+                                )
+                            }
+
+                            return (
+                                spec.key,
+                                BrandfetchResolvedAsset(
+                                    domain: brand.domain,
+                                    colorHexes: colorHexes,
+                                    primaryHex: primaryHex,
+                                    savedFileName: savedFileName
+                                )
+                            )
+                        }
+                    }
+
+                    var collected: [(String, BrandfetchResolvedAsset?)] = []
+                    for await pair in group {
+                        collected.append(pair)
+                    }
+                    return collected
+                }
+
+                for (key, asset) in batchResults {
+                    if let asset {
+                        resolvedByQueryKey[key] = asset
+                    }
+                }
+            }
+
+            for entry in unmatchedForBrandfetch {
+                let key = entry.query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if let asset = resolvedByQueryKey[key] {
+                    var updated = enriched[entry.index]
+                    if !asset.domain.isEmpty, updated.detected.website.isEmpty {
+                        updated.detected.website = asset.domain
+                    }
+                    if !asset.colorHexes.isEmpty {
+                        updated.detected.brandColorsCSV = asset.colorHexes.joined(separator: ",")
+                    }
+                    if let primaryHex = asset.primaryHex {
+                        updated.detected.brandColorHex = primaryHex
+                    }
+                    if let savedFileName = asset.savedFileName {
+                        updated.detected.customIconFileName = savedFileName
+                    }
+                    enriched[entry.index] = updated
+                }
+                completedCount += 1
+                onProgress(completedCount, enriched.count)
+            }
+        }
+
         return enriched
     }
 

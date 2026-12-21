@@ -33,6 +33,16 @@ public nonisolated final class ImapEmailScannerClient: Sendable {
 
     public static let defaultMaxCandidates = 100
     private static let maxRawMessageBytes = 128 * 1024 // Cap body download at 128 KB per email
+    private static let headerBatchSize = 25
+    private static let headerFieldsSection = "HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID CONTENT-TYPE CONTENT-TRANSFER-ENCODING)"
+
+    private static let imapDateLock = NSLock()
+    private static let imapSearchDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "dd-MMM-yyyy"
+        return formatter
+    }()
 
     private static let serverSearchSubjectTerms: [String] = [
         "subscription",
@@ -133,70 +143,90 @@ public nonisolated final class ImapEmailScannerClient: Sendable {
             let orderedUIDs = Array(uids.reversed().prefix(250))
             var candidates: [FilteredEmailMessage] = []
 
-            for uid in orderedUIDs {
+            // Batch header pre-fetching (25 UIDs per round trip) instead of up to 250 serial
+            // IMAP commands, dramatically reducing TLS socket & cellular modem active time.
+            for batchStart in stride(from: 0, to: orderedUIDs.count, by: Self.headerBatchSize) {
                 try Task.checkCancellation()
                 if candidates.count >= maxCandidates { break }
 
-                // Step 1: Peek headers only (fast & keeps message unread)
-                guard let headerRaw = try? await session.fetchBodyPeek(uid: uid, section: "HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID CONTENT-TYPE CONTENT-TRANSFER-ENCODING)") else {
-                    continue
-                }
+                let batchEnd = min(batchStart + Self.headerBatchSize, orderedUIDs.count)
+                let batchUIDs = Array(orderedUIDs[batchStart..<batchEnd])
+                let batchedHeaders = (try? await session.fetchHeaderBatch(
+                    uids: batchUIDs,
+                    section: Self.headerFieldsSection
+                )) ?? [:]
 
-                let normalizedHeader = headerRaw
-                    .replacingOccurrences(of: "\r\n", with: "\n")
-                    .replacingOccurrences(of: "\r", with: "\n")
-                let (headers, _) = EmailPreFilter.splitHeadersAndBody(normalizedHeader + "\n\n")
+                for uid in batchUIDs {
+                    try Task.checkCancellation()
+                    if candidates.count >= maxCandidates { break }
 
-                let subject = EmailPreFilter.decodeRFC2047(headers["subject"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                let sender = EmailPreFilter.decodeRFC2047(headers["from"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                let dateIso = EmailPreFilter.parseRFC2822DateISO(headers["date"]) ?? DetectedSubscription.formatISODate(Date())
+                    // Step 1: Use batched header or fall back cleanly to single-UID peek if omitted by server
+                    let headerRaw: String
+                    if let cachedHeader = batchedHeaders[uid] {
+                        headerRaw = cachedHeader
+                    } else if let fallbackHeader = try? await session.fetchBodyPeek(uid: uid, section: Self.headerFieldsSection) {
+                        headerRaw = fallbackHeader
+                    } else {
+                        continue
+                    }
 
-                // Quick header noise filter before downloading message text
-                let lowerHeader = "\(subject.lowercased()) \(sender.lowercased())"
-                let hasHeaderSignal = EmailPreFilter.billingKeywords.contains(where: { lowerHeader.contains($0) })
-                if !hasHeaderSignal && orderedUIDs.count > 60 {
-                    continue
-                }
+                    let normalizedHeader = headerRaw
+                        .replacingOccurrences(of: "\r\n", with: "\n")
+                        .replacingOccurrences(of: "\r", with: "\n")
+                    let (headers, _) = EmailPreFilter.splitHeadersAndBody(normalizedHeader + "\n\n")
 
-                // Step 2: Peek text body (capped at maxRawMessageBytes, leaves \Seen untouched)
-                guard let bodyRaw = try? await session.fetchBodyPeek(uid: uid, section: "TEXT", partialBytes: Self.maxRawMessageBytes) else {
-                    continue
-                }
+                    let subject = EmailPreFilter.decodeRFC2047(headers["subject"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let sender = EmailPreFilter.decodeRFC2047(headers["from"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let dateIso = EmailPreFilter.parseRFC2822DateISO(headers["date"]) ?? DetectedSubscription.formatISODate(Date())
 
-                let contentType = headers["content-type"] ?? "text/plain"
-                let transferEncoding = headers["content-transfer-encoding"] ?? ""
-                let normalizedBody = bodyRaw
-                    .replacingOccurrences(of: "\r\n", with: "\n")
-                    .replacingOccurrences(of: "\r", with: "\n")
-                let extracted = EmailPreFilter.extractMIMEBody(
-                    rawBody: normalizedBody,
-                    contentType: contentType,
-                    transferEncoding: transferEncoding
-                )
+                    // Quick header noise filter before downloading message text
+                    let lowerHeader = "\(subject.lowercased()) \(sender.lowercased())"
+                    let hasHeaderSignal = EmailPreFilter.billingKeywords.contains(where: { lowerHeader.contains($0) })
+                    if !hasHeaderSignal && orderedUIDs.count > 60 {
+                        continue
+                    }
 
-                let plainForCheck = extracted.isHtml
-                    ? EmailPreFilter.stripHtmlToPlainText(extracted.text)
-                    : extracted.text
+                    // Step 2: Peek text body (capped at maxRawMessageBytes, leaves \Seen untouched)
+                    guard let bodyRaw = try? await session.fetchBodyPeek(uid: uid, section: "TEXT", partialBytes: Self.maxRawMessageBytes) else {
+                        continue
+                    }
 
-                guard EmailPreFilter.isBillingCandidate(subject: subject, sender: sender, plainBody: plainForCheck) else {
-                    continue
-                }
-
-                let snippet = EmailPreFilter.prepareSnippet(rawBody: extracted.text, isHtml: extracted.isHtml)
-                guard !snippet.isEmpty || !subject.isEmpty else { continue }
-
-                let msgId = headers["message-id"]?.trimmingCharacters(in: .whitespacesAndNewlines)
-                candidates.append(
-                    FilteredEmailMessage(
-                        messageId: (msgId?.isEmpty == false ? msgId! : "\(account.id)_\(uid)"),
-                        accountEmail: account.email,
-                        sender: sender,
-                        subject: subject,
-                        dateIso: dateIso,
-                        bodySnippet: snippet
+                    let contentType = headers["content-type"] ?? "text/plain"
+                    let transferEncoding = headers["content-transfer-encoding"] ?? ""
+                    let normalizedBody = bodyRaw
+                        .replacingOccurrences(of: "\r\n", with: "\n")
+                        .replacingOccurrences(of: "\r", with: "\n")
+                    let extracted = EmailPreFilter.extractMIMEBody(
+                        rawBody: normalizedBody,
+                        contentType: contentType,
+                        transferEncoding: transferEncoding
                     )
-                )
-                onMatchedProgress(candidates.count)
+
+                    let plainForCheck = extracted.isHtml
+                        ? EmailPreFilter.stripHtmlToPlainText(extracted.text)
+                        : extracted.text
+
+                    guard EmailPreFilter.isBillingCandidate(subject: subject, sender: sender, plainBody: plainForCheck) else {
+                        continue
+                    }
+
+                    // Reuse already-stripped plain text instead of running HTML stripping a second time
+                    let snippet = EmailPreFilter.prepareSnippet(fromPlainText: plainForCheck)
+                    guard !snippet.isEmpty || !subject.isEmpty else { continue }
+
+                    let msgId = headers["message-id"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    candidates.append(
+                        FilteredEmailMessage(
+                            messageId: (msgId?.isEmpty == false ? msgId! : "\(account.id)_\(uid)"),
+                            accountEmail: account.email,
+                            sender: sender,
+                            subject: subject,
+                            dateIso: dateIso,
+                            bodySnippet: snippet
+                        )
+                    )
+                    onMatchedProgress(candidates.count)
+                }
             }
 
             await session.logoutQuietly()
@@ -213,10 +243,9 @@ public nonisolated final class ImapEmailScannerClient: Sendable {
     // MARK: - Testable Static Protocol Helpers
 
     public static func formatImapSearchDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "dd-MMM-yyyy"
-        return formatter.string(from: date)
+        imapDateLock.lock()
+        defer { imapDateLock.unlock() }
+        return imapSearchDateFormatter.string(from: date)
     }
 
     public static func escapeImapQuotedString(_ raw: String) -> String {
@@ -276,6 +305,36 @@ public nonisolated final class ImapEmailScannerClient: Sendable {
         }
         let numberPart = trimmed[trimmed.index(after: openBrace)..<trimmed.index(before: trimmed.endIndex)]
         return Int(numberPart)
+    }
+
+    /// Extracts the numeric `UID <number>` token from an IMAP `FETCH` response line.
+    public static func parseUIDFromFetchLine(_ line: String) -> Int? {
+        let upper = line.uppercased()
+        var searchStart = upper.startIndex
+        while let range = upper.range(of: "UID ", range: searchStart..<upper.endIndex) {
+            let validBoundary: Bool
+            if range.lowerBound == upper.startIndex {
+                validBoundary = true
+            } else {
+                let prev = upper[upper.index(before: range.lowerBound)]
+                validBoundary = prev == " " || prev == "(" || prev == "\t"
+            }
+            if validBoundary {
+                var idx = range.upperBound
+                while idx < upper.endIndex && upper[idx] == " " {
+                    idx = upper.index(after: idx)
+                }
+                let digitsStart = idx
+                while idx < upper.endIndex && upper[idx].isNumber {
+                    idx = upper.index(after: idx)
+                }
+                if digitsStart < idx, let uid = Int(upper[digitsStart..<idx]) {
+                    return uid
+                }
+            }
+            searchStart = range.upperBound
+        }
+        return nil
     }
 }
 
@@ -397,6 +456,46 @@ private actor ImapTLSSession {
         return String(data: firstLiteral, encoding: .utf8)
             ?? String(data: firstLiteral, encoding: .isoLatin1)
             ?? ""
+    }
+
+    /// Fetches header blocks for a batch of UIDs in a single IMAP round trip (`UID FETCH u1,u2,... (UID BODY.PEEK[...])`).
+    func fetchHeaderBatch(uids: [Int], section: String) async throws -> [Int: String] {
+        guard !uids.isEmpty else { return [:] }
+        let sequenceSet = uids.map(String.init).joined(separator: ",")
+        let tag = nextTag()
+        try await writeData(Data("\(tag) UID FETCH \(sequenceSet) (UID BODY.PEEK[\(section)])\r\n".utf8))
+
+        var headersByUID: [Int: String] = [:]
+        var pendingLiteralWithoutUID: Data? = nil
+
+        while true {
+            try Task.checkCancellation()
+            let line = try await readLine()
+            let lineUID = ImapEmailScannerClient.parseUIDFromFetchLine(line)
+
+            if let pending = pendingLiteralWithoutUID, let uid = lineUID {
+                let text = String(data: pending, encoding: .utf8) ?? String(data: pending, encoding: .isoLatin1) ?? ""
+                headersByUID[uid] = text
+                pendingLiteralWithoutUID = nil
+            }
+
+            if let literalLen = ImapEmailScannerClient.parseTrailingLiteralLength(from: line), literalLen > 0 {
+                let data = try await readExactBytes(literalLen)
+                if let uid = lineUID {
+                    let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? ""
+                    headersByUID[uid] = text
+                } else {
+                    pendingLiteralWithoutUID = data
+                }
+            }
+
+            if line.hasPrefix("\(tag) ") {
+                guard isOK(line) else {
+                    throw ImapClientError.protocolError("Batched header fetch failed.")
+                }
+                return headersByUID
+            }
+        }
     }
 
     func logoutQuietly() async {

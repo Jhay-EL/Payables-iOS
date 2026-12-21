@@ -293,6 +293,9 @@ struct EmailScannerTests {
         #expect(ImapEmailScannerClient.parseExistsCount(from: ["* FLAGS (\\Answered)", "* 412 EXISTS", "* 0 RECENT"]) == 412)
         #expect(ImapEmailScannerClient.parseTrailingLiteralLength(from: "* 1 FETCH (BODY[TEXT] {2048}") == 2048)
         #expect(ImapEmailScannerClient.parseTrailingLiteralLength(from: "* 1 FETCH (FLAGS ())") == nil)
+        #expect(ImapEmailScannerClient.parseUIDFromFetchLine("* 12 FETCH (UID 4821 BODY[HEADER.FIELDS (FROM SUBJECT)] {312}") == 4821)
+        #expect(ImapEmailScannerClient.parseUIDFromFetchLine(" UID 905)") == 905)
+        #expect(ImapEmailScannerClient.parseUIDFromFetchLine("* 3 FETCH (FLAGS (\\Seen))") == nil)
     }
 
     @Test func oauthPkceAndGoogleReversedScheme() {
@@ -430,5 +433,42 @@ struct EmailScannerTests {
         // Deep link round-trip
         #expect(WidgetDeepLink.parse(SharedEmailHandoffStore.scanSharedDeepLinkURL) == .scanSharedEmail)
         #expect(WidgetDeepLink.scanSharedEmail.url == SharedEmailHandoffStore.scanSharedDeepLinkURL)
+    }
+
+    @Test @MainActor func candidateSelectionSkipsCachedNonBillingAndPrioritizesHighSignalReceipts() {
+        let lowSignal = FilteredEmailMessage(
+            messageId: "m-low",
+            accountEmail: "me@icloud.com",
+            sender: "hello@example.com",
+            subject: "Monthly newsletter update",
+            dateIso: "2026-12-01",
+            bodySnippet: "See our latest bill updates."
+        )
+        let highSignal = FilteredEmailMessage(
+            messageId: "m-high",
+            accountEmail: "me@icloud.com",
+            sender: "billing@netflix.com",
+            subject: "Your Netflix receipt for $15.99",
+            dateIso: "2026-12-02",
+            bodySnippet: "Subscription renewal invoice paid $15.99."
+        )
+        let cachedNoise = FilteredEmailMessage(
+            messageId: "m-cached-noise",
+            accountEmail: "me@icloud.com",
+            sender: "billing@promo.com",
+            subject: "Receipt promo $9.99",
+            dateIso: "2026-12-03",
+            bodySnippet: "Promotional offer."
+        )
+
+        #expect(EmailPreFilter.billingSignalScore(for: highSignal) > EmailPreFilter.billingSignalScore(for: lowSignal))
+
+        let selected = AppleIntelligenceEmailScannerService.selectCandidatesForInference(
+            emails: [lowSignal, cachedNoise, highSignal],
+            nonBillingCache: ["m-cached-noise": Date().timeIntervalSince1970],
+            maxInferences: 1
+        )
+        #expect(selected.count == 1)
+        #expect(selected.first?.messageId == "m-high")
     }
 }
