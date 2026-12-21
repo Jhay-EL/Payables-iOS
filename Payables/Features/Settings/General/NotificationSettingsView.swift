@@ -58,10 +58,6 @@ struct NotificationSettingsView: View {
         NotificationAlertStyle(rawValue: dueDateAlertStyleRaw) ?? .standard
     }
 
-    private var formattedAdvanceTime: String {
-        NotificationManager.formattedReminderTime(hour: advanceHour, minute: advanceMinute)
-    }
-
     private var formattedDueDateTime: String {
         NotificationManager.formattedReminderTime(hour: dueDateHour, minute: dueDateMinute)
     }
@@ -179,7 +175,7 @@ struct NotificationSettingsView: View {
 
     private var pushNotificationsSection: some View {
         Section {
-            Toggle("Enable Notifications", isOn: $notificationsEnabled)
+            Toggle("Allow Notifications", isOn: $notificationsEnabled)
                 .onChange(of: notificationsEnabled) { _, enabled in
                     if enabled {
                         Task {
@@ -199,13 +195,13 @@ struct NotificationSettingsView: View {
             if !notificationManager.isAuthorized {
                 HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                     VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                        Text("Notification Permission")
+                        Text("Permission")
                             .font(.body)
                             .foregroundStyle(.primary)
                         Text(
                             notificationManager.authorizationStatus == .denied
-                                ? "Blocked in System Settings"
-                                : "Required to deliver reminders and alerts"
+                                ? "Blocked in Settings"
+                                : "Required for alerts"
                         )
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -232,10 +228,6 @@ struct NotificationSettingsView: View {
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
-        } header: {
-            Text("Push Notifications")
-        } footer: {
-            Text("Receive advance reminders, due-date alerts, AI spending summaries, and price hike alerts for your active subscriptions and bills.")
         }
     }
 
@@ -243,17 +235,10 @@ struct NotificationSettingsView: View {
 
     private var advanceReminderSection: some View {
         Section {
-            Toggle(isOn: $advanceReminderEnabled) {
-                VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                    Text("Advance Reminder")
-                    Text("Get notified before a payable is due")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+            Toggle("Enable", isOn: $advanceReminderEnabled)
+                .onChange(of: advanceReminderEnabled) { _, _ in
+                    reschedulePayableNotifications()
                 }
-            }
-            .onChange(of: advanceReminderEnabled) { _, _ in
-                reschedulePayableNotifications()
-            }
 
             if advanceReminderEnabled {
                 Picker("Remind Me", selection: $reminderDaysBefore) {
@@ -267,7 +252,7 @@ struct NotificationSettingsView: View {
                 }
 
                 DatePicker(
-                    "Reminder Time",
+                    "Time",
                     selection: timeBinding(
                         hour: $advanceHour,
                         minute: $advanceMinute,
@@ -285,10 +270,8 @@ struct NotificationSettingsView: View {
         } header: {
             Text("Advance Reminder")
         } footer: {
-            if advanceReminderEnabled {
-                Text("Advance reminders are sent at \(formattedAdvanceTime) on the selected day before each due date. \(selectedAdvanceAlertStyle.descriptionText)")
-            } else {
-                Text("Turn on to get an early heads-up before upcoming due dates.")
+            if advanceReminderEnabled, let hint = alertStyleHint(for: selectedAdvanceAlertStyle) {
+                Text(hint)
             }
         }
     }
@@ -297,21 +280,14 @@ struct NotificationSettingsView: View {
 
     private var dueDateNotificationSection: some View {
         Section {
-            Toggle(isOn: $dueDateNotificationEnabled) {
-                VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                    Text("Due Date Notification")
-                    Text("Get alerted on the day a payable is due")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+            Toggle("Enable", isOn: $dueDateNotificationEnabled)
+                .onChange(of: dueDateNotificationEnabled) { _, _ in
+                    reschedulePayableNotifications()
                 }
-            }
-            .onChange(of: dueDateNotificationEnabled) { _, _ in
-                reschedulePayableNotifications()
-            }
 
             if dueDateNotificationEnabled {
                 DatePicker(
-                    "Notification Time",
+                    "Time",
                     selection: timeBinding(
                         hour: $dueDateHour,
                         minute: $dueDateMinute,
@@ -326,22 +302,15 @@ struct NotificationSettingsView: View {
                     }
                 }
 
-                Toggle(isOn: $showAmountInNotifications) {
-                    VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                        Text("Show Amount & Payment Method")
-                        Text("Hide financial details from banners for extra privacy")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                Toggle("Show Amounts", isOn: $showAmountInNotifications)
+                    .onChange(of: showAmountInNotifications) { _, _ in
+                        reschedulePayableNotifications()
                     }
-                }
-                .onChange(of: showAmountInNotifications) { _, _ in
-                    reschedulePayableNotifications()
-                }
 
                 Toggle(isOn: $quickActionsEnabled) {
                     VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                         Text("Quick Actions")
-                        Text("Mark as Paid & Snooze 1 Hour directly from the notification")
+                        Text("Mark Paid & Snooze")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -351,12 +320,10 @@ struct NotificationSettingsView: View {
                 }
             }
         } header: {
-            Text("Due Date Notification")
+            Text("Due Date")
         } footer: {
-            if dueDateNotificationEnabled {
-                Text("Due-date alerts are sent at \(formattedDueDateTime) on the day each payable is due. \(selectedDueDateAlertStyle.descriptionText)")
-            } else {
-                Text("Turn on to be alerted on the actual due date with Quick Actions.")
+            if dueDateNotificationEnabled, let hint = alertStyleHint(for: selectedDueDateAlertStyle) {
+                Text(hint)
             }
         }
     }
@@ -370,16 +337,12 @@ struct NotificationSettingsView: View {
                     NativeIconBadge(systemName: "sparkles", tint: .purple)
 
                     VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                        Text("Weekly AI Summary")
+                        Text("Weekly")
                             .font(.body)
                             .foregroundStyle(.primary)
-                        Text(
-                            notificationsEnabled
-                                ? "Every Sunday at \(formattedDueDateTime) — recap paid & upcoming payables"
-                                : "Enable notifications above to schedule weekly summaries"
-                        )
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        Text("Sundays · \(formattedDueDateTime)")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                     .nativeSeparatorAlignedToText()
                 }
@@ -396,16 +359,12 @@ struct NotificationSettingsView: View {
                     NativeIconBadge(systemName: "calendar.badge.clock", tint: .indigo)
 
                     VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                        Text("Monthly AI Summary")
+                        Text("Monthly")
                             .font(.body)
                             .foregroundStyle(.primary)
-                        Text(
-                            notificationsEnabled
-                                ? "Last day of each month at \(formattedDueDateTime) — monthly spending recap"
-                                : "Enable notifications above to schedule monthly summaries"
-                        )
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        Text("Month end · \(formattedDueDateTime)")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                     .nativeSeparatorAlignedToText()
                 }
@@ -419,20 +378,16 @@ struct NotificationSettingsView: View {
         } header: {
             Text("AI Summaries")
         } footer: {
-            Text("Powered 100% on-device by \(advisorService.activeEngineLabel). Summaries run locally on your Apple device without sending financial records to external servers.")
+            Text("On-device via \(advisorService.activeEngineLabel).")
         }
     }
 
     // MARK: - Price Increase Alerts Section
 
     private var priceIncreaseAlertsSection: some View {
-        Section {
-            Toggle("Subscription Price Hike Alerts", isOn: $priceHikeAlertsEnabled)
+        Section("Price Alerts") {
+            Toggle("Price Hike Alerts", isOn: $priceHikeAlertsEnabled)
                 .disabled(!notificationsEnabled)
-        } header: {
-            Text("Price Increase Alerts")
-        } footer: {
-            Text("Highlight potential subscription price increases discovered by the Price Increase Tracker.")
         }
     }
 
@@ -445,12 +400,14 @@ struct NotificationSettingsView: View {
                     NativeIconBadge(systemName: "calendar", tint: .red)
 
                     VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                        Text("Sync to Apple Calendar")
+                        Text("Sync Payables")
                             .font(.body)
                             .foregroundStyle(.primary)
-                        Text(calendarToggleSubtitle)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                        if let status = calendarToggleErrorText {
+                            Text(status)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .nativeSeparatorAlignedToText()
                 }
@@ -461,13 +418,13 @@ struct NotificationSettingsView: View {
                 Button {
                     openSystemCalendarSettings()
                 } label: {
-                    Label("Open Calendar Settings", systemImage: "gearshape")
+                    Label("Open Settings", systemImage: "gearshape")
                 }
             }
 
             if calendarSyncEnabled && calendarSyncManager.hasFullAccess {
-                Picker("Target Calendar", selection: $selectedCalendarID) {
-                    Text("Payables (Dedicated)").tag(CalendarSyncManager.dedicatedCalendarSelectionID)
+                Picker("Calendar", selection: $selectedCalendarID) {
+                    Text("Payables").tag(CalendarSyncManager.dedicatedCalendarSelectionID)
                     ForEach(calendarSyncManager.writableCalendars) { option in
                         Text(option.displayLabel).tag(option.id)
                     }
@@ -486,15 +443,10 @@ struct NotificationSettingsView: View {
                     HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                         NativeIconBadge(systemName: "arrow.triangle.2.circlepath", tint: .blue)
 
-                        VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                            Text("Sync Now")
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                            Text(calendarSyncNowSubtitle)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        .nativeSeparatorAlignedToText()
+                        Text("Sync Now")
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                            .nativeSeparatorAlignedToText()
 
                         Spacer(minLength: 8)
 
@@ -503,6 +455,10 @@ struct NotificationSettingsView: View {
                                 #if os(macOS)
                                 .controlSize(.small)
                                 #endif
+                        } else {
+                            Text(calendarSyncTrailingText)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -511,28 +467,30 @@ struct NotificationSettingsView: View {
         } header: {
             Text("Apple Calendar")
         } footer: {
-            Text("Active payables sync as free all-day events (up to 60 days ahead, plus your next renewal within 12 months) with a deep link back to Payables. Turning sync off removes only Payables-created events.")
+            Text("All-day events · 60 days ahead.")
         }
     }
 
-    private var calendarToggleSubtitle: String {
+    private func alertStyleHint(for style: NotificationAlertStyle) -> String? {
+        switch style {
+        case .standard: return nil
+        case .timeSensitive: return "Breaks through Focus."
+        case .silent: return "Delivered quietly without sound."
+        }
+    }
+
+    private var calendarToggleErrorText: String? {
         if !(calendarSyncEnabled && calendarSyncManager.hasFullAccess),
            let status = calendarSyncManager.statusMessage,
            !status.isEmpty {
             return status
         }
-        return "Add upcoming due dates as all-day events in Apple Calendar"
+        return nil
     }
 
-    private var calendarSyncNowSubtitle: String {
-        if calendarSyncManager.isSyncing {
-            return "Syncing upcoming payables..."
-        }
-        if let status = calendarSyncManager.statusMessage, !status.isEmpty {
-            return status
-        }
+    private var calendarSyncTrailingText: String {
         let count = calendarSyncManager.syncedCount
-        return count == 1 ? "1 upcoming event synced" : "\(count) upcoming events synced"
+        return count == 1 ? "1 event" : "\(count) events"
     }
 
     // MARK: - Helpers
