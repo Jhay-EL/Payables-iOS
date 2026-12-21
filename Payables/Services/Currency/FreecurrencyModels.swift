@@ -14,23 +14,23 @@ public nonisolated enum CurrencyRateSource: String, Codable, CaseIterable, Senda
 
     public var displayName: String {
         switch self {
+        case .frankfurter:
+            return "Frankfurter (v2)"
         case .freecurrency:
-            return "FreecurrencyAPI"
+            return "FreecurrencyAPI (Fallback)"
         case .fawazahmed0:
             return "fawazahmed0 Currency API (Fallback)"
-        case .frankfurter:
-            return "Frankfurter / ECB (Fallback)"
         }
     }
 
     public var shortName: String {
         switch self {
+        case .frankfurter:
+            return "Frankfurter"
         case .freecurrency:
-            return "FreecurrencyAPI"
+            return "FreecurrencyAPI (Fallback)"
         case .fawazahmed0:
             return "fawazahmed0 (Fallback)"
-        case .frankfurter:
-            return "Frankfurter / ECB (Fallback)"
         }
     }
 }

@@ -268,6 +268,35 @@ public struct CurrencyConverter {
         return nil
     }
 
+    private nonisolated final class ExchangeRateFormatterCache: @unchecked Sendable {
+        static let shared = ExchangeRateFormatterCache()
+        private let lock = NSLock()
+        private var formatters: [String: NumberFormatter] = [:]
+
+        func format(_ value: Double, maxFractionDigits: Int, locale: Locale) -> String {
+            let key = "\(locale.identifier)_\(maxFractionDigits)"
+            lock.lock()
+            let formatter: NumberFormatter
+            if let cached = formatters[key] {
+                formatter = cached
+            } else {
+                let created = NumberFormatter()
+                created.locale = locale
+                created.numberStyle = .decimal
+                created.minimumFractionDigits = 2
+                created.maximumFractionDigits = maxFractionDigits
+                if formatters.count >= 16 {
+                    formatters.removeAll(keepingCapacity: true)
+                }
+                formatters[key] = created
+                formatter = created
+            }
+            let text = formatter.string(from: NSNumber(value: value))
+            lock.unlock()
+            return text ?? String(format: maxFractionDigits == 4 ? "%.4f" : "%.2f", value)
+        }
+    }
+
     /// Formats an exchange rate matching Android's `ViewPayableScreen`: `1 <MAIN> = <X> <FROM>`.
     public static func formatExchangeRate(
         payableCurrency: String,
@@ -279,14 +308,12 @@ public struct CurrencyConverter {
         let invertedRate = 1.0 / displayRate
         guard invertedRate.isFinite, invertedRate > 0 else { return nil }
 
-        let formatter = NumberFormatter()
-        formatter.locale = locale
-        formatter.numberStyle = .decimal
-        formatter.minimumFractionDigits = 2
-        formatter.maximumFractionDigits = invertedRate < 0.1 ? 4 : 2
-
-        let formattedNumber = formatter.string(from: NSNumber(value: invertedRate))
-            ?? String(format: invertedRate < 0.1 ? "%.4f" : "%.2f", invertedRate)
+        let maxDigits = invertedRate < 0.1 ? 4 : 2
+        let formattedNumber = ExchangeRateFormatterCache.shared.format(
+            invertedRate,
+            maxFractionDigits: maxDigits,
+            locale: locale
+        )
         return "1 \(mainCurrency.uppercased()) = \(formattedNumber) \(payableCurrency.uppercased())"
     }
 
@@ -303,9 +330,9 @@ public struct CurrencyConverter {
     }
 }
 
-/// Manages live FX rates with 48-hour caching, FreecurrencyAPI primary + keyless fallback chain,
-/// zero-API-call local cross-rate re-basing, foreign-currency demand gating, single-flight coalescing,
-/// and error/rate-limit cooldown backoff (mirroring Android's `CurrencyExchangeRepository`).
+/// Manages live FX rates with 48-hour caching, Frankfurter (`lineofflight/frankfurter` v2/v1) primary +
+/// FreecurrencyAPI & `fawazahmed0` fallbacks, zero-API-call local cross-rate re-basing, foreign-currency
+/// demand gating, single-flight coalescing, and error/rate-limit cooldown backoff.
 @Observable
 @MainActor
 public final class CurrencyExchangeService {
@@ -428,16 +455,19 @@ public final class CurrencyExchangeService {
         }
     }
 
-    private func saveRateTable(_ table: CachedExchangeRateTable) {
+    private func saveRateTable(_ table: CachedExchangeRateTable, syncLegacy: Bool = true) {
         rateTable = table
         if let data = try? JSONEncoder().encode(table) {
             defaults.set(data, forKey: Self.rateTableStorageKey)
         }
-        // Keep legacy keys synchronized for any reader expecting USD rates
-        let usdRates = table.ratesPerUSD()
-        if !usdRates.isEmpty, let legacyData = try? JSONEncoder().encode(usdRates) {
-            defaults.set(legacyData, forKey: Self.legacyRatesStorageKey)
-            defaults.set(table.lastUpdatedAt.timeIntervalSince1970, forKey: Self.legacyUpdatedAtStorageKey)
+        // Keep legacy USD keys synchronized when fresh rates arrive (skip on local cross-rate rebases
+        // where USD-normalized values are unchanged).
+        if syncLegacy {
+            let usdRates = table.ratesPerUSD()
+            if !usdRates.isEmpty, let legacyData = try? JSONEncoder().encode(usdRates) {
+                defaults.set(legacyData, forKey: Self.legacyRatesStorageKey)
+                defaults.set(table.lastUpdatedAt.timeIntervalSince1970, forKey: Self.legacyUpdatedAtStorageKey)
+            }
         }
     }
 
@@ -500,7 +530,7 @@ public final class CurrencyExchangeService {
         if let current = rateTable, !current.isStale(now: now) {
             if current.baseCurrency != normalizedBase {
                 if let rebased = CurrencyConverter.rebaseRatesLocally(current, to: normalizedBase) {
-                    saveRateTable(rebased)
+                    saveRateTable(rebased, syncLegacy: false)
                     lastErrorMessage = nil
                     return nil
                 }
@@ -641,23 +671,48 @@ public final class CurrencyExchangeService {
         lastErrorMessage = nil
         defer { isRefreshing = false }
 
+        // 1. Primary: Frankfurter (lineofflight/frankfurter v2 -> v1 failover)
+        let primaryResult = await apiClient.fetchFrankfurterRates(baseCurrency: baseCurrency)
+        switch primaryResult {
+        case .success(let table, _):
+            nextAllowedAutoFetchAt = .distantPast
+            lastErrorMessage = nil
+            saveRateTable(table)
+            return primaryResult
+        case .unsupportedCurrency:
+            lastErrorMessage = "Currency \(baseCurrency) is not supported."
+            return primaryResult
+        case .networkError where FreecurrencyApiClient.isOfflineFailure(primaryResult):
+            // Device is offline: bail out immediately instead of waking the radio for 3+ fallback hosts.
+            nextAllowedAutoFetchAt = clock().addingTimeInterval(Self.errorCooldown)
+            lastErrorMessage = "Unable to refresh exchange rates. Check your internet connection."
+            return primaryResult
+        case .missingApiKey, .invalidApiKey, .rateLimitExceeded, .httpError, .networkError:
+            break
+        }
+
+        if !fallbackEnabled {
+            nextAllowedAutoFetchAt = clock().addingTimeInterval(Self.errorCooldown)
+            lastErrorMessage = "Unable to refresh exchange rates."
+            return primaryResult
+        }
+
+        // 2. Fallback #1: FreecurrencyAPI (if a key is available and not blocked or in 429 cooldown)
         let now = clock()
         let customKey = customApiKeyProvider()
         let sanitizedCustomKey = FreecurrencyApiClient.sanitizeApiKey(customKey)
-        let skipPrimary = fallbackEnabled && (
+        let skipFreecurrency = (
             (blockedApiKey != nil && blockedApiKey == sanitizedCustomKey) ||
             now < freecurrencyCooldownUntil
         )
 
-        var primaryResult: CurrencyFetchResult?
-        if !skipPrimary {
+        if !skipFreecurrency {
             let response = await apiClient.fetchLatestRates(baseCurrency: baseCurrency, apiKey: customKey)
             recordApiCall(
                 callStatus: response.callStatus,
                 quotaFromHeaders: response.quotaFromHeaders,
                 errorDetail: errorDetail(for: response.result)
             )
-            primaryResult = response.result
 
             switch response.result {
             case .success(let table, _):
@@ -679,32 +734,21 @@ public final class CurrencyExchangeService {
             }
         }
 
-        if fallbackEnabled {
-            let fallbackResult = await apiClient.fetchPublicFallbackRates(baseCurrency: baseCurrency)
-            switch fallbackResult {
-            case .success(let table, _):
-                nextAllowedAutoFetchAt = .distantPast
-                lastErrorMessage = nil
-                saveRateTable(table)
-                return fallbackResult
-            case .unsupportedCurrency:
-                lastErrorMessage = "Currency \(baseCurrency) is not supported."
-                return fallbackResult
-            default:
-                nextAllowedAutoFetchAt = clock().addingTimeInterval(Self.errorCooldown)
-                lastErrorMessage = "Unable to refresh exchange rates. Check your internet connection."
-                return primaryResult ?? fallbackResult
-            }
-        } else {
-            if case .rateLimitExceeded = primaryResult {
-                nextAllowedAutoFetchAt = now.addingTimeInterval(Self.rateLimitCooldown)
-            } else if case .networkError = primaryResult {
-                nextAllowedAutoFetchAt = now.addingTimeInterval(Self.errorCooldown)
-            } else if case .httpError = primaryResult {
-                nextAllowedAutoFetchAt = now.addingTimeInterval(Self.errorCooldown)
-            }
-            lastErrorMessage = "Unable to refresh exchange rates."
-            return primaryResult ?? .networkError("Exchange rate refresh failed")
+        // 3. Fallback #2: keyless fawazahmed0/currency-api (jsDelivr CDN -> Cloudflare Pages mirror)
+        let fawazResult = await apiClient.fetchFawazahmed0FallbackRates(baseCurrency: baseCurrency)
+        switch fawazResult {
+        case .success(let table, _):
+            nextAllowedAutoFetchAt = .distantPast
+            lastErrorMessage = nil
+            saveRateTable(table)
+            return fawazResult
+        case .unsupportedCurrency:
+            lastErrorMessage = "Currency \(baseCurrency) is not supported."
+            return fawazResult
+        default:
+            nextAllowedAutoFetchAt = clock().addingTimeInterval(Self.errorCooldown)
+            lastErrorMessage = "Unable to refresh exchange rates. Check your internet connection."
+            return primaryResult
         }
     }
 

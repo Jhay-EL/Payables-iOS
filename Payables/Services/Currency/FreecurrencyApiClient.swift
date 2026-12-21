@@ -7,16 +7,50 @@ import Foundation
 
 // MARK: - HTTP Client
 
-/// Service for fetching exchange rates from FreecurrencyAPI v1, with automatic fallback to
-/// keyless public FX endpoints (`fawazahmed0/currency-api` CDN/mirror and `frankfurter.dev` / ECB).
+/// Service for fetching exchange rates using Frankfurter (`lineofflight/frankfurter` v2 with v1 failover)
+/// as primary keyless source, plus FreecurrencyAPI v1 and `fawazahmed0/currency-api` CDN/mirror fallbacks.
 public nonisolated final class FreecurrencyApiClient: Sendable {
+    public static let defaultFrankfurterV2RatesURL = "https://api.frankfurter.dev/v2/rates"
+    public static let defaultFrankfurterLatestURL = "https://api.frankfurter.dev/v1/latest"
     public static let defaultLatestURL = "https://api.freecurrencyapi.com/v1/latest"
     public static let defaultStatusURL = "https://api.freecurrencyapi.com/v1/status"
     public static let defaultFawazCdnBaseURL = "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies"
     public static let defaultFawazMirrorBaseURL = "https://latest.currency-api.pages.dev/v1/currencies"
-    public static let defaultFrankfurterLatestURL = "https://api.frankfurter.dev/v1/latest"
     public static let eurToHrkFixedPeg = 7.53450
+    public static let eurToBgnFixedPeg = 1.95583
+    public static let offlineErrorMessage = "No internet connection."
+    private static let fixedEurPegs: [String: Double] = [
+        "HRK": eurToHrkFixedPeg,
+        "BGN": eurToBgnFixedPeg
+    ]
     private static let requestTimeout: TimeInterval = 8
+
+    /// Returns `true` when `error` indicates the device has no active network connectivity
+    /// (Airplane Mode, Wi-Fi/cellular off, data disallowed) so callers avoid cascading across
+    /// multiple fallback hosts and wasting radio wake-ups.
+    public static func isOfflineError(_ error: Error) -> Bool {
+        guard let urlError = error as? URLError else { return false }
+        switch urlError.code {
+        case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive:
+            return true
+        default:
+            return false
+        }
+    }
+
+    public static func isOfflineFailure(_ result: CurrencyFetchResult) -> Bool {
+        if case .networkError(let message) = result {
+            return message == offlineErrorMessage
+        }
+        return false
+    }
+
+    private static func mapNetworkError(_ error: Error) -> CurrencyFetchResult {
+        if isOfflineError(error) {
+            return .networkError(offlineErrorMessage)
+        }
+        return .networkError(error.localizedDescription)
+    }
 
     private let session: URLSession
     private let latestURL: String
@@ -24,6 +58,7 @@ public nonisolated final class FreecurrencyApiClient: Sendable {
     private let defaultFallbackKeyProvider: @Sendable () -> String
     private let fawazCdnBaseURL: String
     private let fawazMirrorBaseURL: String
+    private let frankfurterV2RatesURL: String
     private let frankfurterLatestURL: String
     private let clock: @Sendable () -> Date
 
@@ -34,6 +69,7 @@ public nonisolated final class FreecurrencyApiClient: Sendable {
         defaultFallbackKeyProvider: @escaping @Sendable () -> String = { FreecurrencyKeyStore.builtInApiKey },
         fawazCdnBaseURL: String = FreecurrencyApiClient.defaultFawazCdnBaseURL,
         fawazMirrorBaseURL: String = FreecurrencyApiClient.defaultFawazMirrorBaseURL,
+        frankfurterV2RatesURL: String = FreecurrencyApiClient.defaultFrankfurterV2RatesURL,
         frankfurterLatestURL: String = FreecurrencyApiClient.defaultFrankfurterLatestURL,
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -43,6 +79,7 @@ public nonisolated final class FreecurrencyApiClient: Sendable {
         self.defaultFallbackKeyProvider = defaultFallbackKeyProvider
         self.fawazCdnBaseURL = fawazCdnBaseURL
         self.fawazMirrorBaseURL = fawazMirrorBaseURL
+        self.frankfurterV2RatesURL = frankfurterV2RatesURL
         self.frankfurterLatestURL = frankfurterLatestURL
         self.clock = clock
     }
@@ -138,10 +175,43 @@ public nonisolated final class FreecurrencyApiClient: Sendable {
         }
     }
 
-    /// Fetches exchange rates from keyless public FX endpoints without an API key or FreecurrencyAPI quota:
-    /// 1. `fawazahmed0/currency-api` (jsDelivr CDN → Cloudflare Pages mirror)
-    /// 2. `frankfurter.dev` (ECB reference rates with Croatia's fixed EUR/HRK peg)
-    public func fetchPublicFallbackRates(baseCurrency: String) async -> CurrencyFetchResult {
+    /// Fetches latest rates from Frankfurter (`lineofflight/frankfurter`):
+    /// 1. Primary: Frankfurter v2 (`/v2/rates?base=<BASE>&quotes=<CODES>`)
+    /// 2. Failover: Frankfurter v1 (`/v1/latest?base=<BASE>`)
+    /// Applies legally fixed EUR conversion pegs for legacy Eurozone currencies (`HRK`, `BGN`).
+    public func fetchFrankfurterRates(baseCurrency: String) async -> CurrencyFetchResult {
+        let normalizedBase = baseCurrency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard CurrencyOption.isSupported(normalizedBase) else {
+            return .unsupportedCurrency(normalizedBase)
+        }
+
+        var lastFailure: CurrencyFetchResult?
+        let trimmedV2 = frankfurterV2RatesURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedV2.isEmpty {
+            let v2Result = await fetchFromFrankfurterV2(endpoint: trimmedV2, normalizedBase: normalizedBase)
+            if case .success = v2Result {
+                return v2Result
+            }
+            if Self.isOfflineFailure(v2Result) {
+                return v2Result
+            }
+            lastFailure = v2Result
+        }
+
+        let trimmedV1 = frankfurterLatestURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedV1.isEmpty {
+            let v1Result = await fetchFromFrankfurterV1(endpoint: trimmedV1, normalizedBase: normalizedBase)
+            if case .success = v1Result {
+                return v1Result
+            }
+            lastFailure = v1Result
+        }
+
+        return lastFailure ?? .networkError("Frankfurter FX endpoint unavailable")
+    }
+
+    /// Fetches exchange rates from keyless `fawazahmed0/currency-api` (jsDelivr CDN -> Cloudflare Pages mirror).
+    public func fetchFawazahmed0FallbackRates(baseCurrency: String) async -> CurrencyFetchResult {
         let normalizedBase = baseCurrency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard CurrencyOption.isSupported(normalizedBase) else {
             return .unsupportedCurrency(normalizedBase)
@@ -161,19 +231,31 @@ public nonisolated final class FreecurrencyApiClient: Sendable {
             if case .success = result {
                 return result
             }
-            lastFailure = result
-        }
-
-        let trimmedFrankfurter = frankfurterLatestURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedFrankfurter.isEmpty {
-            let result = await fetchFromFrankfurter(endpoint: trimmedFrankfurter, normalizedBase: normalizedBase)
-            if case .success = result {
+            if Self.isOfflineFailure(result) {
                 return result
             }
             lastFailure = result
         }
 
-        return lastFailure ?? .networkError("Public FX fallback unavailable")
+        return lastFailure ?? .networkError("fawazahmed0 FX fallback unavailable")
+    }
+
+    /// Fetches exchange rates from keyless public FX endpoints without an API key or FreecurrencyAPI quota:
+    /// 1. `fawazahmed0/currency-api` (jsDelivr CDN → Cloudflare Pages mirror)
+    /// 2. `frankfurter.dev` (v2 → v1, with fixed EUR pegs for `HRK` & `BGN`)
+    public func fetchPublicFallbackRates(baseCurrency: String) async -> CurrencyFetchResult {
+        let fawazResult = await fetchFawazahmed0FallbackRates(baseCurrency: baseCurrency)
+        if case .success = fawazResult {
+            return fawazResult
+        }
+        if Self.isOfflineFailure(fawazResult) {
+            return fawazResult
+        }
+        let frankfurterResult = await fetchFrankfurterRates(baseCurrency: baseCurrency)
+        if case .success = frankfurterResult {
+            return frankfurterResult
+        }
+        return frankfurterResult
     }
 
     // MARK: - Private Requests
@@ -241,7 +323,7 @@ public nonisolated final class FreecurrencyApiClient: Sendable {
                 return (.httpError(http.statusCode), .error, quotaSnapshot)
             }
         } catch {
-            return (.networkError(error.localizedDescription), .error, nil)
+            return (Self.mapNetworkError(error), .error, nil)
         }
     }
 
@@ -299,16 +381,81 @@ public nonisolated final class FreecurrencyApiClient: Sendable {
             )
             return .success(table: table, lastUpdatedAtString: dateString)
         } catch {
-            return .networkError(error.localizedDescription)
+            return Self.mapNetworkError(error)
         }
     }
 
-    private func fetchFromFrankfurter(
+    private func fetchFromFrankfurterV2(
         endpoint: String,
         normalizedBase: String
     ) async -> CurrencyFetchResult {
-        // Croatia adopted EUR on Jan 1, 2023; ECB/Frankfurter no longer lists HRK directly.
-        let queryBase = normalizedBase == "HRK" ? "EUR" : normalizedBase
+        // Legacy Eurozone currencies (HRK, BGN) use EUR as query base and are re-based via fixed EUR pegs.
+        let queryBase = Self.fixedEurPegs[normalizedBase] != nil ? "EUR" : normalizedBase
+        guard var components = URLComponents(string: endpoint) else {
+            return .networkError("Invalid Frankfurter v2 URL")
+        }
+        let quoteCodes = CurrencyOption.supported
+            .map(\.code)
+            .filter { $0 != queryBase && Self.fixedEurPegs[$0] == nil }
+            .joined(separator: ",")
+
+        var items = components.queryItems ?? []
+        items.append(URLQueryItem(name: "base", value: queryBase))
+        if !quoteCodes.isEmpty {
+            items.append(URLQueryItem(name: "quotes", value: quoteCodes))
+        }
+        components.queryItems = items
+
+        guard let url = components.url else {
+            return .networkError("Invalid Frankfurter v2 request URL")
+        }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = Self.requestTimeout
+
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                return .networkError("Invalid HTTP response")
+            }
+            guard http.statusCode == 200 else {
+                return .httpError(http.statusCode)
+            }
+
+            let itemsDTO = try JSONDecoder().decode([FrankfurterV2RateDTO].self, from: data)
+            var rawRates: [String: Double] = [:]
+            var latestDate: String?
+            for entry in itemsDTO {
+                let code = entry.quote.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                if entry.rate.isFinite && entry.rate > 0 {
+                    rawRates[code] = entry.rate
+                }
+                if let date = entry.date, !date.isEmpty {
+                    if let current = latestDate {
+                        if date > current { latestDate = date }
+                    } else {
+                        latestDate = date
+                    }
+                }
+            }
+
+            return finalizeFrankfurterRates(
+                rawRates: rawRates,
+                queryBase: queryBase,
+                normalizedBase: normalizedBase,
+                dateString: latestDate
+            )
+        } catch {
+            return Self.mapNetworkError(error)
+        }
+    }
+
+    private func fetchFromFrankfurterV1(
+        endpoint: String,
+        normalizedBase: String
+    ) async -> CurrencyFetchResult {
+        // Legacy Eurozone currencies (HRK, BGN) use EUR as query base and are re-based via fixed EUR pegs.
+        let queryBase = Self.fixedEurPegs[normalizedBase] != nil ? "EUR" : normalizedBase
         guard var components = URLComponents(string: endpoint) else {
             return .networkError("Invalid Frankfurter URL")
         }
@@ -333,44 +480,61 @@ public nonisolated final class FreecurrencyApiClient: Sendable {
             }
 
             let dto = try JSONDecoder().decode(FrankfurterLatestDTO.self, from: data)
-            var filtered: [String: Double] = [:]
-            for (rawCode, value) in dto.rates {
-                let code = rawCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-                guard CurrencyOption.supportedCodes.contains(code), value.isFinite, value > 0 else { continue }
-                filtered[code] = value
-            }
-            filtered[queryBase] = 1.0
-
-            if filtered["HRK"] == nil, let eurRate = filtered["EUR"], eurRate > 0 {
-                filtered["HRK"] = eurRate * Self.eurToHrkFixedPeg
-            }
-
-            var finalRates: [String: Double]
-            if normalizedBase == "HRK" {
-                let hrkPerEur = filtered["HRK"] ?? Self.eurToHrkFixedPeg
-                finalRates = [:]
-                for (code, rate) in filtered {
-                    finalRates[code] = (code == "HRK") ? 1.0 : (rate / hrkPerEur)
-                }
-            } else {
-                finalRates = filtered
-                finalRates[normalizedBase] = 1.0
-            }
-
-            guard finalRates.count > 1 else {
-                return .httpError(200)
-            }
-
-            let table = CachedExchangeRateTable(
-                baseCurrency: normalizedBase,
-                rates: finalRates,
-                lastUpdatedAt: clock(),
-                source: .frankfurter
+            return finalizeFrankfurterRates(
+                rawRates: dto.rates,
+                queryBase: queryBase,
+                normalizedBase: normalizedBase,
+                dateString: dto.date
             )
-            return .success(table: table, lastUpdatedAtString: dto.date)
         } catch {
-            return .networkError(error.localizedDescription)
+            return Self.mapNetworkError(error)
         }
+    }
+
+    private func finalizeFrankfurterRates(
+        rawRates: [String: Double],
+        queryBase: String,
+        normalizedBase: String,
+        dateString: String?
+    ) -> CurrencyFetchResult {
+        var filtered: [String: Double] = [:]
+        for (rawCode, value) in rawRates {
+            let code = rawCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            guard CurrencyOption.supportedCodes.contains(code), value.isFinite, value > 0 else { continue }
+            filtered[code] = value
+        }
+        filtered[queryBase] = 1.0
+
+        if let eurRate = filtered["EUR"], eurRate > 0 {
+            for (peggedCode, pegPerEur) in Self.fixedEurPegs where filtered[peggedCode] == nil {
+                filtered[peggedCode] = eurRate * pegPerEur
+            }
+        }
+
+        var finalRates: [String: Double]
+        if let basePeg = Self.fixedEurPegs[normalizedBase] {
+            let peggedPerEur = filtered[normalizedBase] ?? basePeg
+            finalRates = [:]
+            for (code, rate) in filtered {
+                finalRates[code] = (code == normalizedBase) ? 1.0 : (rate / peggedPerEur)
+            }
+            finalRates[normalizedBase] = 1.0
+        } else {
+            finalRates = filtered
+            finalRates[normalizedBase] = 1.0
+        }
+
+        guard finalRates.count > 1 else {
+            return .httpError(200)
+        }
+
+        let table = CachedExchangeRateTable(
+            baseCurrency: normalizedBase,
+            rates: finalRates,
+            lastUpdatedAt: clock(),
+            source: .frankfurter
+        )
+        return .success(table: table, lastUpdatedAtString: dateString)
     }
 
     private func parseQuotaHeaders(
@@ -462,6 +626,13 @@ private nonisolated struct FreecurrencyPlanDTO: Decodable {
         case status
         case renewsAt = "renews_at"
     }
+}
+
+private nonisolated struct FrankfurterV2RateDTO: Decodable {
+    let date: String?
+    let base: String?
+    let quote: String
+    let rate: Double
 }
 
 private nonisolated struct FrankfurterLatestDTO: Decodable {

@@ -29,11 +29,11 @@ struct FreecurrencySettingsView: View {
 
     private var statusBadgeText: String {
         if !savedCustomKey.isEmpty {
-            return "Custom API key active"
+            return "Custom fallback key configured"
         } else if FreecurrencyKeyStore.hasBuiltInKey {
-            return "Built-in API key active"
+            return "Built-in fallback key active"
         } else {
-            return "Using keyless public fallback"
+            return "Optional fallback (Frankfurter is primary)"
         }
     }
 
@@ -126,7 +126,7 @@ struct FreecurrencySettingsView: View {
             } header: {
                 Text("FreecurrencyAPI Key")
             } footer: {
-                Text("Primary source for currency conversion across all 33 supported currencies. If no key is set, unavailable, or rate-limited, Payables automatically falls back to keyless public FX feeds (fawazahmed0 Currency API & Frankfurter / ECB). Your key is stored securely in Keychain.")
+                Text("Frankfurter (api.frankfurter.dev) is the primary keyless exchange-rate source across all 33 currencies. Adding a FreecurrencyAPI key here enables it as Fallback #1 (before fawazahmed0) whenever Frankfurter is unavailable. Your key is stored securely in Keychain.")
             }
 
             // MARK: - Active Rate Source

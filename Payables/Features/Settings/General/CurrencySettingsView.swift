@@ -264,7 +264,7 @@ struct CurrencySettingsView: View {
                 HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                     NativeIconBadge(systemName: "key.fill", tint: .teal)
 
-                    Text("FreecurrencyAPI & Quota")
+                    Text("FreecurrencyAPI Fallback")
                         .font(.body)
                         .foregroundStyle(.primary)
                         .nativeSeparatorAlignedToText()
@@ -274,17 +274,17 @@ struct CurrencySettingsView: View {
                     Text(
                         FreecurrencyKeyStore.hasCustomKey
                             ? "Custom"
-                            : (FreecurrencyKeyStore.hasBuiltInKey ? "Default" : "Fallback")
+                            : (FreecurrencyKeyStore.hasBuiltInKey ? "Default" : "Optional")
                     )
                     .font(.body)
                     .foregroundStyle(.secondary)
                 }
-                .appRowDensity()
             }
+            .appRowDensity()
         } header: {
             Text("Exchange Rates")
         } footer: {
-            Text("Rates refresh relative to \(defaultCurrency) via FreecurrencyAPI (with keyless fawazahmed0 & Frankfurter fallback) and are cached for 48 hours.")
+            Text("Rates refresh relative to \(defaultCurrency) via Frankfurter (with FreecurrencyAPI & fawazahmed0 fallbacks) and are cached for 48 hours.")
         }
         .nativeAdaptiveRowBackground()
     }
