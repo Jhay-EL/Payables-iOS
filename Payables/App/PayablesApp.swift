@@ -7,6 +7,7 @@
 
 import SwiftUI
 import SwiftData
+import AppIntents
 #if os(macOS)
 import Security
 #endif
@@ -87,6 +88,9 @@ struct PayablesApp: App {
         CurrencyOption.seedDefaultCurrencyFromRegionIfNeeded()
         NotificationManager.shared.configure(modelContainer: sharedModelContainer)
         AiSummaryNotificationService.shared.registerBackgroundTask(modelContainer: sharedModelContainer)
+        PayablesIntentDataStore.shared.configure(modelContainer: sharedModelContainer)
+        AppDependencyManager.shared.add(dependency: PayablesIntentDataStore.shared)
+        PayablesShortcutsProvider.updateAppShortcutParameters()
     }
 
     private func hasForeignCurrencyPayables(for mainCurrency: String, in context: ModelContext) -> Bool {
@@ -94,7 +98,7 @@ struct PayablesApp: App {
         let descriptor = FetchDescriptor<Payable>()
         let payables = (try? context.fetch(descriptor)) ?? []
         return payables.contains {
-            $0.currencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() != normalizedMain
+            $0.activeCurrencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() != normalizedMain
         }
     }
 
@@ -116,18 +120,18 @@ struct PayablesApp: App {
                     CalendarSyncManager.shared.startObserving(container: sharedModelContainer)
                     AiSummaryNotificationService.shared.startObserving(container: sharedModelContainer)
                     AiSummaryNotificationService.shared.scheduleBackgroundRefreshIfNeeded()
+                    PayableSpotlightIndexer.shared.startObserving(container: sharedModelContainer)
                     Task {
                         await NotificationManager.shared.checkAuthorizationStatus()
                         let hasForeign = hasForeignCurrencyPayables(for: defaultCurrency, in: sharedModelContainer.mainContext)
                         await exchangeService.ensureRatesLoaded(mainCurrency: defaultCurrency, hasForeignPayables: hasForeign)
-                        WidgetSyncCoordinator.shared.syncNow(modelContext: sharedModelContainer.mainContext)
                     }
                 }
                 .onChange(of: defaultCurrency) { _, newCurrency in
                     let hasForeign = hasForeignCurrencyPayables(for: newCurrency, in: sharedModelContainer.mainContext)
                     Task {
                         await exchangeService.handleDefaultCurrencyChanged(to: newCurrency, hasForeignPayables: hasForeign)
-                        WidgetSyncCoordinator.shared.syncNow(modelContext: sharedModelContainer.mainContext)
+                        WidgetSyncCoordinator.shared.scheduleSync(delayMilliseconds: 150)
                     }
                 }
                 .onChange(of: appearance.themeMode) { _, _ in
@@ -137,7 +141,7 @@ struct PayablesApp: App {
                     WidgetSyncCoordinator.shared.reloadWidgetTimelines()
                 }
                 .onChange(of: exchangeService.rateTable) { _, _ in
-                    WidgetSyncCoordinator.shared.syncNow(modelContext: sharedModelContainer.mainContext)
+                    WidgetSyncCoordinator.shared.scheduleSync(delayMilliseconds: 150)
                 }
         }
         .modelContainer(sharedModelContainer)

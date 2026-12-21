@@ -7,6 +7,7 @@
 
 import SwiftUI
 import SwiftData
+import CoreSpotlight
 
 struct ContentView: View {
     #if os(iOS)
@@ -18,15 +19,18 @@ struct ContentView: View {
 
     @State private var biometricAuthManager = BiometricAuthManager.shared
     @State private var notificationManager = NotificationManager.shared
+    @State private var intentDataStore = PayablesIntentDataStore.shared
     @AppStorage("biometricLockEnabled") private var biometricLockEnabled = false
     @AppStorage("autoLockTimeoutSeconds") private var autoLockTimeoutSeconds = 0
     @State private var backgroundedAt: Date? = nil
 
     @State private var selectedTab: TabItem = Self.initialTab()
+    @State private var compactPayablesFilter: PayableFilter = .all
     @State private var dashboardResetTrigger: Int = 0
     @State private var sidebarSelection: SidebarItem? = Self.initialSidebarItem()
     @State private var splitDestination: SplitDetailDestination = Self.initialSplitDestination()
     @State private var deepLinkedPayable: Payable? = nil
+    @State private var showingDeepLinkAddPayable = false
     @State private var showingNotificationAiAdvisor = false
     @State private var pendingDeepLink: WidgetDeepLink? = nil
     @State private var sharedEmailScanTarget: EmailScanLaunchTarget? = nil
@@ -144,10 +148,28 @@ struct ContentView: View {
         .onAppear {
             checkPendingSharedEmailsIfUnlocked()
             consumePendingNotificationNavigationIfUnlocked()
+            consumePendingIntentDeepLinkIfUnlocked()
         }
         .onChange(of: notificationManager.pendingNavigationTarget) { _, target in
             if target != nil {
                 consumePendingNotificationNavigationIfUnlocked()
+            }
+        }
+        .onChange(of: intentDataStore.pendingDeepLink) { _, link in
+            if link != nil {
+                consumePendingIntentDeepLinkIfUnlocked()
+            }
+        }
+        .onContinueUserActivity(CSSearchableItemActionType) { activity in
+            guard let identifier = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+                  let uuid = Self.extractPayableUUID(fromSpotlightIdentifier: identifier) else {
+                return
+            }
+            let link = WidgetDeepLink.payable(id: uuid)
+            if biometricLockEnabled && !biometricAuthManager.isUnlocked {
+                pendingDeepLink = link
+            } else {
+                applyDeepLink(link)
             }
         }
         .onOpenURL { url in
@@ -163,6 +185,8 @@ struct ContentView: View {
                 if let pending = pendingDeepLink {
                     pendingDeepLink = nil
                     applyDeepLink(pending)
+                } else if intentDataStore.pendingDeepLink != nil {
+                    consumePendingIntentDeepLinkIfUnlocked()
                 } else if notificationManager.pendingNavigationTarget != nil {
                     consumePendingNotificationNavigationIfUnlocked()
                 } else {
@@ -226,6 +250,12 @@ struct ContentView: View {
             }
             .macOSSheetFrame(minWidth: 680, idealWidth: 780, minHeight: 560, idealHeight: 640)
         }
+        .sheet(isPresented: $showingDeepLinkAddPayable) {
+            NavigationStack {
+                AddEditPayableSheet()
+            }
+            .macOSSheetFrame(minWidth: 560, idealWidth: 590, minHeight: 600, idealHeight: 690)
+        }
         #if os(macOS)
         .sheet(isPresented: $showingGlobalNewPayableSheet) {
             NavigationStack {
@@ -274,6 +304,28 @@ struct ContentView: View {
         }
     }
 
+    private func consumePendingIntentDeepLinkIfUnlocked() {
+        guard !biometricLockEnabled || biometricAuthManager.isUnlocked else { return }
+        guard let link = intentDataStore.consumePendingDeepLink() else { return }
+        applyDeepLink(link)
+    }
+
+    private static func extractPayableUUID(fromSpotlightIdentifier raw: String) -> UUID? {
+        if let direct = UUID(uuidString: raw) {
+            return direct
+        }
+        // AppIntents IndexedEntity Spotlight identifiers often append or embed the entity UUID
+        if let lastSegment = raw.split(separator: "/").last,
+           let parsed = UUID(uuidString: String(lastSegment)) {
+            return parsed
+        }
+        if let lastDot = raw.split(separator: ".").last,
+           let parsed = UUID(uuidString: String(lastDot)) {
+            return parsed
+        }
+        return nil
+    }
+
     private func applyDeepLink(_ link: WidgetDeepLink) {
         switch link {
         case .allPayables:
@@ -284,9 +336,40 @@ struct ContentView: View {
             if horizontalSizeClass == .regular {
                 splitDestination = .payables(.all)
             } else {
+                compactPayablesFilter = .all
                 selectedTab = .payables
             }
             #endif
+
+        case .thisWeek:
+            deepLinkedPayable = nil
+            #if os(macOS)
+            sidebarSelection = .thisWeek
+            #else
+            if horizontalSizeClass == .regular {
+                splitDestination = .payables(.thisWeek)
+            } else {
+                compactPayablesFilter = .thisWeek
+                selectedTab = .payables
+            }
+            #endif
+
+        case .thisMonth:
+            deepLinkedPayable = nil
+            #if os(macOS)
+            sidebarSelection = .thisMonth
+            #else
+            if horizontalSizeClass == .regular {
+                splitDestination = .payables(.thisMonth)
+            } else {
+                compactPayablesFilter = .thisMonth
+                selectedTab = .payables
+            }
+            #endif
+
+        case .addPayable:
+            deepLinkedPayable = nil
+            showingDeepLinkAddPayable = true
 
         case .payable(let id):
             let descriptor = FetchDescriptor<Payable>(
@@ -409,7 +492,8 @@ struct ContentView: View {
                 }
                 .tag(TabItem.dashboard)
 
-            PayablesListView(filter: .all, onBack: navigateBackToDashboard)
+            PayablesListView(filter: compactPayablesFilter, onBack: navigateBackToDashboard)
+                .id(compactPayablesFilter.id)
                 .tabItem {
                     Label("Payables", systemImage: "list.bullet.rectangle.portrait.fill")
                 }

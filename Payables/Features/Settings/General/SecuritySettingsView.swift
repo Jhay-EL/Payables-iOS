@@ -97,5 +97,8 @@ struct SecuritySettingsView: View {
         .onAppear {
             biometricAuthManager.updateBiometryType()
         }
+        .onChange(of: biometricLockEnabled) { _, _ in
+            PayableSpotlightIndexer.shared.scheduleReindexIfEnabled(delayMilliseconds: 100)
+        }
     }
 }

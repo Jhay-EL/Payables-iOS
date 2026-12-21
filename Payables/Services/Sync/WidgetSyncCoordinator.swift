@@ -19,6 +19,13 @@ final class WidgetSyncCoordinator {
     private var didSaveObserver: NSObjectProtocol?
     private var remoteChangeObserver: NSObjectProtocol?
     private var debounceTask: Task<Void, Never>?
+    private var lastSyncedContentKey: Data?
+
+    private struct SnapshotContentKey: Encodable {
+        let defaultCurrency: String
+        let liveRatesPerUSD: [String: Double]
+        let items: [WidgetPayableItem]
+    }
 
     private init() {}
 
@@ -65,8 +72,9 @@ final class WidgetSyncCoordinator {
         }
     }
 
-    /// Immediately exports active payables into the shared App Group snapshot and reloads WidgetKit timelines.
-    func syncNow(modelContext: ModelContext? = nil) {
+    /// Immediately exports active payables into the shared App Group snapshot and reloads WidgetKit timelines
+    /// (skipping redundant disk writes and WidgetKit timeline reloads when snapshot content is unchanged).
+    func syncNow(modelContext: ModelContext? = nil, force: Bool = false) {
         guard let context = modelContext ?? observedContainer?.mainContext else { return }
 
         let descriptor = FetchDescriptor<Payable>(sortBy: [SortDescriptor(\.nextDueDate)])
@@ -76,6 +84,17 @@ final class WidgetSyncCoordinator {
         let defaultCurrency = UserDefaults.standard.string(forKey: "defaultCurrency") ?? "USD"
         let liveRates = CurrencyExchangeService.shared.ratesPerUSD
 
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let contentKey = try? encoder.encode(SnapshotContentKey(
+            defaultCurrency: defaultCurrency,
+            liveRatesPerUSD: liveRates,
+            items: activeItems
+        ))
+        if !force, let contentKey, contentKey == lastSyncedContentKey {
+            return
+        }
+
         let snapshot = WidgetSnapshot(
             generatedAt: Date(),
             defaultCurrency: defaultCurrency,
@@ -84,6 +103,7 @@ final class WidgetSyncCoordinator {
         )
 
         WidgetSharedStore.saveSnapshot(snapshot)
+        lastSyncedContentKey = contentKey
         WidgetCenter.shared.reloadAllTimelines()
     }
 

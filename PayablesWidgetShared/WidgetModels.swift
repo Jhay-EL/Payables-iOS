@@ -322,6 +322,9 @@ public struct WidgetAppearanceConfig: Codable, Equatable, Sendable {
 
 public enum WidgetDeepLink: Equatable, Sendable {
     case allPayables
+    case thisWeek
+    case thisMonth
+    case addPayable
     case payable(id: UUID)
     case scanSharedEmail
 
@@ -329,6 +332,12 @@ public enum WidgetDeepLink: Equatable, Sendable {
         switch self {
         case .allPayables:
             return URL(string: "\(PayablesWidgetConstants.urlScheme)://all")!
+        case .thisWeek:
+            return URL(string: "\(PayablesWidgetConstants.urlScheme)://upcoming/week")!
+        case .thisMonth:
+            return URL(string: "\(PayablesWidgetConstants.urlScheme)://upcoming/month")!
+        case .addPayable:
+            return URL(string: "\(PayablesWidgetConstants.urlScheme)://add")!
         case .payable(let id):
             return URL(string: "\(PayablesWidgetConstants.urlScheme)://payable/\(id.uuidString)")!
         case .scanSharedEmail:
@@ -339,11 +348,22 @@ public enum WidgetDeepLink: Equatable, Sendable {
     public static func parse(_ url: URL) -> WidgetDeepLink? {
         guard url.scheme?.lowercased() == PayablesWidgetConstants.urlScheme else { return nil }
         let host = url.host()?.lowercased() ?? ""
+        let segments = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
         switch host {
         case "all":
             return .allPayables
+        case "upcoming":
+            switch segments.first?.lowercased() {
+            case "week":
+                return .thisWeek
+            case "month":
+                return .thisMonth
+            default:
+                return .allPayables
+            }
+        case "add":
+            return .addPayable
         case "payable":
-            let segments = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
             if let first = segments.first, let uuid = UUID(uuidString: first) {
                 return .payable(id: uuid)
             }
