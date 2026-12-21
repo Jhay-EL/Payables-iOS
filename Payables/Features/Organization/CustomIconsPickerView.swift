@@ -367,13 +367,17 @@ struct CustomIconsPickerView: View {
                                         focusedBrandForVariants = nil
                                     }
                                 } label: {
-                                    Label("All Results", systemImage: "chevron.left")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(appearance.effectiveAccentColor)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(appearance.effectiveAccentColor.opacity(0.12))
-                                        .clipShape(Capsule())
+                                    let accent = appearance.effectiveAccentColor
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "chevron.left")
+                                            .font(.caption.weight(.semibold))
+                                        Text("All Results")
+                                            .font(.caption.weight(.semibold))
+                                    }
+                                    .foregroundStyle(accent.contrastingForegroundColor)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(accent, in: Capsule())
                                 }
                                 .buttonStyle(.plain)
 
@@ -389,12 +393,12 @@ struct CustomIconsPickerView: View {
                             Spacer()
 
                             Text("\(displayedSVGItems.count) \(displayedSVGItems.count == 1 ? "logo" : "logos")")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(.white)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)
-                                .background(Color.secondary.opacity(0.14))
-                                .clipShape(Capsule())
+                                .background(Color.gray, in: Capsule())
                         }
                         .padding(.horizontal, 16)
 
@@ -567,12 +571,12 @@ struct CustomIconsPickerView: View {
                                 .font(.headline)
                             Spacer()
                             Text("\(flattenedBrandfetchVariations.count) available")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(.white)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)
-                                .background(Color.secondary.opacity(0.14))
-                                .clipShape(Capsule())
+                                .background(Color.gray, in: Capsule())
                         }
                         .padding(.horizontal, 16)
 
@@ -660,10 +664,13 @@ struct CustomIconsPickerView: View {
         VStack(spacing: 12) {
             if !isSelectionMode {
                 PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                    let accent = appearance.effectiveAccentColor
+                    let foreground = accent.contrastingForegroundColor
                     HStack(spacing: 8) {
                         if isImportingPhoto {
                             ProgressView()
                                 .controlSize(.small)
+                                .tint(foreground)
                             Text("Importing Image...")
                         } else {
                             Image(systemName: "photo.badge.plus")
@@ -671,11 +678,10 @@ struct CustomIconsPickerView: View {
                         }
                     }
                     .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(foreground)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
-                    .background(appearance.effectiveAccentColor.opacity(0.14))
-                    .foregroundStyle(appearance.effectiveAccentColor)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, 16)

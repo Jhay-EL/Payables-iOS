@@ -510,28 +510,20 @@ struct PayableDetailView: View {
                 HStack(spacing: 6) {
                     Image(systemName: statusInfo.icon)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(statusInfo.color)
 
                     Text(statusInfo.text)
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(statusInfo.color)
 
                     Text("·")
                         .font(.footnote.weight(.bold))
-                        .foregroundStyle(.tertiary)
 
                     Text(payable.isRecurring ? payable.billingCycle.displayName : "One-time")
                         .font(.footnote.weight(.medium))
-                        .foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 10)
+                .foregroundStyle(statusInfo.color.contrastingForegroundColor)
+                .padding(.horizontal, 11)
                 .padding(.vertical, 5)
-                .background(statusInfo.color.opacity(0.14))
-                .overlay(
-                    Capsule()
-                        .strokeBorder(statusInfo.color.opacity(0.28), lineWidth: 0.75)
-                )
-                .clipShape(Capsule())
+                .background(statusInfo.color, in: Capsule())
             }
 
             Spacer(minLength: 16)
@@ -864,17 +856,17 @@ struct PayableDetailView: View {
                     if isFuture {
                         Text("Scheduled")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(brandAccent)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(brandAccent.opacity(0.14), in: Capsule())
+                            .foregroundStyle(brandAccent.contrastingForegroundColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(brandAccent, in: Capsule())
                     } else if isCurrent {
                         Text("Current")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color.primary.opacity(0.08), in: Capsule())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.gray, in: Capsule())
                     }
 
                     Spacer()
@@ -942,23 +934,20 @@ struct PayableDetailView: View {
             HStack(spacing: 6) {
                 Image(systemName: statusInfo.icon)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(statusInfo.color)
 
                 Text(statusInfo.text)
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(statusInfo.color)
 
                 Text("·")
                     .font(.footnote.weight(.bold))
-                    .foregroundStyle(.tertiary)
 
                 Text(payable.isRecurring ? payable.billingCycle.displayName : "One-time")
                     .font(.footnote.weight(.medium))
-                    .foregroundStyle(.secondary)
             }
+            .foregroundStyle(statusInfo.color.contrastingForegroundColor)
             .padding(.horizontal, 13)
             .padding(.vertical, 7)
-            .modifier(DetailStatusPillGlassModifier(tint: statusInfo.color))
+            .background(statusInfo.color, in: Capsule())
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
@@ -1366,36 +1355,6 @@ struct PayableDetailView: View {
             NotificationManager.shared.scheduleNotification(for: payable, daysBefore: reminderDaysBefore)
         } else {
             NotificationManager.shared.cancelNotification(for: payable)
-        }
-    }
-}
-
-private struct DetailStatusPillGlassModifier: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorScheme) private var colorScheme
-
-    let tint: Color
-
-    func body(content: Content) -> some View {
-        if reduceTransparency {
-            content
-                .background(tint.opacity(colorScheme == .dark ? 0.22 : 0.14), in: Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(tint.opacity(colorScheme == .dark ? 0.34 : 0.24), lineWidth: 0.75)
-                )
-        } else {
-            #if os(visionOS)
-            content
-                .background(tint.opacity(0.16), in: Capsule())
-                .glassBackgroundEffect(in: .capsule)
-            #else
-            content
-                .glassEffect(
-                    .regular.tint(tint.opacity(colorScheme == .dark ? 0.20 : 0.13)),
-                    in: .capsule
-                )
-            #endif
         }
     }
 }

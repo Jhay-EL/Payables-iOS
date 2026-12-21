@@ -14,20 +14,22 @@ struct FilterActiveChip: View {
     let onRemove: () -> Void
 
     var body: some View {
+        let accent = appearance.effectiveAccentColor
+        let foreground = accent.contrastingForegroundColor
+
         HStack(spacing: 5) {
             Text(label)
-                .font(.caption.weight(.medium))
+                .font(.caption.weight(.semibold))
             Button(action: onRemove) {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.caption)
+                    .font(.caption.weight(.semibold))
             }
             .buttonStyle(.plain)
         }
+        .foregroundStyle(foreground)
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
-        .background(appearance.effectiveAccentColor.opacity(0.15))
-        .foregroundStyle(appearance.effectiveAccentColor)
-        .clipShape(Capsule())
+        .background(accent, in: Capsule())
     }
 }
 

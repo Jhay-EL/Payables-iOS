@@ -128,11 +128,10 @@ struct DesktopSectionHeader: View {
                 Text("\(count)")
                     .font(.caption.weight(.semibold))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 7)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 2)
-                    .background(Color.secondary.opacity(0.14))
-                    .clipShape(Capsule())
+                    .background(Color.gray, in: Capsule())
             }
 
             Spacer(minLength: 8)

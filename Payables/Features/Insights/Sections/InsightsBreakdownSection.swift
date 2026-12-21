@@ -42,17 +42,17 @@ extension InsightsView {
                 }
             }
         } label: {
+            let accent = appearance.effectiveAccentColor
             HStack(spacing: 4) {
                 Text(spendingTimeframe.displayName)
                     .font(.caption.weight(.semibold))
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.caption2.weight(.semibold))
             }
-            .foregroundStyle(appearance.effectiveAccentColor)
+            .foregroundStyle(accent.contrastingForegroundColor)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(appearance.effectiveAccentColor.opacity(colorScheme == .dark ? 0.18 : 0.12))
-            .clipShape(Capsule())
+            .background(accent, in: Capsule())
             .textCase(nil)
         }
         #endif

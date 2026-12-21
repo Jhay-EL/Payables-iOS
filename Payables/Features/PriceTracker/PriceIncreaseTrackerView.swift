@@ -487,11 +487,11 @@ private struct PriceAlertCard: View {
                         Text(alert.payableName)
                             .font(.headline)
                         Text(alert.regionName)
-                            .font(.caption2.weight(.medium))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color.secondary.opacity(0.14))
-                            .clipShape(Capsule())
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.gray, in: Capsule())
                     }
 
                     Text("\(alert.sourceName) · \(alert.publishedAt.formatted(date: .abbreviated, time: .omitted))")
@@ -520,14 +520,15 @@ private struct PriceAlertCard: View {
 
             if let newPrice = alert.detectedNewPrice {
                 HStack(spacing: 6) {
-                    Label("Detected new price: \(newPrice) \(alert.detectedCurrency ?? alert.currentCurrency)", systemImage: "exclamationmark.triangle.fill")
+                    Image(systemName: "exclamationmark.triangle.fill")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.red)
+                    Text("Detected new price: \(newPrice) \(alert.detectedCurrency ?? alert.currentCurrency)")
+                        .font(.caption.weight(.semibold))
                 }
+                .foregroundStyle(.white)
                 .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color.red.opacity(0.12))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(.vertical, 5)
+                .background(Color.red, in: Capsule())
             }
 
             HStack(spacing: 10) {

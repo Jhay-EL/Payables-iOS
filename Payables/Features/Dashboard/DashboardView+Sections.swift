@@ -339,11 +339,10 @@ extension DashboardView {
                 Text("\(badgeCount)")
                     .font(.caption.bold())
                     .monospacedDigit()
-                    .foregroundStyle(.white)
+                    .foregroundStyle(badgeTint.contrastingForegroundColor)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(badgeTint)
-                    .clipShape(Capsule())
+                    .background(badgeTint, in: Capsule())
             }
         }
         .frame(minHeight: 46)

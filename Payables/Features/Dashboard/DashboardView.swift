@@ -550,12 +550,11 @@ struct DashboardView: View {
                                 Spacer(minLength: 8)
 
                                 Text("\(activeCount(for: category))")
-                                    .appAmountFont(.subheadline, weight: .medium)
-                                    .foregroundStyle(.secondary)
+                                    .appAmountFont(.caption, weight: .semibold)
+                                    .foregroundStyle(.white)
                                     .padding(.horizontal, 8)
-                                    .padding(.vertical, 2)
-                                    .background(Color.secondary.opacity(0.12))
-                                    .clipShape(Capsule())
+                                    .padding(.vertical, 3)
+                                    .background(Color.gray, in: Capsule())
 
                                 Image(systemName: "chevron.right")
                                     .font(.caption.weight(.semibold))

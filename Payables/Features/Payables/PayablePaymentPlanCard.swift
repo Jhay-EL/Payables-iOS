@@ -292,56 +292,19 @@ struct PayablePaymentPlanCard: View {
         if summary.items.isEmpty {
             Text(paymentCountBadgeText)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.white)
                 .monospacedDigit()
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(
-                    Capsule()
-                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
-                )
+                .background(Color.gray, in: Capsule())
         } else {
-            switch appearance.badgeStyle {
-            case .gradient:
-                Text(paymentCountBadgeText)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(accent.contrastingForegroundColor)
-                    .monospacedDigit()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule()
-                            .fill(accent.gradient)
-                    )
-
-            case .tintedGlass:
-                Text(paymentCountBadgeText)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(indicatorAccent)
-                    .monospacedDigit()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule()
-                            .fill(indicatorAccent.opacity(colorScheme == .dark ? 0.18 : 0.12))
-                    )
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(indicatorAccent.opacity(0.32), lineWidth: 0.75)
-                    )
-
-            case .monochrome:
-                Text(paymentCountBadgeText)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary.opacity(0.88))
-                    .monospacedDigit()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule()
-                            .fill(Color.primary.opacity(0.09))
-                    )
-            }
+            Text(paymentCountBadgeText)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(accent.contrastingForegroundColor)
+                .monospacedDigit()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(accent, in: Capsule())
         }
     }
 

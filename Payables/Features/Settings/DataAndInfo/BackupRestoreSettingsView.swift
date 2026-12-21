@@ -403,13 +403,10 @@ struct BackupRestoreSettingsView: View {
                 } else if let badgeExtension {
                     Text(".\(badgeExtension)")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 7)
+                        .foregroundStyle(tint.contrastingForegroundColor)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(
-                            Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
-                            in: Capsule()
-                        )
+                        .background(tint, in: Capsule())
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

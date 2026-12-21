@@ -349,7 +349,7 @@ struct EmailScanReviewView: View {
                             statusMetricPill(
                                 count: alreadyTrackedIndices.count,
                                 label: "Tracked",
-                                tint: .secondary
+                                tint: .gray
                             )
                         }
                         Spacer(minLength: 0)
@@ -486,18 +486,13 @@ struct EmailScanReviewView: View {
     }
 
     private func statusMetricPill(count: Int, label: String, tint: Color) -> some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(tint)
-                .frame(width: 6, height: 6)
-            Text("\(count) \(label)")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.primary)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(tint.opacity(colorScheme == .dark ? 0.16 : 0.10))
-        .clipShape(Capsule())
+        Text("\(count) \(label)")
+            .font(.caption.weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(tint.contrastingForegroundColor)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(tint, in: Capsule())
     }
 
     private var allNewSelected: Bool {
@@ -585,16 +580,15 @@ struct EmailScanReviewView: View {
                             let oldFormatted = CurrencyConverter.format(amount: oldAmount, currencyCode: oldCurrency)
                             HStack(spacing: 4) {
                                 Image(systemName: "arrow.up.right.circle.fill")
-                                    .font(.caption2)
+                                    .font(.caption2.weight(.semibold))
                                 Text("\(oldFormatted) → \(detected.formattedAmount)")
                                     .font(.caption2.weight(.semibold))
                                     .monospacedDigit()
                             }
-                            .foregroundStyle(.orange)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color.orange.opacity(colorScheme == .dark ? 0.18 : 0.12))
-                            .clipShape(Capsule())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.orange, in: Capsule())
                             .padding(.top, 1)
                         } else if item.status == .alreadyTracked, let existingTitle = item.matchedPayableTitle {
                             Text("Already tracked as \(existingTitle)")

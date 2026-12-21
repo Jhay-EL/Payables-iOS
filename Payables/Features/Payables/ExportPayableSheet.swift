@@ -231,10 +231,10 @@ struct ExportPayableSheet: View {
 
                         Text(".\(format.fileExtension)")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
+                            .foregroundStyle(format.badgeTint.contrastingForegroundColor)
+                            .padding(.horizontal, 7)
                             .padding(.vertical, 2)
-                            .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06), in: Capsule())
+                            .background(format.badgeTint, in: Capsule())
                     }
 
                     Text(format.singlePayableSubtitle)
@@ -271,22 +271,17 @@ struct ExportPayableSheet: View {
         return HStack(spacing: 9) {
             Image(systemName: feedback.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(tint)
 
             Text(feedback.message)
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.primary)
+                .font(.footnote.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
 
             Spacer(minLength: 0)
         }
+        .foregroundStyle(.white)
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
-        .background(tint.opacity(colorScheme == .dark ? 0.16 : 0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(tint.opacity(0.25), lineWidth: 0.7)
-        )
+        .background(tint, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     // MARK: - Export Execution

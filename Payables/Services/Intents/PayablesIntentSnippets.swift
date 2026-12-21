@@ -114,11 +114,11 @@ struct SpendingSummarySnippetView: View {
                 Spacer()
                 Text("\(summary.activeCount) active")
                     .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 8)
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9)
                     .padding(.vertical, 3)
-                    .background(Color.accentColor.opacity(0.14))
-                    .foregroundStyle(Color.accentColor)
-                    .clipShape(Capsule())
+                    .background(Color.accentColor, in: Capsule())
             }
 
             HStack(alignment: .firstTextBaseline, spacing: 16) {

@@ -208,11 +208,10 @@ struct IntegrationsSettingsView: View {
 
                 Text("Active")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(.white)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
-                    .background(Color.green.opacity(isDark ? 0.18 : 0.12))
-                    .clipShape(Capsule())
+                    .background(Color.green, in: Capsule())
             }
 
             // Frosted Siri voice prompt preview strip

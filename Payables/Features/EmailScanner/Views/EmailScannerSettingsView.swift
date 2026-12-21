@@ -11,6 +11,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct EmailScannerSettingsView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appAppearance) private var appearance
+
     @State private var accountStore = EmailAccountStore.shared
     @State private var scannerService = AppleIntelligenceEmailScannerService.shared
 
@@ -86,7 +89,7 @@ struct EmailScannerSettingsView: View {
                         ConnectEmailAccountView()
                     } label: {
                         HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-                            NativeIconBadge(systemName: "plus.circle.fill", tint: .blue, useAppAccent: true)
+                            NativeIconBadge(systemName: "plus", tint: .blue, useAppAccent: true)
 
                             VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                                 Text("Add Email Account")
@@ -107,12 +110,24 @@ struct EmailScannerSettingsView: View {
                     NavigationLink {
                         ConnectEmailAccountView()
                     } label: {
-                        Label("Add Another Email Account", systemImage: "plus.circle")
+                        HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                            NativeIconBadge(systemName: "plus", tint: .blue, useAppAccent: true)
+
+                            Text("Add Another Email Account")
+                                .font(.body)
+                                .foregroundStyle(.primary)
+                                .nativeSeparatorAlignedToText()
+                        }
                     }
                 }
             } header: {
                 Text("Email Accounts")
+            } footer: {
+                if !accountStore.accounts.isEmpty {
+                    Text("Toggle accounts on or off to choose which inboxes are scanned. Credentials stay encrypted in Apple Keychain.")
+                }
             }
+            .nativeAdaptiveRowBackground()
 
             // MARK: - 3. Quick Paste / Import .eml / Share Extension
             Section {
@@ -322,17 +337,25 @@ struct EmailScannerSettingsView: View {
 
     @ViewBuilder
     private func accountRow(_ account: EmailAccountConfig) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let isTesting = testingAccountID == account.id
+        let accent = appearance.effectiveAccentColor
+        let accentForeground = accent.contrastingForegroundColor
+
+        VStack(alignment: .leading, spacing: 12) {
+            // Account Identity & Standard Toggle
             HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                 NativeIconBadge(systemName: account.provider.systemImage, tint: account.provider.tintColor)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                     Text(account.email)
                         .font(.body.weight(.medium))
+                        .foregroundStyle(account.enabled ? .primary : .secondary)
                         .lineLimit(1)
+                        .truncationMode(.middle)
                     Text("\(account.provider.displayName) · \(account.authBadge)")
-                        .font(.caption)
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
 
                 Spacer(minLength: 8)
@@ -344,40 +367,85 @@ struct EmailScannerSettingsView: View {
                 .labelsHidden()
             }
 
+            // Connection Test Feedback (solid semantic capsule with crisp single-tone foreground)
             if let status = accountStatusByID[account.id] {
-                Text(status.message)
-                    .font(.caption)
-                    .foregroundStyle(status.isSuccess ? .green : .red)
+                let statusColor: Color = status.isSuccess ? .green : .red
+                HStack(spacing: 6) {
+                    Image(systemName: status.isSuccess ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                        .font(.caption.weight(.semibold))
+                    Text(status.message)
+                        .font(.caption.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(statusColor)
+                .clipShape(Capsule())
             }
 
-            HStack(spacing: 12) {
+            Divider()
+                .opacity(0.55)
+
+            // Symmetrical Solid Single-Tone Action Capsules
+            HStack(spacing: 10) {
                 Button {
                     Task { await testConnection(for: account) }
                 } label: {
                     HStack(spacing: 6) {
-                        if testingAccountID == account.id {
-                            ProgressView().controlSize(.mini)
+                        if isTesting {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .tint(accentForeground)
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.caption.weight(.semibold))
                         }
-                        Text(testingAccountID == account.id ? "Testing…" : "Test Connection")
-                            .font(.caption.weight(.medium))
+                        Text(isTesting ? "Testing…" : "Test Connection")
+                            .font(.footnote.weight(.semibold))
                     }
+                    .foregroundStyle(accentForeground)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(accent)
+                    .clipShape(Capsule())
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(.plain)
                 .disabled(testingAccountID != nil)
+                .opacity(testingAccountID != nil && !isTesting ? 0.5 : 1.0)
 
-                Spacer()
+                Spacer(minLength: 8)
 
-                Button(role: .destructive) {
+                Button {
                     accountPendingDelete = account
                 } label: {
-                    Label("Remove", systemImage: "trash")
-                        .font(.caption)
+                    HStack(spacing: 5) {
+                        Image(systemName: "trash")
+                            .font(.caption.weight(.semibold))
+                        Text("Remove")
+                            .font(.footnote.weight(.semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Color.red)
+                    .clipShape(Capsule())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
             }
         }
         .padding(.vertical, 4)
+        .alignmentGuide(.listRowSeparatorLeading) { dimensions in
+            dimensions[.leading] + NativeMetrics.rowIconSize + NativeMetrics.iconToLabelSpacing
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) {
+                accountPendingDelete = account
+            } label: {
+                Label("Remove", systemImage: "trash")
+            }
+        }
     }
 
     // MARK: - Helpers

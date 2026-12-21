@@ -246,11 +246,10 @@ struct AiAdvisorView: View {
                                                         Spacer()
                                                         Text(flag.flagType.rawValue)
                                                             .font(.caption2.bold())
+                                                            .foregroundStyle(.white)
                                                             .padding(.horizontal, 8)
                                                             .padding(.vertical, 3)
-                                                            .background(Color.orange.opacity(0.16))
-                                                            .foregroundStyle(.orange)
-                                                            .clipShape(Capsule())
+                                                            .background(Color.orange, in: Capsule())
                                                     }
                                                     Text(flag.reason)
                                                         .font(.footnote)
@@ -371,11 +370,10 @@ struct AiAdvisorView: View {
 
                     Text(report.spendingVerdict)
                         .font(.caption.bold())
+                        .foregroundStyle(.indigo)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(.white.opacity(0.22))
-                        .clipShape(Capsule())
-                        .foregroundStyle(.white)
+                        .background(Color.white, in: Capsule())
                 }
 
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -454,11 +452,10 @@ struct AiAdvisorView: View {
                             Spacer()
                             Text(flag.flagType.rawValue)
                                 .font(.caption2.bold())
+                                .foregroundStyle(.white)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
-                                .background(Color.orange.opacity(0.16))
-                                .foregroundStyle(.orange)
-                                .clipShape(Capsule())
+                                .background(Color.orange, in: Capsule())
                         }
 
                         Text(flag.reason)
@@ -603,12 +600,11 @@ private struct AskAiComposerView: View {
                         Button(prompt) {
                             triggerSubmit(prompt)
                         }
-                        .font(.caption.weight(.medium))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(accentColor.contrastingForegroundColor)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 6)
-                        .background(accentColor.opacity(0.12))
-                        .foregroundStyle(accentColor)
-                        .clipShape(Capsule())
+                        .background(accentColor, in: Capsule())
                         .buttonStyle(.plain)
                     }
                 }
