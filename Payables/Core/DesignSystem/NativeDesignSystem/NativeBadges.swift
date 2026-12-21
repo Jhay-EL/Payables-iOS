@@ -159,16 +159,14 @@ struct NativePayableIconBadge: View {
         if let cached = CustomIconsStore.shared.loadImage(fileName: customIconFileName) {
             return cached
         }
-        if let customIconData, let image = PlatformImage(data: customIconData) {
-            return image
-        }
-        return nil
+        return CustomIconsStore.shared.loadImage(fromData: customIconData)
     }
 
     var body: some View {
         if let image = resolvedImage {
             let metrics = CustomIconsStore.shared.visualMetrics(
                 for: customIconFileName,
+                fallbackData: customIconData,
                 fallbackImage: image
             )
             customImageBadge(image: image, metrics: metrics)

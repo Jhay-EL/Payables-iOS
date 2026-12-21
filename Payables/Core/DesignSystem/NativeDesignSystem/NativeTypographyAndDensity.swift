@@ -35,9 +35,19 @@ private struct AppRowDensityModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         #if os(iOS)
-        let vInset: CGFloat = (appearance.listDensity == .compact ? 6 : 11) + extraVerticalPadding
+        let baseVertical: CGFloat = appearance.listDensity == .compact
+            ? NativeMetrics.listRowVerticalInsetCompact
+            : NativeMetrics.listRowVerticalInsetComfortable
+        let vInset: CGFloat = baseVertical + extraVerticalPadding
         content
-            .listRowInsets(EdgeInsets(top: vInset, leading: 16, bottom: vInset, trailing: 16))
+            .listRowInsets(
+                EdgeInsets(
+                    top: vInset,
+                    leading: NativeMetrics.listRowHorizontalInset,
+                    bottom: vInset,
+                    trailing: NativeMetrics.listRowHorizontalInset
+                )
+            )
         #else
         content
             .padding(.vertical, appearance.listDensity.rowVerticalPadding + extraVerticalPadding)

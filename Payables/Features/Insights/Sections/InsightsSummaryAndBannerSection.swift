@@ -28,12 +28,12 @@ extension InsightsView {
                     .animation(heroCounterSpring, value: displayedAmount)
             }
 
-            Picker("Average Cost Timeframe", selection: $avgCostTimeframe.animation(fluidSpring)) {
-                ForEach(SpendingTimeframe.allCases) { tf in
-                    Text(tf.displayName).tag(tf)
-                }
-            }
-            .pickerStyle(.segmented)
+            NativeSegmentedControl(
+                "Average Cost Timeframe",
+                selection: $avgCostTimeframe.animation(fluidSpring),
+                items: SpendingTimeframe.allCases,
+                title: { $0.displayName }
+            )
         }
         .opacity(isVisible ? 1 : 0)
         .offset(y: isVisible ? 0 : 10)

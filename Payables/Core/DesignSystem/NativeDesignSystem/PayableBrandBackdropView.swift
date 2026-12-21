@@ -10,10 +10,43 @@
 //
 
 import SwiftUI
+import Observation
+
+/// Isolated observable holder for scroll offset so `PayableDetailView` can feed
+/// parallax updates straight into `PayableBrandBackdropView` without invalidating
+/// `PayableDetailView.body` or recomputing payment schedules at 120Hz.
+@Observable
+@MainActor
+final class PayableDetailScrollState {
+    var offset: CGFloat = 0
+}
 
 // MARK: - Perceptually Calibrated Brand Bleed Palette
 
 struct PayableBrandBleedPalette {
+    @MainActor private static var paletteCache: [String: PayableBrandBleedPalette] = [:]
+
+    @MainActor
+    static func cached(
+        key: String,
+        primaryColor: Color,
+        companionHexes: [String],
+        colorScheme: ColorScheme
+    ) -> PayableBrandBleedPalette {
+        if let existing = paletteCache[key] {
+            return existing
+        }
+        if paletteCache.count >= 48 {
+            paletteCache.removeAll(keepingCapacity: true)
+        }
+        let built = PayableBrandBleedPalette(
+            primaryColor: primaryColor,
+            companionHexes: companionHexes,
+            colorScheme: colorScheme
+        )
+        paletteCache[key] = built
+        return built
+    }
     let baseCanvas: Color
     let primaryGlow: Color
     let secondaryGlow: Color
@@ -271,13 +304,16 @@ struct PayableBrandBackdropView: View {
     let primaryColor: Color
     var companionHexes: [String] = []
     var scrollOffset: CGFloat = 0
+    var scrollState: PayableDetailScrollState? = nil
 
     private var animationKey: String {
         "\(primaryColor.toHex())-\(companionHexes.joined(separator: ","))-\(colorScheme == .dark ? "d" : "l")"
     }
 
     var body: some View {
-        let palette = PayableBrandBleedPalette(
+        let key = animationKey
+        let palette = PayableBrandBleedPalette.cached(
+            key: key,
             primaryColor: primaryColor,
             companionHexes: companionHexes,
             colorScheme: colorScheme
@@ -286,9 +322,10 @@ struct PayableBrandBackdropView: View {
         // Smooth scroll-linked responsiveness:
         // - Scrolling down softly lifts and attenuates the top aura (like Apple Music / Contacts)
         // - Pulling down gently blooms the hero glow behind the brand icon
-        let clampedPositiveScroll = max(0, min(scrollOffset, 240))
+        let effectiveScrollOffset = scrollState?.offset ?? scrollOffset
+        let clampedPositiveScroll = max(0, min(effectiveScrollOffset, 240))
         let scrollProgress = clampedPositiveScroll / 240.0
-        let pullDownExpansion = max(0, min(-scrollOffset, 90)) / 90.0
+        let pullDownExpansion = max(0, min(-effectiveScrollOffset, 90)) / 90.0
         let scrollOpacityFactor = 1.0 - (scrollProgress * 0.42)
         let verticalParallax = -clampedPositiveScroll * 0.26
 

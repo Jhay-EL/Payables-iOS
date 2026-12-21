@@ -78,7 +78,7 @@ struct SettingsView: View {
                 Section("AI & Integrations") {
                     macSettingsRow(.aiEngine, icon: advisorService.isAppleIntelligenceAvailable ? "apple.intelligence" : "cpu.fill", tint: .purple, title: "AI Engine", value: advisorService.isAppleIntelligenceAvailable ? "Apple Intelligence" : "On-Device")
                     macSettingsRow(.emailScanner, icon: "envelope.badge.shield.half.filled.fill", tint: .blue, title: "AI Email Scanner", value: emailAccountStore.accounts.isEmpty ? "Off" : "\(emailAccountStore.enabledAccounts.count) Active")
-                    macSettingsRow(.integrations, icon: "sparkles", tint: .pink, title: "Siri & Shortcuts")
+                    macSettingsRow(.integrations, icon: "siri", tint: .pink, title: "Siri & Shortcuts")
                 }
 
                 Section("Support & Info") {
@@ -173,153 +173,127 @@ struct SettingsView: View {
             List {
                 // MARK: - General
                 Section("General") {
-                    NavigationLink {
+                    settingsLink(
+                        icon: "bell.fill",
+                        tint: .red,
+                        title: "Notifications",
+                        value: notificationsEnabled ? "On" : "Off"
+                    ) {
                         NotificationSettingsView()
-                    } label: {
-                        SettingsMenuRow(
-                            icon: "bell.fill",
-                            tint: .red,
-                            title: "Notifications",
-                            value: notificationsEnabled ? "On" : "Off"
-                        )
                     }
 
-                    NavigationLink {
+                    settingsLink(
+                        icon: "paintbrush.fill",
+                        tint: appearance.effectiveAccentColor,
+                        title: "Appearance",
+                        value: appearance.settingsSummaryLabel
+                    ) {
                         AppearanceSettingsView()
-                    } label: {
-                        SettingsMenuRow(
-                            icon: "paintbrush.fill",
-                            tint: appearance.effectiveAccentColor,
-                            title: "Appearance",
-                            value: appearance.settingsSummaryLabel
-                        )
                     }
 
-                    NavigationLink {
+                    settingsLink(
+                        icon: "rectangle.3.group.fill",
+                        tint: .indigo,
+                        title: "Widgets"
+                    ) {
                         WidgetSettingsView()
-                    } label: {
-                        SettingsMenuRow(
-                            icon: "rectangle.3.group.fill",
-                            tint: .indigo,
-                            title: "Widgets"
-                        )
                     }
 
-                    NavigationLink {
+                    settingsLink(
+                        icon: "lock.shield.fill",
+                        tint: .blue,
+                        title: "Security",
+                        value: biometricLockEnabled ? biometricAuthManager.biometryName : "Off"
+                    ) {
                         SecuritySettingsView()
-                    } label: {
-                        SettingsMenuRow(
-                            icon: "lock.shield.fill",
-                            tint: .blue,
-                            title: "Security",
-                            value: biometricLockEnabled ? biometricAuthManager.biometryName : "Off"
-                        )
                     }
 
-                    NavigationLink {
+                    settingsLink(
+                        icon: "dollarsign.circle.fill",
+                        tint: .green,
+                        title: "Currency",
+                        value: defaultCurrency
+                    ) {
                         CurrencySettingsView()
-                    } label: {
-                        SettingsMenuRow(
-                            icon: "dollarsign.circle.fill",
-                            tint: .green,
-                            title: "Currency",
-                            value: defaultCurrency
-                        )
                     }
 
-                    NavigationLink {
+                    settingsLink(
+                        icon: "globe",
+                        tint: .teal,
+                        title: "Language",
+                        value: LanguageSettingsView.currentLanguageDisplayName
+                    ) {
                         LanguageSettingsView()
-                    } label: {
-                        SettingsMenuRow(
-                            icon: "globe",
-                            tint: .teal,
-                            title: "Language",
-                            value: LanguageSettingsView.currentLanguageDisplayName
-                        )
                     }
                 }
                 .nativeAdaptiveRowBackground()
 
                 // MARK: - Data Management
                 Section("Data Management") {
-                    NavigationLink {
+                    settingsLink(
+                        icon: "arrow.clockwise.icloud.fill",
+                        tint: .blue,
+                        title: "Backup & Restore"
+                    ) {
                         BackupRestoreSettingsView()
-                    } label: {
-                        SettingsMenuRow(
-                            icon: "arrow.clockwise.icloud.fill",
-                            tint: .blue,
-                            title: "Backup & Restore"
-                        )
                     }
 
-                    NavigationLink {
+                    settingsLink(
+                        icon: "folder.fill",
+                        tint: .orange,
+                        title: "Categories"
+                    ) {
                         CategoryManagerView()
-                    } label: {
-                        SettingsMenuRow(
-                            icon: "folder.fill",
-                            tint: .orange,
-                            title: "Categories"
-                        )
                     }
 
-                    NavigationLink {
+                    settingsLink(
+                        icon: "creditcard.fill",
+                        tint: .mint,
+                        title: "Payment Methods"
+                    ) {
                         PaymentMethodManagerView()
-                    } label: {
-                        SettingsMenuRow(
-                            icon: "creditcard.fill",
-                            tint: .mint,
-                            title: "Payment Methods"
-                        )
                     }
                 }
                 .nativeAdaptiveRowBackground()
 
                 // MARK: - AI & Integrations
                 Section("AI & Integrations") {
-                    NavigationLink {
+                    settingsLink(
+                        icon: advisorService.isAppleIntelligenceAvailable ? "apple.intelligence" : "cpu.fill",
+                        tint: .purple,
+                        title: "AI Engine",
+                        value: advisorService.isAppleIntelligenceAvailable ? "Apple Intelligence" : "On-Device"
+                    ) {
                         AiEngineSettingsView()
-                    } label: {
-                        SettingsMenuRow(
-                            icon: advisorService.isAppleIntelligenceAvailable ? "apple.intelligence" : "cpu.fill",
-                            tint: .purple,
-                            title: "AI Engine",
-                            value: advisorService.isAppleIntelligenceAvailable ? "Apple Intelligence" : "On-Device"
-                        )
                     }
 
-                    NavigationLink {
+                    settingsLink(
+                        icon: "envelope.badge.shield.half.filled.fill",
+                        tint: .blue,
+                        title: "AI Email Scanner",
+                        value: emailAccountStore.accounts.isEmpty ? "Off" : "\(emailAccountStore.enabledAccounts.count) Active"
+                    ) {
                         EmailScannerSettingsView()
-                    } label: {
-                        SettingsMenuRow(
-                            icon: "envelope.badge.shield.half.filled.fill",
-                            tint: .blue,
-                            title: "AI Email Scanner",
-                            value: emailAccountStore.accounts.isEmpty ? "Off" : "\(emailAccountStore.enabledAccounts.count) Active"
-                        )
                     }
 
-                    NavigationLink {
+                    settingsLink(
+                        icon: "siri",
+                        tint: .pink,
+                        title: "Siri & Shortcuts"
+                    ) {
                         IntegrationsSettingsView()
-                    } label: {
-                        SettingsMenuRow(
-                            icon: "sparkles",
-                            tint: .pink,
-                            title: "Siri & Shortcuts"
-                        )
                     }
                 }
                 .nativeAdaptiveRowBackground()
 
                 // MARK: - Support & Info
                 Section("Support & Info") {
-                    NavigationLink {
+                    settingsLink(
+                        icon: "info.circle.fill",
+                        tint: .gray,
+                        title: "About Payables"
+                    ) {
                         AboutSettingsView()
-                    } label: {
-                        SettingsMenuRow(
-                            icon: "info.circle.fill",
-                            tint: .gray,
-                            title: "About Payables"
-                        )
                     }
                 }
                 .nativeAdaptiveRowBackground()
@@ -330,6 +304,26 @@ struct SettingsView: View {
                 biometricAuthManager.updateBiometryType()
             }
         }
+    }
+
+    private func settingsLink<Destination: View>(
+        icon: String,
+        tint: Color,
+        title: String,
+        value: String? = nil,
+        @ViewBuilder destination: () -> Destination
+    ) -> some View {
+        NavigationLink {
+            destination()
+        } label: {
+            SettingsMenuRow(
+                icon: icon,
+                tint: tint,
+                title: title,
+                value: value
+            )
+        }
+        .appRowDensity()
     }
 }
 
@@ -348,6 +342,7 @@ private struct SettingsMenuRow: View {
             Text(title)
                 .font(.body)
                 .foregroundStyle(.primary)
+                .lineLimit(1)
                 .nativeSeparatorAlignedToText()
 
             if let value {
@@ -359,7 +354,6 @@ private struct SettingsMenuRow: View {
                     .lineLimit(1)
             }
         }
-        .appRowDensity()
     }
 }
 

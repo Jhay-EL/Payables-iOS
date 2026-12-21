@@ -52,6 +52,7 @@ extension DashboardView {
                         .foregroundStyle(.secondary)
                         .nativeSeparatorAlignedToText()
                 }
+                .appRowDensity()
                 .nativeAdaptiveRowBackground()
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -64,7 +65,7 @@ extension DashboardView {
                             ) {
                                 selectedPayableForDetail = payable
                             }
-                            .frame(width: 212, height: 138)
+                            .frame(width: 218, height: 138)
                         }
                     }
                     .scrollTargetLayout()
@@ -89,7 +90,7 @@ extension DashboardView {
                 }
             }
             #if os(iOS) || os(visionOS)
-            .padding(.horizontal, isEmpty ? 0 : 16)
+            .padding(.horizontal, isEmpty ? 0 : NativeMetrics.listRowHorizontalInset)
             #endif
         }
         #if os(iOS) || os(visionOS)
@@ -112,6 +113,7 @@ extension DashboardView {
                     }
                     .font(.subheadline.weight(.semibold))
                 }
+                .appRowDensity()
             } else {
                 ForEach(categories) { category in
                     let filter = PayableFilter.category(id: category.id, name: category.name)
@@ -357,14 +359,14 @@ extension DashboardView {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .appRowDensity(extraVerticalPadding: 5)
+            .appRowDensity(extraVerticalPadding: 4)
         } else {
             NavigationLink {
                 destination()
             } label: {
                 rowContent
             }
-            .appRowDensity(extraVerticalPadding: 5)
+            .appRowDensity(extraVerticalPadding: 4)
         }
     }
 }

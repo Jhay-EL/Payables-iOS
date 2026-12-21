@@ -294,12 +294,12 @@ struct InsightsView: View {
 
             Section {
                 VStack(spacing: 14) {
-                    Picker("Breakdown Dimension", selection: breakdownDimensionSelection) {
-                        ForEach(BreakdownDimension.allCases) { dim in
-                            Text(dim.label).tag(dim)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                    NativeSegmentedControl(
+                        "Breakdown Dimension",
+                        selection: breakdownDimensionSelection,
+                        items: BreakdownDimension.allCases,
+                        title: { $0.label }
+                    )
 
                     if breakdownItems.isEmpty {
                         emptyCardState(
@@ -507,14 +507,14 @@ struct InsightsView: View {
 
             Spacer(minLength: 12)
 
-            Picker("Average Cost Timeframe", selection: $avgCostTimeframe.animation(fluidSpring)) {
-                ForEach(SpendingTimeframe.allCases) { tf in
-                    Text(tf.displayName).tag(tf)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
+            NativeSegmentedControl(
+                "Average Cost Timeframe",
+                selection: $avgCostTimeframe.animation(fluidSpring),
+                items: SpendingTimeframe.allCases,
+                title: { $0.displayName },
+                size: .compact,
+                expandsToFill: false
+            )
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 18)

@@ -230,24 +230,24 @@ extension InsightsView {
             }
 
             #if !os(macOS)
-            Picker("Breakdown Dimension", selection: breakdownDimensionSelection) {
-                ForEach(BreakdownDimension.allCases) { dim in
-                    Text(dim.label).tag(dim)
-                }
-            }
-            .pickerStyle(.segmented)
+            NativeSegmentedControl(
+                "Breakdown Dimension",
+                selection: breakdownDimensionSelection,
+                items: BreakdownDimension.allCases,
+                title: { $0.label },
+                placement: .standalone
+            )
             #endif
 
             cardContainer {
                 #if os(macOS)
                 VStack(alignment: .leading, spacing: 16) {
-                    Picker("Breakdown Dimension", selection: breakdownDimensionSelection) {
-                        ForEach(BreakdownDimension.allCases) { dim in
-                            Text(dim.label).tag(dim)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    NativeSegmentedControl(
+                        "Breakdown Dimension",
+                        selection: breakdownDimensionSelection,
+                        items: BreakdownDimension.allCases,
+                        title: { $0.label }
+                    )
 
                     if breakdownItems.isEmpty {
                         emptyCardState(

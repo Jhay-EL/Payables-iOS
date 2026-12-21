@@ -175,7 +175,7 @@ struct AppearanceSettingsView: View {
                     Text("Surface Style")
                         .font(.body)
 
-                    Picker(
+                    NativeSegmentedControl(
                         "Surface Style",
                         selection: Binding(
                             get: { appearance.surfaceStyle },
@@ -185,13 +185,10 @@ struct AppearanceSettingsView: View {
                                 }
                                 selectionHapticTrigger += 1
                             }
-                        )
-                    ) {
-                        ForEach(AppSurfaceStyle.allCases) { style in
-                            Text(style.displayName).tag(style)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                        ),
+                        items: AppSurfaceStyle.allCases,
+                        title: { $0.displayName }
+                    )
                 }
                 .padding(.vertical, 2)
                 .nativeAdaptiveRowBackground()
@@ -229,7 +226,7 @@ struct AppearanceSettingsView: View {
                         .accessibilityHidden(true)
                     }
 
-                    Picker(
+                    NativeSegmentedControl(
                         "Icon Badges",
                         selection: Binding(
                             get: { appearance.badgeStyle },
@@ -239,13 +236,10 @@ struct AppearanceSettingsView: View {
                                 }
                                 selectionHapticTrigger += 1
                             }
-                        )
-                    ) {
-                        ForEach(AppIconBadgeStyle.allCases) { style in
-                            Text(style.displayName).tag(style)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                        ),
+                        items: AppIconBadgeStyle.allCases,
+                        title: { $0.displayName }
+                    )
                 }
                 .padding(.vertical, 2)
                 .nativeAdaptiveRowBackground()
@@ -261,7 +255,7 @@ struct AppearanceSettingsView: View {
                     Text("List Density")
                         .font(.body)
 
-                    Picker(
+                    NativeSegmentedControl(
                         "List Density",
                         selection: Binding(
                             get: { appearance.listDensity },
@@ -271,13 +265,10 @@ struct AppearanceSettingsView: View {
                                 }
                                 selectionHapticTrigger += 1
                             }
-                        )
-                    ) {
-                        ForEach(AppListDensity.allCases) { density in
-                            Text(density.displayName).tag(density)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                        ),
+                        items: AppListDensity.allCases,
+                        title: { $0.displayName }
+                    )
                 }
                 .padding(.vertical, 2)
                 .nativeAdaptiveRowBackground()

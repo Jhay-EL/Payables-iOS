@@ -146,7 +146,7 @@ struct WidgetSettingsView: View {
                     )
                     .animation(sizeMorphAnimation, value: selectedSize)
 
-                    Picker(
+                    NativeSegmentedControl(
                         "Widget Size",
                         selection: Binding(
                             get: { selectedSize },
@@ -155,14 +155,11 @@ struct WidgetSettingsView: View {
                                     selectedSize = newSize
                                 }
                             }
-                        )
-                    ) {
-                        ForEach(PayablesWidgetPreviewSize.allCases) { size in
-                            Text(size.shortLabel).tag(size)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .sensoryFeedback(.selection, trigger: selectedSize)
+                        ),
+                        items: PayablesWidgetPreviewSize.allCases,
+                        title: { $0.shortLabel },
+                        placement: .standalone
+                    )
                 }
                 .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
                 .listRowBackground(Color.clear)
@@ -176,7 +173,7 @@ struct WidgetSettingsView: View {
                         Text("Background Style")
                             .font(.body)
 
-                        Picker(
+                        NativeSegmentedControl(
                             "Background Style",
                             selection: Binding(
                                 get: { config.backgroundStyle },
@@ -186,13 +183,10 @@ struct WidgetSettingsView: View {
                                     }
                                     saveConfigImmediately()
                                 }
-                            )
-                        ) {
-                            ForEach(WidgetBackgroundStyle.allCases) { style in
-                                Text(style.displayTitle).tag(style)
-                            }
-                        }
-                        .pickerStyle(.segmented)
+                            ),
+                            items: WidgetBackgroundStyle.allCases,
+                            title: { $0.displayTitle }
+                        )
                     }
                     .padding(.vertical, 2)
 
@@ -240,7 +234,7 @@ struct WidgetSettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
 
-                        Picker(
+                        NativeSegmentedControl(
                             "Payables to Display",
                             selection: Binding(
                                 get: { config.payablesFilter },
@@ -248,13 +242,10 @@ struct WidgetSettingsView: View {
                                     config.payablesFilter = newFilter
                                     saveConfigImmediately()
                                 }
-                            )
-                        ) {
-                            ForEach(WidgetPayablesFilter.allCases) { filter in
-                                Text(filter.displayTitle).tag(filter)
-                            }
-                        }
-                        .pickerStyle(.segmented)
+                            ),
+                            items: WidgetPayablesFilter.allCases,
+                            title: { $0.displayTitle }
+                        )
                     }
                     .padding(.vertical, 2)
                 }
@@ -268,7 +259,7 @@ struct WidgetSettingsView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    Picker(
+                    NativeSegmentedControl(
                         "Primary Summary",
                         selection: Binding(
                             get: { config.showTomorrow },
@@ -276,12 +267,12 @@ struct WidgetSettingsView: View {
                                 config.showTomorrow = newValue
                                 saveConfigImmediately()
                             }
-                        )
-                    ) {
-                        Text("Next Due").tag(true)
-                        Text("Period Total").tag(false)
-                    }
-                    .pickerStyle(.segmented)
+                        ),
+                        options: [
+                            NativeSegmentedOption(value: true, title: "Next Due"),
+                            NativeSegmentedOption(value: false, title: "Period Total"),
+                        ]
+                    )
                 }
                 .padding(.vertical, 2)
 
@@ -448,7 +439,7 @@ struct WidgetSettingsView: View {
         }
         .padding(.vertical, 2)
 
-        Picker(
+        NativeSegmentedControl(
             "Tint Tone",
             selection: Binding(
                 get: { config.tintTone },
@@ -456,13 +447,10 @@ struct WidgetSettingsView: View {
                     config.tintTone = newTone
                     saveConfigImmediately()
                 }
-            )
-        ) {
-            ForEach(WidgetTintTone.allCases) { tone in
-                Text(tone.displayTitle).tag(tone)
-            }
-        }
-        .pickerStyle(.segmented)
+            ),
+            items: WidgetTintTone.allCases,
+            title: { $0.displayTitle }
+        )
         .padding(.vertical, 2)
     }
 

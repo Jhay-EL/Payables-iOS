@@ -119,8 +119,8 @@ struct AboutSettingsView: View {
             subtitle: "Add customizable Small, Medium, Large, and Lock Screen widgets with adaptive, tinted, or photo backgrounds."
         ),
         AboutFeatureItem(
-            icon: "waveform",
-            color: .teal,
+            icon: "siri",
+            color: .pink,
             title: "Siri, Spotlight & Shortcuts",
             subtitle: "Check upcoming bills hands-free with native App Intents and Shortcuts."
         ),
@@ -345,7 +345,7 @@ struct AboutSettingsView: View {
 
                     policyBlock(
                         title: "4. Public RSS, Currency Rates & Brandfetch",
-                        body: "Payables fetches live currency exchange rates from api.freecurrencyapi.com (primary when configured), with automatic keyless fallbacks to fawazahmed0/currency-api (cdn.jsdelivr.net / latest.currency-api.pages.dev) and api.frankfurter.dev (ECB). Only your 3-letter base currency code is sent. When you scan Price Increase Tracker, it queries public Google News RSS using only cleaned subscription names (skipping generic personal bills). If you look up custom merchant logos, the requested brand name or domain is sent to Brandfetch (api.brandfetch.io)."
+                        body: "Payables fetches live currency exchange rates primarily from Frankfurter (api.frankfurter.dev, open-source lineofflight/frankfurter), with automatic fallbacks to FreecurrencyAPI (api.freecurrencyapi.com, when configured) and fawazahmed0/currency-api (cdn.jsdelivr.net / latest.currency-api.pages.dev). Only your 3-letter base currency code is sent. When you scan Price Increase Tracker, it queries public Google News RSS using only cleaned subscription names (skipping generic personal bills). If you look up custom merchant logos, the requested brand name or domain is sent to Brandfetch (api.brandfetch.io)."
                     )
 
                     policyBlock(

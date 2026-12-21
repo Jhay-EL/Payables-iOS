@@ -23,7 +23,13 @@ enum NativeMetrics {
 
     #if os(iOS)
     static let cardCornerRadius: CGFloat = 26
+    static let listRowHorizontalInset: CGFloat = 20
+    static let listRowVerticalInsetComfortable: CGFloat = 12
+    static let listRowVerticalInsetCompact: CGFloat = 7
     #else
     static let cardCornerRadius: CGFloat = 16
+    static let listRowHorizontalInset: CGFloat = 16
+    static let listRowVerticalInsetComfortable: CGFloat = 10
+    static let listRowVerticalInsetCompact: CGFloat = 6
     #endif
 }
