@@ -182,7 +182,7 @@ struct PayablesFilterSheet: View {
 
                 if !availablePaymentMethods.isEmpty {
                     Section("Payment Methods") {
-                        ForEach(availablePaymentMethods) { method in
+                        ForEach(availablePaymentMethods, id: \.id) { method in
                             Button {
                                 if selectedPaymentMethodIDs.contains(method.id) {
                                     selectedPaymentMethodIDs.remove(method.id)
