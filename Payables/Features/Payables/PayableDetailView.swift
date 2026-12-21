@@ -164,7 +164,7 @@ struct PayableDetailView: View {
         .sheet(isPresented: $showingExportSheet) {
             ExportPayableSheet(payable: payable)
                 #if os(iOS)
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
                 #endif
                 .macOSSheetFrame(minWidth: 440, idealWidth: 480, minHeight: 460, idealHeight: 500)
