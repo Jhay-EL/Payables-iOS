@@ -101,17 +101,123 @@ extension Color {
         contrastingForegroundColor.opacity(relativeLuminance > 0.42 ? 0.72 : 0.82)
     }
 
+    /// Extracts normalized sRGB RGBA components (`0...1`) across UIKit and AppKit.
+    var srgbComponents: (r: Double, g: Double, b: Double, a: Double) {
+        #if canImport(UIKit)
+        let native = UIColor(self)
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        guard native.getRed(&r, green: &g, blue: &b, alpha: &a) else {
+            return (0, 0, 0, 1)
+        }
+        return (Double(r), Double(g), Double(b), Double(a))
+        #elseif canImport(AppKit)
+        let native = NSColor(self)
+        guard let rgbColor = native.usingColorSpace(.sRGB) else {
+            return (0, 0, 0, 1)
+        }
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        rgbColor.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return (Double(r), Double(g), Double(b), Double(a))
+        #else
+        return (0, 0, 0, 1)
+        #endif
+    }
+
+    /// Extracts normalized HSB components (`0...1`) in sRGB across UIKit and AppKit.
+    var hsbComponents: (hue: Double, saturation: Double, brightness: Double, alpha: Double) {
+        #if canImport(UIKit)
+        let native = UIColor(self)
+        var h: CGFloat = 0
+        var s: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        if native.getHue(&h, saturation: &s, brightness: &b, alpha: &a) {
+            return (Double(h), Double(s), Double(b), Double(a))
+        }
+        #elseif canImport(AppKit)
+        let native = NSColor(self)
+        if let rgbColor = native.usingColorSpace(.sRGB) {
+            var h: CGFloat = 0
+            var s: CGFloat = 0
+            var b: CGFloat = 0
+            var a: CGFloat = 0
+            rgbColor.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+            return (Double(h), Double(s), Double(b), Double(a))
+        }
+        #endif
+        let rgb = srgbComponents
+        let maxC = max(rgb.r, rgb.g, rgb.b)
+        let minC = min(rgb.r, rgb.g, rgb.b)
+        let delta = maxC - minC
+        let brightness = maxC
+        let saturation = maxC > 0 ? delta / maxC : 0
+        var hue: Double = 0
+        if delta > 0.0001 {
+            if maxC == rgb.r {
+                hue = ((rgb.g - rgb.b) / delta).truncatingRemainder(dividingBy: 6) / 6
+            } else if maxC == rgb.g {
+                hue = ((rgb.b - rgb.r) / delta + 2) / 6
+            } else {
+                hue = ((rgb.r - rgb.g) / delta + 4) / 6
+            }
+            if hue < 0 { hue += 1 }
+        }
+        return (hue, saturation, brightness, rgb.a)
+    }
+
+    /// Composites a semi-transparent foreground color over an opaque base color in sRGB
+    /// so `MeshGradient` stops remain opaque and free of dark premultiplied-alpha fringes.
+    static func composite(_ foreground: Color, over base: Color) -> Color {
+        let b = base.srgbComponents
+        let f = foreground.srgbComponents
+        let a = max(0.0, min(1.0, f.a))
+        return Color(
+            .sRGB,
+            red: f.r * a + b.r * (1.0 - a),
+            green: f.g * a + b.g * (1.0 - a),
+            blue: f.b * a + b.b * (1.0 - a),
+            opacity: 1.0
+        )
+    }
+
     /// Returns a legible version of this brand color for foreground accents, pills, and indicators
-    /// in the active color scheme (prevents pure black vanishing in Dark Mode or pure white in Light Mode).
+    /// in the active color scheme (prevents pure black vanishing in Dark Mode or pale/white colors in Light Mode).
     func adaptiveBrandAccent(for colorScheme: ColorScheme) -> Color {
         let lum = relativeLuminance
-        if colorScheme == .dark && lum < 0.045 {
-            return Color(white: 0.74)
+        let hsb = hsbComponents
+        if colorScheme == .dark {
+            if lum < 0.045 {
+                if hsb.saturation >= 0.18 {
+                    return Color(
+                        hue: hsb.hue,
+                        saturation: min(hsb.saturation, 0.78),
+                        brightness: 0.72
+                    )
+                }
+                return Color(white: 0.74)
+            }
+            return self
+        } else {
+            if lum > 0.86 && hsb.saturation < 0.18 {
+                return Color(white: 0.34)
+            }
+            // High-luminance chromatic colors (e.g. bright yellow, lime, cyan) need deeper
+            // tone in Light Mode so status badges and toolbar buttons stay crisp and legible.
+            if lum > 0.52 && hsb.saturation >= 0.18 {
+                return Color(
+                    hue: hsb.hue,
+                    saturation: min(1.0, hsb.saturation * 1.08),
+                    brightness: max(0.46, hsb.brightness * 0.64)
+                )
+            }
+            return self
         }
-        if colorScheme == .light && lum > 0.86 {
-            return Color(white: 0.34)
-        }
-        return self
     }
 
     /// Returns a brand color suitable for soft ambient glows and row washes in the active color scheme.

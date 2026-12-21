@@ -131,6 +131,7 @@ private struct AdaptiveListRowSurface: View {
     @Environment(\.colorScheme) private var colorScheme
 
     let customHighlight: Color?
+    let accentOverride: Color?
 
     var body: some View {
         surfaceContent
@@ -154,15 +155,16 @@ private struct AdaptiveListRowSurface: View {
                         ? Color.white.opacity(0.025)
                         : Color.white.opacity(0.30)
                 )
-                .opacity(appearance.useMeshBackdrop ? 0 : 1)
+                .opacity(appearance.useMeshBackdrop || accentOverride != nil ? 0 : 1)
             }
         } else {
             // Liquid Glass: seamless crystalline ultra-thin material with a whisper-soft uniform
             // accent refraction and zero vertical gradient so consecutive rows merge cleanly
+            let resolvedAccent = accentOverride ?? appearance.effectiveAccentColor
             ZStack {
                 Rectangle().fill(.ultraThinMaterial)
                 Rectangle().fill(
-                    appearance.effectiveAccentColor.opacity(colorScheme == .dark ? 0.07 : 0.045)
+                    resolvedAccent.opacity(colorScheme == .dark ? 0.07 : 0.045)
                 )
                 Rectangle().fill(
                     colorScheme == .dark
@@ -182,6 +184,7 @@ struct NativeAdaptiveRowBackgroundModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
 
     var customHighlight: Color? = nil
+    var accentOverride: Color? = nil
 
     private var usesCustomSurface: Bool {
         customHighlight != nil || (!reduceTransparency && appearance.surfaceStyle != .standard)
@@ -198,7 +201,11 @@ struct NativeAdaptiveRowBackgroundModifier: ViewModifier {
         content
             // Let UIKit render native pixel-snapped grouped cell backgrounds in Standard mode
             // to eliminate 1px subpixel dark seams between adjacent rows.
-            .listRowBackground(usesCustomSurface ? AdaptiveListRowSurface(customHighlight: customHighlight) : nil)
+            .listRowBackground(
+                usesCustomSurface
+                    ? AdaptiveListRowSurface(customHighlight: customHighlight, accentOverride: accentOverride)
+                    : nil
+            )
             .listRowSeparatorTint(separatorTint)
     }
 }
@@ -234,7 +241,7 @@ extension View {
         modifier(NativeSurfaceCardModifier(cornerRadius: cornerRadius, interactive: interactive))
     }
 
-    func nativeAdaptiveRowBackground(highlight: Color? = nil) -> some View {
-        modifier(NativeAdaptiveRowBackgroundModifier(customHighlight: highlight))
+    func nativeAdaptiveRowBackground(highlight: Color? = nil, accentOverride: Color? = nil) -> some View {
+        modifier(NativeAdaptiveRowBackgroundModifier(customHighlight: highlight, accentOverride: accentOverride))
     }
 }
