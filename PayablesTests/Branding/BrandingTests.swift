@@ -129,4 +129,79 @@ struct BrandingTests {
         #expect(blackMetrics.needsLightBackingInDarkMode == true)
     }
 
+    @Test func theSVGBundledCatalogLoadsAllBrandsAndReadsOfflineSVGs() {
+        let catalog = TheSVGCatalogService.shared
+        let stats = catalog.stats()
+        #expect(stats.bundledBrandCount >= 8150)
+        #expect(stats.totalVariantCount >= 14000)
+
+        let netflix = catalog.brand(slug: "netflix")
+        #expect(netflix != nil)
+        #expect(netflix?.normalizedHexColor != nil)
+
+        let netflixSVG = catalog.loadSVGString(slug: "netflix", variant: netflix?.primaryVariant ?? "default")
+        #expect(netflixSVG?.contains("<svg") == true)
+
+        let spotify = catalog.brand(slug: "spotify")
+        #expect(spotify != nil)
+        let spotifySVG = catalog.loadSVGString(slug: "spotify", variant: spotify?.primaryVariant ?? "default")
+        #expect(spotifySVG?.contains("<svg") == true)
+    }
+
+    @Test func theSVGOfflineSearchAndEmailScannerMatching() {
+        let catalog = TheSVGCatalogService.shared
+
+        let searchResults = catalog.search(query: "spotify", limit: 10)
+        #expect(searchResults.first?.slug == "spotify")
+
+        let emailMatchByTitle = catalog.findBestMatch(title: "Spotify Premium Family", website: "")
+        #expect(emailMatchByTitle?.slug == "spotify")
+
+        let emailMatchByDomain = catalog.findBestMatch(title: "Streaming Sub", website: "https://www.netflix.com/account")
+        #expect(emailMatchByDomain?.slug == "netflix")
+
+        // Personal generic bills should not falsely match a brand logo
+        let genericBill = catalog.findBestMatch(title: "Apartment Rent", website: "")
+        #expect(genericBill == nil)
+    }
+
+    @Test func theSVGUpdateDiffIdentifiesNewBrandsAndNewVariants() {
+        let remote = [
+            TheSVGBrand(slug: "netflix", title: "Netflix", hex: "E50914", variants: ["default", "mono", "wordmark"]),
+            TheSVGBrand(slug: "brand-new-app", title: "Brand New App", hex: "123456", variants: ["default", "dark"])
+        ]
+
+        let diff = TheSVGCatalogService.computeUpdateDiff(
+            remoteBrands: remote,
+            localBrandSlugs: ["netflix"],
+            hasLocalVariant: { slug, variant in
+                slug == "netflix" && (variant == "default" || variant == "mono")
+            }
+        )
+
+        #expect(diff.hasUpdates == true)
+        #expect(diff.newBrandCount == 1)
+        #expect(diff.newVariantCount == 3) // netflix/wordmark + brand-new-app/{default,dark}
+        #expect(diff.pendingUpdates.count == 2)
+    }
+
+    @Test @MainActor func svgRasterizerCacheKeyMatchesAndReleasesIdleRenderers() async {
+        let rasterizer = SVGRasterizer.shared
+        rasterizer.clearCache()
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="currentColor"/></svg>"#
+
+        let img = await rasterizer.renderImage(
+            svgString: svg,
+            cacheKey: "unit_test_square",
+            pixelSize: 64,
+            currentColorHex: "#FF0000"
+        )
+        #expect(img != nil)
+        #expect(rasterizer.cachedImage(cacheKey: "unit_test_square", pixelSize: 64, currentColorHex: "#FF0000") != nil)
+        #expect(rasterizer.cachedImage(cacheKey: "unit_test_square", pixelSize: 64, currentColorHex: "#00FF00") == nil)
+
+        rasterizer.releaseIdleRenderers()
+        #expect(rasterizer.allocatedRendererCount == 0)
+    }
+
 }

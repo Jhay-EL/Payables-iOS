@@ -19,7 +19,7 @@ import AppKit
 // MARK: - Provider Preference
 
 public enum BrandGeneratorProvider: String, CaseIterable, Identifiable, Sendable {
-    case appleIntelligence = "appleIntelligence"
+    case theSVG = "theSVG"
     case brandfetch = "brandfetch"
 
     public static let storageKey = "brandGeneratorProvider"
@@ -28,28 +28,28 @@ public enum BrandGeneratorProvider: String, CaseIterable, Identifiable, Sendable
 
     public var displayName: String {
         switch self {
-        case .appleIntelligence: return "Apple Intelligence"
+        case .theSVG: return "theSVG Offline"
         case .brandfetch: return "Brandfetch"
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .appleIntelligence: return "On-device icons & brand colors"
-        case .brandfetch: return "Official brand logos & colors via API"
+        case .theSVG: return "8,150+ offline brand logos & colors"
+        case .brandfetch: return "Secondary cloud lookup via API"
         }
     }
 
     public var iconName: String {
         switch self {
-        case .appleIntelligence: return "apple.intelligence"
+        case .theSVG: return "square.grid.2x2.fill"
         case .brandfetch: return "photo.badge.magnifyingglass"
         }
     }
 
     public static var current: BrandGeneratorProvider {
         let raw = UserDefaults.standard.string(forKey: storageKey) ?? ""
-        return BrandGeneratorProvider(rawValue: raw) ?? .appleIntelligence
+        return BrandGeneratorProvider(rawValue: raw) ?? .theSVG
     }
 }
 

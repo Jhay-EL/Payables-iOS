@@ -67,41 +67,108 @@ public nonisolated final class CustomIconsStore: @unchecked Sendable {
 
     private let defaultsKey = "payables_custom_icons_v1"
     private let imageCache = NSCache<NSString, PlatformImage>()
+    private let dataImageCache = NSCache<NSString, PlatformImage>()
     private var metricsCache: [String: CustomIconVisualMetrics] = [:]
+    private var cachedIcons: [SavedCustomIcon]?
+    private var brandColorsByFileName: [String: [String]] = [:]
+    private var missingFileNames: Set<String> = []
+    private let resolvedLogosDirectoryURL: URL
     private let lock = NSLock()
 
     private init() {
         imageCache.countLimit = 120
-    }
+        imageCache.totalCostLimit = 20 * 1024 * 1024
+        dataImageCache.countLimit = 80
+        dataImageCache.totalCostLimit = 12 * 1024 * 1024
 
-    /// Persistent Application Support directory for downloaded & imported custom icons.
-    public var logosDirectoryURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         let dir = appSupport.appendingPathComponent("Payables/BrandLogos", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
-        return dir
+        self.resolvedLogosDirectoryURL = dir
+    }
+
+    /// Persistent Application Support directory for downloaded & imported custom icons.
+    public var logosDirectoryURL: URL {
+        resolvedLogosDirectoryURL
     }
 
     public func fileURL(for fileName: String) -> URL {
-        logosDirectoryURL.appendingPathComponent(fileName)
+        resolvedLogosDirectoryURL.appendingPathComponent(fileName)
+    }
+
+    private func loadMetadataLocked() -> [SavedCustomIcon] {
+        if let cachedIcons {
+            return cachedIcons
+        }
+        guard let data = UserDefaults.standard.data(forKey: defaultsKey),
+              let decoded = try? JSONDecoder().decode([SavedCustomIcon].self, from: data) else {
+            cachedIcons = []
+            brandColorsByFileName = [:]
+            return []
+        }
+        let existing = decoded.filter {
+            FileManager.default.fileExists(atPath: fileURL(for: $0.fileName).path)
+        }
+        cachedIcons = existing
+        var colorsMap: [String: [String]] = [:]
+        colorsMap.reserveCapacity(existing.count)
+        for icon in existing {
+            colorsMap[icon.fileName] = icon.brandColorHexes
+        }
+        brandColorsByFileName = colorsMap
+        return existing
     }
 
     public func listIcons() -> [SavedCustomIcon] {
         lock.lock()
         defer { lock.unlock() }
-        guard let data = UserDefaults.standard.data(forKey: defaultsKey),
-              let decoded = try? JSONDecoder().decode([SavedCustomIcon].self, from: data) else {
-            return []
-        }
-        // Filter out entries whose backing file no longer exists on disk
-        return decoded.filter { FileManager.default.fileExists(atPath: fileURL(for: $0.fileName).path) }
+        return loadMetadataLocked()
     }
 
     public func brandColors(for fileName: String) -> [String] {
-        listIcons().first(where: { $0.fileName == fileName })?.brandColorHexes ?? []
+        guard !fileName.isEmpty else { return [] }
+        lock.lock()
+        defer { lock.unlock() }
+        if cachedIcons == nil {
+            _ = loadMetadataLocked()
+        }
+        return brandColorsByFileName[fileName] ?? []
+    }
+
+    private static func imageCost(_ image: PlatformImage) -> Int {
+        #if canImport(UIKit)
+        if let cg = image.cgImage {
+            return max(1, cg.bytesPerRow * cg.height)
+        }
+        return max(1, Int(image.size.width * image.size.height * image.scale * image.scale * 4))
+        #elseif canImport(AppKit)
+        return max(1, Int(image.size.width * image.size.height * 4))
+        #endif
+    }
+
+    private static func dataFingerprint(_ data: Data) -> String {
+        var hash: UInt64 = 14695981039346656037
+        let count = data.count
+        hash ^= UInt64(count)
+        hash &*= 1099511628211
+        if count > 0 {
+            let sampleStep = max(1, count / 64)
+            data.withUnsafeBytes { raw in
+                guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                var idx = 0
+                while idx < count {
+                    hash ^= UInt64(ptr[idx])
+                    hash &*= 1099511628211
+                    idx += sampleStep
+                }
+                hash ^= UInt64(ptr[count - 1])
+                hash &*= 1099511628211
+            }
+        }
+        return "d_\(count)_\(hash)"
     }
 
     /// Validates, scales (max 512px preserving aspect ratio), converts to PNG, and saves image data.
@@ -132,8 +199,11 @@ public nonisolated final class CustomIconsStore: @unchecked Sendable {
         }
 
         if let image = PlatformImage(data: resizedPNG) {
-            imageCache.setObject(image, forKey: fileName as NSString)
+            imageCache.setObject(image, forKey: fileName as NSString, cost: Self.imageCost(image))
         }
+        lock.lock()
+        missingFileNames.remove(fileName)
+        lock.unlock()
 
         persistSavedIconMetadata(
             fileName: fileName,
@@ -184,8 +254,11 @@ public nonisolated final class CustomIconsStore: @unchecked Sendable {
         }
 
         if let cachedImage = PlatformImage(data: finalData) {
-            imageCache.setObject(cachedImage, forKey: sanitizedFileName as NSString)
+            imageCache.setObject(cachedImage, forKey: sanitizedFileName as NSString, cost: Self.imageCost(cachedImage))
         }
+        lock.lock()
+        missingFileNames.remove(sanitizedFileName)
+        lock.unlock()
 
         persistSavedIconMetadata(
             fileName: sanitizedFileName,
@@ -214,9 +287,12 @@ public nonisolated final class CustomIconsStore: @unchecked Sendable {
         )
 
         lock.lock()
-        var current = (try? JSONDecoder().decode([SavedCustomIcon].self, from: UserDefaults.standard.data(forKey: defaultsKey) ?? Data())) ?? []
+        var current = cachedIcons ?? ((try? JSONDecoder().decode([SavedCustomIcon].self, from: UserDefaults.standard.data(forKey: defaultsKey) ?? Data())) ?? [])
         current.removeAll { $0.fileName == fileName }
         current.insert(entry, at: 0)
+        cachedIcons = current
+        brandColorsByFileName[fileName] = cleanedColors
+        missingFileNames.remove(fileName)
         if let encoded = try? JSONEncoder().encode(current) {
             UserDefaults.standard.set(encoded, forKey: defaultsKey)
         }
@@ -248,18 +324,45 @@ public nonisolated final class CustomIconsStore: @unchecked Sendable {
         if let cached = imageCache.object(forKey: fileName as NSString) {
             return cached
         }
+        lock.lock()
+        let isKnownMissing = missingFileNames.contains(fileName)
+        lock.unlock()
+        if isKnownMissing {
+            return nil
+        }
+
         let url = fileURL(for: fileName)
         guard let data = try? Data(contentsOf: url),
               let image = PlatformImage(data: data) else {
+            lock.lock()
+            missingFileNames.insert(fileName)
+            lock.unlock()
             return nil
         }
-        imageCache.setObject(image, forKey: fileName as NSString)
+        imageCache.setObject(image, forKey: fileName as NSString, cost: Self.imageCost(image))
+        return image
+    }
+
+    /// Decodes and caches an image from raw PNG/image `Data` (e.g. CloudKit-synced `customIconData`)
+    /// so SwiftUI list rows don't re-decode PNG bytes on every render frame.
+    public func loadImage(fromData data: Data?) -> PlatformImage? {
+        guard let data, !data.isEmpty else { return nil }
+        let key = Self.dataFingerprint(data) as NSString
+        if let cached = dataImageCache.object(forKey: key) {
+            return cached
+        }
+        guard let image = PlatformImage(data: data) else { return nil }
+        dataImageCache.setObject(image, forKey: key, cost: Self.imageCost(image))
         return image
     }
 
     /// Returns cached visual metrics (alpha edge transparency, luminance, saturation, aspect ratio)
-    /// for a stored icon filename so UI badges can style transparent logos vs opaque app icons properly.
-    public func visualMetrics(for fileName: String?, fallbackImage: PlatformImage? = nil) -> CustomIconVisualMetrics {
+    /// for a stored icon filename or raw image blob so UI badges avoid repeating `CGContext` pixel scans.
+    public func visualMetrics(
+        for fileName: String?,
+        fallbackData: Data? = nil,
+        fallbackImage: PlatformImage? = nil
+    ) -> CustomIconVisualMetrics {
         if let fileName, !fileName.isEmpty {
             lock.lock()
             let cached = metricsCache[fileName]
@@ -271,6 +374,22 @@ public nonisolated final class CustomIconsStore: @unchecked Sendable {
                 let computed = Self.analyzeImage(image)
                 lock.lock()
                 metricsCache[fileName] = computed
+                lock.unlock()
+                return computed
+            }
+        }
+        if let fallbackData, !fallbackData.isEmpty {
+            let dataKey = Self.dataFingerprint(fallbackData)
+            lock.lock()
+            let cached = metricsCache[dataKey]
+            lock.unlock()
+            if let cached {
+                return cached
+            }
+            if let image = fallbackImage ?? loadImage(fromData: fallbackData) {
+                let computed = Self.analyzeImage(image)
+                lock.lock()
+                metricsCache[dataKey] = computed
                 lock.unlock()
                 return computed
             }
@@ -421,9 +540,12 @@ public nonisolated final class CustomIconsStore: @unchecked Sendable {
         guard !data.isEmpty else { return nil }
         let existingURL = fileURL(for: fileName)
         if FileManager.default.fileExists(atPath: existingURL.path) {
+            lock.lock()
+            missingFileNames.remove(fileName)
+            lock.unlock()
             if imageCache.object(forKey: fileName as NSString) == nil,
                let image = PlatformImage(data: data) {
-                imageCache.setObject(image, forKey: fileName as NSString)
+                imageCache.setObject(image, forKey: fileName as NSString, cost: Self.imageCost(image))
             }
             return fileName
         }
@@ -439,13 +561,16 @@ public nonisolated final class CustomIconsStore: @unchecked Sendable {
     public func deleteIcons(fileNames: Set<String>) {
         guard !fileNames.isEmpty else { return }
         lock.lock()
-        var current = (try? JSONDecoder().decode([SavedCustomIcon].self, from: UserDefaults.standard.data(forKey: defaultsKey) ?? Data())) ?? []
+        var current = cachedIcons ?? ((try? JSONDecoder().decode([SavedCustomIcon].self, from: UserDefaults.standard.data(forKey: defaultsKey) ?? Data())) ?? [])
         current.removeAll { fileNames.contains($0.fileName) }
+        cachedIcons = current
         if let encoded = try? JSONEncoder().encode(current) {
             UserDefaults.standard.set(encoded, forKey: defaultsKey)
         }
         for fileName in fileNames {
             metricsCache.removeValue(forKey: fileName)
+            brandColorsByFileName.removeValue(forKey: fileName)
+            missingFileNames.insert(fileName)
         }
         lock.unlock()
 

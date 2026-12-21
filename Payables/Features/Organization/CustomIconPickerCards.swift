@@ -109,7 +109,190 @@ struct LogoVariationCardView: View {
     }
 }
 
-// MARK: - Generated Brand Preview Card (Apple Intelligence)
+// MARK: - theSVG Offline Catalog Card
+
+struct TheSVGVariantItem: Identifiable, Hashable {
+    let brand: TheSVGBrand
+    let variant: String
+    let isBrandSummaryCard: Bool
+
+    var id: String { "\(brand.slug)/\(variant)\(isBrandSummaryCard ? "_summary" : "")" }
+
+    var variantDisplayName: String {
+        switch variant.lowercased() {
+        case "default": return "Default"
+        case "color": return "Color"
+        case "dark": return "Dark"
+        case "light": return "Light"
+        case "mono": return "Mono"
+        case "wordmark": return "Wordmark"
+        case "wordmarklight": return "Wordmark Light"
+        case "wordmarkdark": return "Wordmark Dark"
+        default: return variant.capitalized
+        }
+    }
+}
+
+struct TheSVGVariantCardView: View {
+    let item: TheSVGVariantItem
+    let isSaving: Bool
+    let colorScheme: ColorScheme
+    let onTap: () -> Void
+
+    @State private var renderedImage: PlatformImage? = nil
+    @State private var renderedMetrics: CustomIconVisualMetrics? = nil
+
+    private var cacheKey: String {
+        "thesvg_\(item.brand.slug)_\(item.variant)"
+    }
+
+    private var renderCurrentColorHex: String? {
+        let lower = item.variant.lowercased()
+        if lower == "mono" {
+            return colorScheme == .dark ? "#FFFFFF" : "#111111"
+        }
+        return nil
+    }
+
+    private var previewBackdropColor: Color {
+        let lower = item.variant.lowercased()
+        let isDark = colorScheme == .dark
+        if isDark && (lower == "light" || lower == "wordmarklight") {
+            return Color(hex: "#EAEFF8")
+        }
+        if !isDark && (lower == "dark" || lower == "wordmarkdark") {
+            return Color(hex: "#1C212C")
+        }
+        if let metrics = renderedMetrics {
+            if isDark && metrics.needsLightBackingInDarkMode {
+                return Color(hex: "#EAEFF8")
+            }
+            if !isDark && metrics.needsDarkBackingInLightMode {
+                return Color(hex: "#1C212C")
+            }
+        }
+        return Color.secondary.opacity(0.12)
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(previewBackdropColor)
+
+                    if let image = renderedImage {
+                        #if canImport(UIKit)
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .padding(14)
+                        #elseif canImport(AppKit)
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .padding(14)
+                        #endif
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+
+                    if isSaving {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(.ultraThinMaterial)
+                        ProgressView()
+                    }
+                }
+                .frame(height: 112)
+                .frame(maxWidth: .infinity)
+
+                HStack(spacing: 6) {
+                    if let hex = item.brand.normalizedHexColor {
+                        Circle()
+                            .fill(Color(hex: hex))
+                            .frame(width: 9, height: 9)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5)
+                            )
+                    }
+                    Text(item.brand.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+
+                HStack(spacing: 6) {
+                    if item.isBrandSummaryCard && item.brand.variants.count > 1 {
+                        Text("\(item.brand.variants.count) variants")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else {
+                        Text(item.variantDisplayName)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Text("SVG")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.secondary.opacity(0.14))
+                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+            }
+            .padding(10)
+            .background(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+            .desktopHoverCard(cornerRadius: 16)
+        }
+        .buttonStyle(.plain)
+        .task(id: "\(cacheKey)_\(colorScheme == .dark ? "d" : "l")") {
+            let colorHex = renderCurrentColorHex
+            if let cached = SVGRasterizer.shared.cachedImage(
+                cacheKey: cacheKey,
+                pixelSize: 128,
+                currentColorHex: colorHex
+            ) {
+                renderedImage = cached
+                if renderedMetrics == nil {
+                    renderedMetrics = CustomIconsStore.analyzeImage(cached)
+                }
+                return
+            }
+            let slug = item.brand.slug
+            let variant = item.variant
+            guard let svg = await Task.detached(priority: .userInitiated, operation: {
+                TheSVGCatalogService.shared.loadSVGString(slug: slug, variant: variant)
+            }).value else {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            let image = await SVGRasterizer.shared.renderImage(
+                svgString: svg,
+                cacheKey: cacheKey,
+                pixelSize: 128,
+                currentColorHex: colorHex
+            )
+            if !Task.isCancelled {
+                renderedImage = image
+                renderedMetrics = image.map { CustomIconsStore.analyzeImage($0) }
+            }
+        }
+    }
+}
+
+// MARK: - Generated Brand Preview Card (Legacy)
 
 struct GeneratedBrandPreviewCard: View {
     let preview: GeneratedBrandIconPreview

@@ -11,11 +11,11 @@ struct AiEngineSettingsView: View {
     @State private var advisorService = AiSavingsAdvisorService.shared
     @State private var showingCacheClearedAlert = false
     @AppStorage(BrandGeneratorProvider.storageKey)
-    private var brandGeneratorProviderRaw: String = BrandGeneratorProvider.appleIntelligence.rawValue
+    private var brandGeneratorProviderRaw: String = BrandGeneratorProvider.theSVG.rawValue
     @State private var brandfetchConfigured = BrandfetchKeyStore.isConfigured
 
     private var activeBrandGeneratorProvider: BrandGeneratorProvider {
-        BrandGeneratorProvider(rawValue: brandGeneratorProviderRaw) ?? .appleIntelligence
+        BrandGeneratorProvider(rawValue: brandGeneratorProviderRaw) ?? .theSVG
     }
     @State private var freecurrencyStatusText = Self.currentFreecurrencyStatus()
 
@@ -122,11 +122,11 @@ struct AiEngineSettingsView: View {
                     HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                         NativeIconBadge(
                             systemName: activeBrandGeneratorProvider.iconName,
-                            tint: activeBrandGeneratorProvider == .appleIntelligence ? .purple : .indigo
+                            tint: activeBrandGeneratorProvider == .theSVG ? .blue : .indigo
                         )
 
                         VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                            Text("Brand Generator")
+                            Text("Brand Logos")
                                 .font(.body)
                                 .foregroundStyle(.primary)
                             Text(activeBrandGeneratorProvider.subtitle)
