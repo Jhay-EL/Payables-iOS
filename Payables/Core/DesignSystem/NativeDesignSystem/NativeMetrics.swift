@@ -11,10 +11,15 @@ enum NativeMetrics {
     static let rowIconSymbolSize: CGFloat = 15
     static let payableRowIconSize: CGFloat = 38
     static let payableRowIconCornerRadius: CGFloat = 9.5
+    static let featureRowIconSize: CGFloat = 40
+    static let featureRowIconCornerRadius: CGFloat = 10
+    static let featureRowIconSymbolSize: CGFloat = 19
     static let heroIconSize: CGFloat = 60
     static let heroIconCornerRadius: CGFloat = 14
     static let iconToLabelSpacing: CGFloat = 12
+    static let featureRowIconToLabelSpacing: CGFloat = 14
     static let labelVerticalSpacing: CGFloat = 2
+    static let featureRowLabelVerticalSpacing: CGFloat = 3
 
     #if os(iOS)
     static let cardCornerRadius: CGFloat = 26

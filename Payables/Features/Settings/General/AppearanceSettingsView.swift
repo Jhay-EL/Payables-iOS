@@ -324,7 +324,7 @@ struct AppearanceSettingsView: View {
                 ))
                 .nativeAdaptiveRowBackground()
 
-                Toggle("Show Insights", isOn: Binding(
+                Toggle("Show Insights & Tools", isOn: Binding(
                     get: { !hideInsights },
                     set: { hideInsights = !$0 }
                 ))

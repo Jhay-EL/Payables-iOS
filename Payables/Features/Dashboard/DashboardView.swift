@@ -584,7 +584,7 @@ struct DashboardView: View {
         let alertCount = priceTrackerService.activeAlertCount
 
         return VStack(alignment: .leading, spacing: 12) {
-            DesktopSectionHeader(title: "Insights & AI")
+            DesktopSectionHeader(title: "Insights & Tools")
 
             VStack(spacing: 0) {
                 macFeatureCardRow(
@@ -600,7 +600,7 @@ struct DashboardView: View {
                     }
                 }
 
-                Divider().padding(.leading, 55)
+                Divider().padding(.leading, 66)
 
                 macFeatureCardRow(
                     title: "AI Savings Advisor",
@@ -617,7 +617,7 @@ struct DashboardView: View {
                     }
                 }
 
-                Divider().padding(.leading, 55)
+                Divider().padding(.leading, 66)
 
                 macFeatureCardRow(
                     title: "Price Increase Tracker",
@@ -649,22 +649,28 @@ struct DashboardView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-                NativeIconBadge(systemName: iconName, tint: tint)
+            HStack(spacing: NativeMetrics.featureRowIconToLabelSpacing) {
+                NativeIconBadge(
+                    systemName: iconName,
+                    tint: tint,
+                    size: 36,
+                    cornerRadius: 9,
+                    symbolSize: 17
+                )
 
-                VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
+                VStack(alignment: .leading, spacing: NativeMetrics.featureRowLabelVerticalSpacing) {
                     Text(title)
-                        .font(.body)
+                        .font(.headline)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
 
                     Text(subtitle)
-                        .font(.footnote)
+                        .font(.subheadline)
                         .foregroundStyle(subtitleColor)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-
-                Spacer(minLength: 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 if let badgeCount {
                     Text("\(badgeCount)")
@@ -681,8 +687,8 @@ struct DashboardView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

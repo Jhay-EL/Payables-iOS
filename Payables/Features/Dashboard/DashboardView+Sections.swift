@@ -41,8 +41,10 @@ extension DashboardView {
     // MARK: - 2. Upcoming Payments Carousel
 
     var upcomingPaymentsSection: some View {
-        Section {
-            if upcomingPayments.isEmpty {
+        let isEmpty = upcomingPayments.isEmpty
+
+        return Section {
+            if isEmpty {
                 HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                     NativeIconBadge(systemName: "calendar.badge.checkmark", tint: .gray)
                     Text("No upcoming payments due this month")
@@ -50,6 +52,7 @@ extension DashboardView {
                         .foregroundStyle(.secondary)
                         .nativeSeparatorAlignedToText()
                 }
+                .nativeAdaptiveRowBackground()
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 12) {
@@ -67,7 +70,11 @@ extension DashboardView {
                     .scrollTargetLayout()
                     .padding(.vertical, 2)
                 }
+                #if os(iOS) || os(visionOS)
+                .contentMargins(.horizontal, 16, for: .scrollContent)
+                #endif
                 .scrollTargetBehavior(.viewAligned)
+                .scrollClipDisabled()
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -76,12 +83,18 @@ extension DashboardView {
             HStack {
                 Text("Upcoming Payments")
                 Spacer()
-                if !upcomingPayments.isEmpty {
+                if !isEmpty {
                     Text("\(upcomingPayments.count)")
                         .monospacedDigit()
                 }
             }
+            #if os(iOS) || os(visionOS)
+            .padding(.horizontal, isEmpty ? 0 : 16)
+            #endif
         }
+        #if os(iOS) || os(visionOS)
+        .listSectionMargins(.horizontal, isEmpty ? nil : 0)
+        #endif
     }
 
     // MARK: - 3. Categories Section
@@ -130,7 +143,7 @@ extension DashboardView {
     // MARK: - 4. Insights, AI Savings Advisor & Price Increase Tracker Section
 
     var insightsSection: some View {
-        Section("Insights") {
+        Section("Insights & Tools") {
             // Row 1: Spending Insights
             featureRow(
                 title: "Spending Insights",
@@ -296,23 +309,29 @@ extension DashboardView {
         @ViewBuilder destination: () -> Destination,
         splitAction: (() -> Void)?
     ) -> some View {
-        let rowContent = HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-            NativeIconBadge(systemName: iconName, tint: tint)
+        let rowContent = HStack(alignment: .center, spacing: NativeMetrics.featureRowIconToLabelSpacing) {
+            NativeIconBadge(
+                systemName: iconName,
+                tint: tint,
+                size: NativeMetrics.featureRowIconSize,
+                cornerRadius: NativeMetrics.featureRowIconCornerRadius,
+                symbolSize: NativeMetrics.featureRowIconSymbolSize
+            )
 
-            VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
+            VStack(alignment: .leading, spacing: NativeMetrics.featureRowLabelVerticalSpacing) {
                 Text(title)
-                    .font(.body)
+                    .font(.headline)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
 
                 Text(subtitle)
-                    .font(.footnote)
+                    .font(.subheadline)
                     .foregroundStyle(subtitleColor)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .nativeSeparatorAlignedToText()
-
-            Spacer(minLength: 8)
 
             if let badgeCount {
                 Text("\(badgeCount)")
@@ -325,6 +344,7 @@ extension DashboardView {
                     .clipShape(Capsule())
             }
         }
+        .frame(minHeight: 46)
 
         if let splitAction, onSelectFilter != nil {
             Button(action: splitAction) {
@@ -337,14 +357,14 @@ extension DashboardView {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .appRowDensity()
+            .appRowDensity(extraVerticalPadding: 5)
         } else {
             NavigationLink {
                 destination()
             } label: {
                 rowContent
             }
-            .appRowDensity()
+            .appRowDensity(extraVerticalPadding: 5)
         }
     }
 }

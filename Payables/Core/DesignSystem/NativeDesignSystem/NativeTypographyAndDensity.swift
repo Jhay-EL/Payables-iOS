@@ -31,15 +31,16 @@ private struct AppAmountTextStyleModifier: ViewModifier {
 
 private struct AppRowDensityModifier: ViewModifier {
     @Environment(\.appAppearance) private var appearance
+    let extraVerticalPadding: CGFloat
 
     func body(content: Content) -> some View {
         #if os(iOS)
-        let vInset: CGFloat = appearance.listDensity == .compact ? 6 : 11
+        let vInset: CGFloat = (appearance.listDensity == .compact ? 6 : 11) + extraVerticalPadding
         content
             .listRowInsets(EdgeInsets(top: vInset, leading: 16, bottom: vInset, trailing: 16))
         #else
         content
-            .padding(.vertical, appearance.listDensity.rowVerticalPadding)
+            .padding(.vertical, appearance.listDensity.rowVerticalPadding + extraVerticalPadding)
         #endif
     }
 }
@@ -55,8 +56,8 @@ extension View {
         modifier(AppAmountTextStyleModifier(textStyle: textStyle, weight: weight))
     }
 
-    func appRowDensity() -> some View {
-        modifier(AppRowDensityModifier())
+    func appRowDensity(extraVerticalPadding: CGFloat = 0) -> some View {
+        modifier(AppRowDensityModifier(extraVerticalPadding: extraVerticalPadding))
     }
 
     func nativeSeparatorAlignedToText() -> some View {
