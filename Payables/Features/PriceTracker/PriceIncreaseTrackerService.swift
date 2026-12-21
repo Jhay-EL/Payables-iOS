@@ -86,6 +86,19 @@ final class PriceIncreaseTrackerService {
 
     private let alertsStorageKey = "payables_price_increase_alerts_v1"
     private let lastScanStorageKey = "payables_price_increase_last_scan_v1"
+    private let evaluatedArticlesStorageKey = "payables_price_increase_evaluated_v1"
+    private static let rssCacheTTL: TimeInterval = 30 * 60
+    private static let evaluatedKeyMaxAge: TimeInterval = 60 * 24 * 3600
+    private static let maxEvaluatedKeys = 500
+    private static let maxConcurrentFeedFetches = 4
+
+    private struct CachedRssFeed {
+        let fetchedAt: Date
+        let articles: [RssNewsArticle]
+    }
+
+    private var rssCache: [String: CachedRssFeed] = [:]
+    private var evaluatedArticleKeys: [String: TimeInterval] = [:]
 
     var alerts: [PriceIncreaseAlert] = []
     var lastScanDate: Date? = nil
@@ -102,6 +115,10 @@ final class PriceIncreaseTrackerService {
     }
 
     var activeAnalysisMode: PriceIncreaseAnalysisMode {
+        let info = ProcessInfo.processInfo
+        if info.isLowPowerModeEnabled || info.thermalState == .critical {
+            return .localHeuristic
+        }
         #if canImport(FoundationModels)
         if #available(iOS 26.0, macOS 26.0, visionOS 26.0, *) {
             if case .available = SystemLanguageModel.default.availability {
@@ -127,6 +144,11 @@ final class PriceIncreaseTrackerService {
         if ts > 0 {
             lastScanDate = Date(timeIntervalSince1970: ts)
         }
+        if let evalData = UserDefaults.standard.data(forKey: evaluatedArticlesStorageKey),
+           let decodedEval = try? JSONDecoder().decode([String: TimeInterval].self, from: evalData) {
+            let cutoff = Date().timeIntervalSince1970 - Self.evaluatedKeyMaxAge
+            evaluatedArticleKeys = decodedEval.filter { $0.value >= cutoff }
+        }
     }
 
     private func saveToStorage() {
@@ -135,6 +157,20 @@ final class PriceIncreaseTrackerService {
         }
         if let lastScanDate {
             UserDefaults.standard.set(lastScanDate.timeIntervalSince1970, forKey: lastScanStorageKey)
+        }
+        pruneAndSaveEvaluatedKeys()
+    }
+
+    private func pruneAndSaveEvaluatedKeys() {
+        let cutoff = Date().timeIntervalSince1970 - Self.evaluatedKeyMaxAge
+        var pruned = evaluatedArticleKeys.filter { $0.value >= cutoff }
+        if pruned.count > Self.maxEvaluatedKeys {
+            let newest = pruned.sorted { $0.value > $1.value }.prefix(Self.maxEvaluatedKeys)
+            pruned = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })
+        }
+        evaluatedArticleKeys = pruned
+        if let data = try? JSONEncoder().encode(pruned) {
+            UserDefaults.standard.set(data, forKey: evaluatedArticlesStorageKey)
         }
     }
 
@@ -156,12 +192,23 @@ final class PriceIncreaseTrackerService {
 
     func clearAllAlerts() {
         alerts.removeAll()
+        evaluatedArticleKeys.removeAll()
+        rssCache.removeAll()
         saveToStorage()
     }
 
     // MARK: - Scanning Engine
 
     func scan(payables: [Payable]) async -> PriceIncreaseScanResult {
+        if isScanning {
+            return PriceIncreaseScanResult(
+                scannedServicesCount: 0,
+                newlyDiscoveredCount: 0,
+                analysisMode: activeAnalysisMode,
+                scannedAt: lastScanDate ?? Date()
+            )
+        }
+
         let mode = activeAnalysisMode
         let candidates = payables.filter { payable in
             payable.isActive && payable.isRecurring && !Self.isGenericPersonalBill(payable.title)
@@ -173,28 +220,99 @@ final class PriceIncreaseTrackerService {
             scanProgressText = ""
         }
 
-        var newlyDiscovered: [PriceIncreaseAlert] = []
-        let existingKeys = Set(alerts.map { "\($0.payableId)|\($0.headline.lowercased())" })
+        struct CandidateWork {
+            let payable: Payable
+            let serviceName: String
+            let region: (regionName: String, gl: String, hl: String)
+            let feedKey: String
+        }
 
-        for (index, payable) in candidates.enumerated() {
+        var workItems: [CandidateWork] = []
+        workItems.reserveCapacity(candidates.count)
+        var uniqueQueries: [String: (serviceName: String, region: (regionName: String, gl: String, hl: String))] = [:]
+
+        for payable in candidates {
             let serviceName = Self.cleanServiceName(payable.title)
             guard serviceName.count >= 2 else { continue }
-            scanProgressText = "Checking \(serviceName) (\(index + 1)/\(candidates.count))…"
+            let region = Self.regionProfile(for: payable.activeCurrencyCode)
+            let feedKey = "\(serviceName.lowercased())|\(region.gl)"
+            workItems.append(CandidateWork(payable: payable, serviceName: serviceName, region: region, feedKey: feedKey))
+            if uniqueQueries[feedKey] == nil {
+                uniqueQueries[feedKey] = (serviceName, region)
+            }
+        }
 
-            let region = Self.regionProfile(for: payable.currencyCode)
-            let articles = await fetchNewsArticles(serviceName: serviceName, region: region)
+        // Phase 1: Fetch deduplicated RSS feeds in bounded concurrent batches (cuts cellular radio tailing)
+        let now = Date()
+        var articlesByFeedKey: [String: [RssNewsArticle]] = [:]
+        var missingKeys: [(key: String, serviceName: String, region: (regionName: String, gl: String, hl: String))] = []
 
+        for (key, spec) in uniqueQueries {
+            if let cached = rssCache[key], now.timeIntervalSince(cached.fetchedAt) < Self.rssCacheTTL {
+                articlesByFeedKey[key] = cached.articles
+            } else {
+                missingKeys.append((key, spec.serviceName, spec.region))
+            }
+        }
+
+        if !missingKeys.isEmpty {
+            scanProgressText = "Fetching news for \(missingKeys.count) service\(missingKeys.count == 1 ? "" : "s")…"
+            for batchStart in stride(from: 0, to: missingKeys.count, by: Self.maxConcurrentFeedFetches) {
+                if Task.isCancelled { break }
+                let batchEnd = min(batchStart + Self.maxConcurrentFeedFetches, missingKeys.count)
+                let batch = Array(missingKeys[batchStart..<batchEnd])
+
+                let batchResults = await withTaskGroup(of: (String, [RssNewsArticle]).self) { group in
+                    for item in batch {
+                        group.addTask {
+                            let fetched = await Self.fetchNewsArticlesOffMain(
+                                serviceName: item.serviceName,
+                                region: item.region
+                            )
+                            return (item.key, fetched)
+                        }
+                    }
+                    var collected: [(String, [RssNewsArticle])] = []
+                    for await pair in group {
+                        collected.append(pair)
+                    }
+                    return collected
+                }
+
+                let fetchedAt = Date()
+                for (key, articles) in batchResults {
+                    articlesByFeedKey[key] = articles
+                    rssCache[key] = CachedRssFeed(fetchedAt: fetchedAt, articles: articles)
+                }
+            }
+        }
+
+        // Phase 2: Evaluate unseen articles (skipping previously alerted OR previously LLM-rejected headlines)
+        var newlyDiscovered: [PriceIncreaseAlert] = []
+        let existingKeys = Set(alerts.map { "\($0.payableId)|\($0.headline.lowercased())" })
+        let evalTimestamp = Date().timeIntervalSince1970
+
+        for (index, item) in workItems.enumerated() {
+            if Task.isCancelled { break }
+            scanProgressText = "Checking \(item.serviceName) (\(index + 1)/\(workItems.count))…"
+
+            let articles = articlesByFeedKey[item.feedKey] ?? []
             for article in articles.prefix(2) {
-                let dedupKey = "\(payable.id.uuidString)|\(article.title.lowercased())"
-                if existingKeys.contains(dedupKey) { continue }
+                let dedupKey = "\(item.payable.id.uuidString)|\(article.title.lowercased())"
+                if existingKeys.contains(dedupKey) || evaluatedArticleKeys[dedupKey] != nil {
+                    continue
+                }
 
-                if let alert = await evaluateArticle(
+                let evaluation = await evaluateArticle(
                     article,
-                    payable: payable,
-                    serviceName: serviceName,
-                    regionName: region.regionName,
+                    payable: item.payable,
+                    serviceName: item.serviceName,
+                    regionName: item.region.regionName,
                     mode: mode
-                ) {
+                )
+                evaluatedArticleKeys[dedupKey] = evalTimestamp
+
+                if let alert = evaluation {
                     newlyDiscovered.append(alert)
                     break // At most one top alert per service per scan
                 }
@@ -204,15 +322,15 @@ final class PriceIncreaseTrackerService {
         if !newlyDiscovered.isEmpty {
             alerts.insert(contentsOf: newlyDiscovered, at: 0)
         }
-        let now = Date()
-        lastScanDate = now
+        let completedAt = Date()
+        lastScanDate = completedAt
         saveToStorage()
 
         return PriceIncreaseScanResult(
             scannedServicesCount: candidates.count,
             newlyDiscoveredCount: newlyDiscovered.count,
             analysisMode: mode,
-            scannedAt: now
+            scannedAt: completedAt
         )
     }
 
@@ -264,8 +382,8 @@ final class PriceIncreaseTrackerService {
             id: UUID().uuidString,
             payableId: payable.id.uuidString,
             payableName: payable.title,
-            currentPrice: "\(payable.amount)",
-            currentCurrency: payable.currencyCode,
+            currentPrice: "\(payable.activeAmount)",
+            currentCurrency: payable.activeCurrencyCode,
             billingCycle: payable.billingCycle.displayName,
             headline: article.title,
             summary: summary,
@@ -273,7 +391,7 @@ final class PriceIncreaseTrackerService {
             sourceUrl: article.link,
             publishedAt: article.publishedAt,
             detectedNewPrice: detectedNewPrice,
-            detectedCurrency: payable.currencyCode,
+            detectedCurrency: payable.activeCurrencyCode,
             effectiveDateText: effectiveDateText,
             regionName: regionName,
             analysisMode: mode,
@@ -285,7 +403,10 @@ final class PriceIncreaseTrackerService {
 
     // MARK: - Google News RSS Fetch
 
-    private func fetchNewsArticles(serviceName: String, region: (regionName: String, gl: String, hl: String)) async -> [RssNewsArticle] {
+    private nonisolated static func fetchNewsArticlesOffMain(
+        serviceName: String,
+        region: (regionName: String, gl: String, hl: String)
+    ) async -> [RssNewsArticle] {
         let query = "\"\(serviceName)\" (\"price increase\" OR \"price hike\" OR \"raising prices\") when:60d"
         guard let encodedQuery = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let url = URL(string: "https://news.google.com/rss/search?q=\(encodedQuery)&hl=\(region.hl)&gl=\(region.gl)&ceid=\(region.gl):en") else {
@@ -333,8 +454,14 @@ final class PriceIncreaseTrackerService {
         return genericPersonalNames.contains(where: { lower == $0 || lower.hasPrefix("\($0) ") })
     }
 
+    private nonisolated static let parensRegex = try! NSRegularExpression(pattern: "\\([^)]*\\)")
+    private nonisolated static let priceNumberRegex = try! NSRegularExpression(
+        pattern: "(?:\\$|€|£|₹|¥)\\s?(\\d{1,4}(?:\\.\\d{1,2})?)"
+    )
+
     static func cleanServiceName(_ raw: String) -> String {
-        let withoutParens = raw.replacingOccurrences(of: "\\([^)]*\\)", with: "", options: .regularExpression)
+        let range = NSRange(raw.startIndex..., in: raw)
+        let withoutParens = parensRegex.stringByReplacingMatches(in: raw, range: range, withTemplate: "")
         let tokens = withoutParens
             .split(whereSeparator: { $0.isWhitespace })
             .map(String.init)
@@ -357,9 +484,7 @@ final class PriceIncreaseTrackerService {
     }
 
     private static func extractPriceNumber(from text: String) -> String? {
-        let pattern = "(?:\\$|€|£|₹|¥)\\s?(\\d{1,4}(?:\\.\\d{1,2})?)"
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+        guard let match = priceNumberRegex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let range = Range(match.range(at: 1), in: text) else {
             return nil
         }
@@ -369,7 +494,7 @@ final class PriceIncreaseTrackerService {
 
 // MARK: - Lightweight RSS XML Parser
 
-private final class SimpleRssParser: NSObject, XMLParserDelegate {
+private nonisolated final class SimpleRssParser: NSObject, XMLParserDelegate {
     private var articles: [RssNewsArticle] = []
     private var inItem = false
     private var currentElement = ""
@@ -379,12 +504,20 @@ private final class SimpleRssParser: NSObject, XMLParserDelegate {
     private var currentSource = ""
     private var currentDescription = ""
 
+    private static let htmlTagRegex = try! NSRegularExpression(pattern: "<[^>]+>")
+    private static let dateLock = NSLock()
     private static let rfc822Formatter: DateFormatter = {
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX")
         df.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
         return df
     }()
+
+    private static func parseRFC822Date(_ raw: String) -> Date? {
+        dateLock.lock()
+        defer { dateLock.unlock() }
+        return rfc822Formatter.date(from: raw)
+    }
 
     static func parse(data: Data) -> [RssNewsArticle] {
         let parserDelegate = SimpleRssParser()
@@ -424,10 +557,11 @@ private final class SimpleRssParser: NSObject, XMLParserDelegate {
             let cleanedTitle = currentTitle.trimmingCharacters(in: .whitespacesAndNewlines)
             let cleanedLink = currentLink.trimmingCharacters(in: .whitespacesAndNewlines)
             let cleanedSource = currentSource.trimmingCharacters(in: .whitespacesAndNewlines)
-            let cleanedSnippet = currentDescription
-                .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            let descRange = NSRange(currentDescription.startIndex..., in: currentDescription)
+            let cleanedSnippet = Self.htmlTagRegex
+                .stringByReplacingMatches(in: currentDescription, range: descRange, withTemplate: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let pubDate = Self.rfc822Formatter.date(from: currentPubDate.trimmingCharacters(in: .whitespacesAndNewlines)) ?? Date()
+            let pubDate = Self.parseRFC822Date(currentPubDate.trimmingCharacters(in: .whitespacesAndNewlines)) ?? Date()
 
             if !cleanedTitle.isEmpty && !cleanedLink.isEmpty {
                 articles.append(RssNewsArticle(

@@ -23,20 +23,27 @@ struct AiAdvisorView: View {
     @State private var showingSimulator = false
     @State private var simulatedCancelIDs: Set<UUID> = []
 
-    @State private var questionText = ""
     @State private var isAsking = false
     @State private var qaHistory: [AiQuestionAnswer] = []
     #if os(macOS)
     @State private var macCommands = MacAppCommandCoordinator.shared
     #endif
 
+    /// Precomputes monthly equivalents once (O(N)) before sorting to avoid O(N log N) FX lookups.
     private var activePayables: [Payable] {
-        allPayables
-            .filter { $0.isActive }
-            .sorted {
-                ($0.convertedMonthlyEquivalentIfAvailable(targetCurrency: defaultCurrency, rateTable: exchangeService.rateTable) ?? 0) >
-                    ($1.convertedMonthlyEquivalentIfAvailable(targetCurrency: defaultCurrency, rateTable: exchangeService.rateTable) ?? 0)
-            }
+        let rateTable = exchangeService.rateTable
+        let currency = defaultCurrency
+        let weighted: [(payable: Payable, monthly: Decimal)] = allPayables.compactMap { payable in
+            guard payable.isActive else { return nil }
+            let monthly = payable.convertedMonthlyEquivalentIfAvailable(
+                targetCurrency: currency,
+                rateTable: rateTable
+            ) ?? 0
+            return (payable, monthly)
+        }
+        return weighted
+            .sorted { $0.monthly > $1.monthly }
+            .map(\.payable)
     }
 
     private var whatIfResult: WhatIfSavingsResult {
@@ -69,15 +76,20 @@ struct AiAdvisorView: View {
         }
         #if os(macOS)
         .onChange(of: macCommands.refreshTrigger) { _, _ in
-            Task { await runAnalysis() }
+            Task { await runAnalysis(forceRefresh: true) }
         }
         #endif
         .task {
+            let currentActive = activePayables
+            let fingerprint = AiSavingsAdvisorService.computePayablesFingerprint(
+                activePayables: currentActive,
+                mainCurrency: defaultCurrency
+            )
             if report == nil {
-                report = advisorService.loadCachedReport(for: defaultCurrency)
+                report = advisorService.loadCachedReport(for: defaultCurrency, expectedFingerprint: fingerprint)
             }
-            if report == nil && !activePayables.isEmpty {
-                await runAnalysis()
+            if report == nil && !currentActive.isEmpty {
+                await runAnalysis(forceRefresh: false)
             }
         }
     }
@@ -142,7 +154,7 @@ struct AiAdvisorView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    Task { await runAnalysis() }
+                    Task { await runAnalysis(forceRefresh: true) }
                 } label: {
                     if isAnalyzing {
                         ProgressView()
@@ -297,55 +309,15 @@ struct AiAdvisorView: View {
                     // Bottom full-width Ask AI card
                     VStack(alignment: .leading, spacing: 12) {
                         DesktopSectionHeader(title: "Ask About Your Spending")
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack(spacing: 10) {
-                                TextField("e.g. What is my most expensive bill?", text: $questionText)
-                                    .textFieldStyle(.roundedBorder)
-                                    .onSubmit {
-                                        Task { await submitQuestion() }
-                                    }
-
-                                Button {
-                                    Task { await submitQuestion() }
-                                } label: {
-                                    if isAsking {
-                                        ProgressView()
-                                            .controlSize(.small)
-                                    } else {
-                                        Label("Ask", systemImage: "arrow.up.circle.fill")
-                                    }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(isAsking || questionText.trimmingCharacters(in: .whitespaces).isEmpty)
+                        AskAiComposerView(
+                            isAsking: isAsking,
+                            qaHistory: qaHistory,
+                            style: .macOSCard,
+                            accentColor: appearance.effectiveAccentColor,
+                            onSubmit: { query in
+                                Task { await submitQuestion(query) }
                             }
-
-                            HStack(spacing: 8) {
-                                ForEach(["Most expensive?", "Yearly total?", "Where can I save?"], id: \.self) { prompt in
-                                    Button(prompt) {
-                                        questionText = prompt
-                                        Task { await submitQuestion() }
-                                    }
-                                    .font(.caption.weight(.medium))
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-                                }
-                            }
-
-                            if !qaHistory.isEmpty {
-                                Divider()
-                                ForEach(qaHistory) { qa in
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(qa.question)
-                                            .font(.footnote.weight(.semibold))
-                                            .foregroundStyle(.secondary)
-                                        Text(qa.answer)
-                                            .font(.body)
-                                            .foregroundStyle(.primary)
-                                    }
-                                    .padding(.vertical, 2)
-                                }
-                            }
-                        }
+                        )
                         .padding(16)
                         .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
                     }
@@ -532,15 +504,85 @@ struct AiAdvisorView: View {
 
     private var askAiSection: some View {
         Section("Ask About Your Spending") {
+            AskAiComposerView(
+                isAsking: isAsking,
+                qaHistory: qaHistory,
+                style: .iOSListRows,
+                accentColor: appearance.effectiveAccentColor,
+                onSubmit: { query in
+                    Task { await submitQuestion(query) }
+                }
+            )
+        }
+    }
+
+    // MARK: - Actions
+
+    private func runAnalysis(forceRefresh: Bool = false) async {
+        let currentActive = activePayables
+        guard !isAnalyzing, !currentActive.isEmpty else { return }
+        isAnalyzing = true
+        defer { isAnalyzing = false }
+        report = await advisorService.generateReport(
+            activePayables: currentActive,
+            mainCurrency: defaultCurrency,
+            rateTable: exchangeService.rateTable,
+            forceRefresh: forceRefresh
+        )
+    }
+
+    private func submitQuestion(_ rawQuestion: String) async {
+        let trimmed = rawQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isAsking else { return }
+        isAsking = true
+        defer { isAsking = false }
+        let response = await advisorService.answerQuestion(
+            trimmed,
+            activePayables: activePayables,
+            mainCurrency: defaultCurrency,
+            rateTable: exchangeService.rateTable
+        )
+        withAnimation {
+            qaHistory.insert(response, at: 0)
+        }
+    }
+}
+
+// MARK: - Isolated Ask AI Composer (Prevents parent list re-sorts on keystrokes)
+
+private struct AskAiComposerView: View {
+    enum LayoutStyle {
+        case iOSListRows
+        case macOSCard
+    }
+
+    let isAsking: Bool
+    let qaHistory: [AiQuestionAnswer]
+    let style: LayoutStyle
+    let accentColor: Color
+    let onSubmit: (String) -> Void
+
+    @State private var questionText = ""
+
+    private let suggestedPrompts = ["Most expensive?", "Yearly total?", "Where can I save?"]
+
+    private func triggerSubmit(_ text: String? = nil) {
+        let candidate = (text ?? questionText).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !candidate.isEmpty, !isAsking else { return }
+        questionText = ""
+        onSubmit(candidate)
+    }
+
+    var body: some View {
+        switch style {
+        case .iOSListRows:
             HStack(spacing: 10) {
                 TextField("e.g. What is my most expensive bill?", text: $questionText)
                     .textFieldStyle(.plain)
-                    .onSubmit {
-                        Task { await submitQuestion() }
-                    }
+                    .onSubmit { triggerSubmit() }
 
                 Button {
-                    Task { await submitQuestion() }
+                    triggerSubmit()
                 } label: {
                     if isAsking {
                         ProgressView()
@@ -548,26 +590,24 @@ struct AiAdvisorView: View {
                     } else {
                         Image(systemName: "arrow.up.circle.fill")
                             .font(.system(size: 28))
-                            .foregroundStyle(questionText.trimmingCharacters(in: .whitespaces).isEmpty ? Color.secondary : appearance.effectiveAccentColor)
+                            .foregroundStyle(questionText.trimmingCharacters(in: .whitespaces).isEmpty ? Color.secondary : accentColor)
                     }
                 }
                 .buttonStyle(.plain)
                 .disabled(isAsking || questionText.trimmingCharacters(in: .whitespaces).isEmpty)
             }
 
-            // Quick suggestion pills
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(["Most expensive?", "Yearly total?", "Where can I save?"], id: \.self) { prompt in
+                    ForEach(suggestedPrompts, id: \.self) { prompt in
                         Button(prompt) {
-                            questionText = prompt
-                            Task { await submitQuestion() }
+                            triggerSubmit(prompt)
                         }
                         .font(.caption.weight(.medium))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 6)
-                        .background(appearance.effectiveAccentColor.opacity(0.12))
-                        .foregroundStyle(appearance.effectiveAccentColor)
+                        .background(accentColor.opacity(0.12))
+                        .foregroundStyle(accentColor)
                         .clipShape(Capsule())
                         .buttonStyle(.plain)
                     }
@@ -586,36 +626,54 @@ struct AiAdvisorView: View {
                 }
                 .padding(.vertical, 2)
             }
-        }
-    }
 
-    // MARK: - Actions
+        case .macOSCard:
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    TextField("e.g. What is my most expensive bill?", text: $questionText)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { triggerSubmit() }
 
-    private func runAnalysis() async {
-        guard !isAnalyzing, !activePayables.isEmpty else { return }
-        isAnalyzing = true
-        defer { isAnalyzing = false }
-        report = await advisorService.generateReport(
-            activePayables: activePayables,
-            mainCurrency: defaultCurrency,
-            rateTable: exchangeService.rateTable
-        )
-    }
+                    Button {
+                        triggerSubmit()
+                    } label: {
+                        if isAsking {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Label("Ask", systemImage: "arrow.up.circle.fill")
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isAsking || questionText.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
 
-    private func submitQuestion() async {
-        let trimmed = questionText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isAsking else { return }
-        questionText = ""
-        isAsking = true
-        defer { isAsking = false }
-        let response = await advisorService.answerQuestion(
-            trimmed,
-            activePayables: activePayables,
-            mainCurrency: defaultCurrency,
-            rateTable: exchangeService.rateTable
-        )
-        withAnimation {
-            qaHistory.insert(response, at: 0)
+                HStack(spacing: 8) {
+                    ForEach(suggestedPrompts, id: \.self) { prompt in
+                        Button(prompt) {
+                            triggerSubmit(prompt)
+                        }
+                        .font(.caption.weight(.medium))
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+
+                if !qaHistory.isEmpty {
+                    Divider()
+                    ForEach(qaHistory) { qa in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(qa.question)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Text(qa.answer)
+                                .font(.body)
+                                .foregroundStyle(.primary)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
         }
     }
 }

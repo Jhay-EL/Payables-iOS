@@ -356,6 +356,85 @@ struct NotificationAndCalendarTests {
         #expect(clearMsg.contains("All clear this month"))
     }
 
+    @Test func aiSummaryFingerprintAndConservativeBackgroundRefreshScheduling() {
+        let cal = utcCalendar()
+        let now = utcDate(2026, 5, 11, hour: 10, minute: 0) // Monday 10:00
+        let sundayFire = utcDate(2026, 5, 17, hour: 19, minute: 0) // 6 days away
+
+        // Far-out summary schedules BG refresh conservatively (<= 72h, >= 24h), never every 6h
+        let farRefresh = AiSummaryNotificationService.nextBackgroundRefreshDate(
+            earliestSummaryFireDate: sundayFire,
+            now: now
+        )
+        let farDelta = farRefresh.timeIntervalSince(now)
+        #expect(farDelta >= 24 * 3600)
+        #expect(farDelta <= 72 * 3600)
+
+        // Unknown delivery date defaults to 24h
+        let defaultRefresh = AiSummaryNotificationService.nextBackgroundRefreshDate(
+            earliestSummaryFireDate: nil,
+            now: now
+        )
+        #expect(defaultRefresh.timeIntervalSince(now) == 24 * 3600)
+
+        // Fingerprint is deterministic for identical inputs and changes when stats/prefs change
+        let slot = AiSummaryDeliverySlot(
+            kind: .weekly,
+            periodStart: utcDate(2026, 5, 11),
+            periodEnd: utcDate(2026, 5, 17),
+            fireDate: sundayFire
+        )
+        let statsA = AiPeriodSummaryStats(
+            periodLabel: "this week",
+            activePayableCount: 3,
+            paidCount: 1,
+            paidTotal: 15,
+            remainingCount: 2,
+            remainingTotal: 30,
+            remainingTitles: ["Spotify", "Netflix"],
+            nextUpcomingTitle: nil,
+            nextUpcomingDate: nil
+        )
+        let statsB = AiPeriodSummaryStats(
+            periodLabel: "this week",
+            activePayableCount: 3,
+            paidCount: 2,
+            paidTotal: 30,
+            remainingCount: 1,
+            remainingTotal: 15,
+            remainingTitles: ["Netflix"],
+            nextUpcomingTitle: nil,
+            nextUpcomingDate: nil
+        )
+
+        let fp1 = AiSummaryNotificationService.buildScheduleFingerprint(
+            mainCurrency: "USD",
+            hour: 19,
+            minute: 0,
+            alertStyle: .standard,
+            usedLowPowerMode: false,
+            slotStats: [(slot, statsA)]
+        )
+        let fp2 = AiSummaryNotificationService.buildScheduleFingerprint(
+            mainCurrency: "USD",
+            hour: 19,
+            minute: 0,
+            alertStyle: .standard,
+            usedLowPowerMode: false,
+            slotStats: [(slot, statsA)]
+        )
+        let fpChanged = AiSummaryNotificationService.buildScheduleFingerprint(
+            mainCurrency: "USD",
+            hour: 19,
+            minute: 0,
+            alertStyle: .standard,
+            usedLowPowerMode: false,
+            slotStats: [(slot, statsB)]
+        )
+        #expect(fp1 == fp2)
+        #expect(fp1 != fpChanged)
+    }
+
     // MARK: - Apple Calendar Sync Helper Tests
 
     @Test func calendarSyncCollectsUpcomingDatesWithinHorizonAndCap() {

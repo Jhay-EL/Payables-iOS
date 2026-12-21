@@ -442,7 +442,30 @@ struct PriceIncreaseTrackerView: View {
               let target = allPayables.first(where: { $0.id.uuidString == alert.payableId }) else {
             return
         }
+        let targetCurrency = alert.detectedCurrency ?? target.currencyCode
+        let effectiveDate = Payable.resolveDisplayDueDate(
+            startDate: target.startDate,
+            cycle: target.billingCycle,
+            isRecurring: target.isRecurring,
+            endDate: target.endDate,
+            paidThroughDate: target.paidThroughDate
+        )
+        let updatedHistory = Payable.resolveUpdatedPriceHistoryOnSave(
+            isRecurring: target.isRecurring,
+            oldStartDate: target.startDate,
+            newStartDate: target.startDate,
+            oldAmount: target.amount,
+            oldCurrencyCode: target.currencyCode,
+            existingPriceHistory: target.priceHistory,
+            newAmount: newDecimal,
+            newCurrencyCode: targetCurrency,
+            applyPriceChangeOption: true,
+            effectiveDate: effectiveDate,
+            endDate: target.endDate
+        )
+        target.priceHistory = updatedHistory
         target.amount = newDecimal
+        target.currencyCode = targetCurrency
         target.updatedAt = Date()
         try? modelContext.save()
         trackerService.dismissAlert(id: alert.id)

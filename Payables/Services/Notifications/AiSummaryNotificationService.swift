@@ -74,6 +74,9 @@ final class AiSummaryNotificationService {
     static let backgroundTaskIdentifier = "jhay.el.Payables.aiSummaryRefresh"
     private static let maxCycleSteps = 2000
     private static let scheduledPeriodsAhead = 2
+    private static let lastFingerprintKey = "payables_ai_summary_last_fingerprint_v1"
+    private static let messageCacheKey = "payables_ai_summary_message_cache_v1"
+    private static let maxCachedMessages = 8
 
     private let center = UNUserNotificationCenter.current()
     private weak var observedContainer: ModelContainer?
@@ -81,6 +84,8 @@ final class AiSummaryNotificationService {
     private var remoteChangeObserver: NSObjectProtocol?
     private var debounceTask: Task<Void, Never>?
     private var isBackgroundTaskRegistered = false
+    private var isSyncing = false
+    private var needsResyncAfterCurrent = false
 
     private init() {}
 
@@ -180,7 +185,7 @@ final class AiSummaryNotificationService {
         #endif
     }
 
-    func scheduleBackgroundRefreshIfNeeded() {
+    func scheduleBackgroundRefreshIfNeeded(earliestSummaryFireDate: Date? = nil) {
         #if os(iOS)
         let shouldRun = NotificationManager.savedNotificationsEnabled()
             && (Self.savedWeeklyEnabled() || Self.savedMonthlyEnabled())
@@ -189,7 +194,9 @@ final class AiSummaryNotificationService {
             return
         }
         let request = BGAppRefreshTaskRequest(identifier: Self.backgroundTaskIdentifier)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 6 * 3600)
+        request.earliestBeginDate = Self.nextBackgroundRefreshDate(
+            earliestSummaryFireDate: earliestSummaryFireDate
+        )
         do {
             try BGTaskScheduler.shared.submit(request)
         } catch {
@@ -198,12 +205,117 @@ final class AiSummaryNotificationService {
         #endif
     }
 
+    /// Computes a battery-conscious `BGAppRefreshTask` earliest begin date:
+    /// schedules ~12 hours before the next upcoming summary delivery (instead of waking every 6h),
+    /// clamped to `[4h, 72h]` (or 24h when no delivery slot is known yet).
+    static func nextBackgroundRefreshDate(
+        earliestSummaryFireDate: Date?,
+        now: Date = Date()
+    ) -> Date {
+        let minInterval: TimeInterval = 4 * 3600
+        let defaultInterval: TimeInterval = 24 * 3600
+        let maxInterval: TimeInterval = 72 * 3600
+
+        guard let fireDate = earliestSummaryFireDate else {
+            return now.addingTimeInterval(defaultInterval)
+        }
+        let leadTime = fireDate.timeIntervalSince(now) - (12 * 3600)
+        if leadTime <= minInterval {
+            // Summary fires within ~16 hours: refresh once ~4 hours from now (or right before fire)
+            let clamped = max(minInterval, min(defaultInterval, fireDate.timeIntervalSince(now) * 0.5))
+            return now.addingTimeInterval(clamped)
+        }
+        return now.addingTimeInterval(min(max(leadTime, defaultInterval), maxInterval))
+    }
+
+    // MARK: - Deterministic Fingerprints & AI Copy Cache
+
+    static func statsFingerprint(
+        _ stats: AiPeriodSummaryStats,
+        mainCurrency: String
+    ) -> String {
+        let nextDay = stats.nextUpcomingDate.map { String(Int($0.timeIntervalSince1970)) } ?? "none"
+        let titles = stats.remainingTitles.prefix(3).joined(separator: ",")
+        return [
+            mainCurrency.uppercased(),
+            stats.periodLabel,
+            "\(stats.activePayableCount)",
+            "\(stats.paidCount)",
+            "\(stats.paidTotal)",
+            "\(stats.remainingCount)",
+            "\(stats.remainingTotal)",
+            titles,
+            stats.nextUpcomingTitle ?? "none",
+            nextDay
+        ].joined(separator: "|")
+    }
+
+    static func buildScheduleFingerprint(
+        mainCurrency: String,
+        hour: Int,
+        minute: Int,
+        alertStyle: NotificationAlertStyle,
+        usedLowPowerMode: Bool,
+        slotStats: [(slot: AiSummaryDeliverySlot, stats: AiPeriodSummaryStats)]
+    ) -> String {
+        let header = "\(mainCurrency.uppercased())|\(hour):\(minute)|\(alertStyle.rawValue)|lp:\(usedLowPowerMode ? 1 : 0)"
+        let body = slotStats.map { entry in
+            let s = entry.slot
+            let statsKey = statsFingerprint(entry.stats, mainCurrency: mainCurrency)
+            return "\(s.kind.rawValue)@\(Int(s.fireDate.timeIntervalSince1970))[\(Int(s.periodStart.timeIntervalSince1970))-\(Int(s.periodEnd.timeIntervalSince1970))]=\(statsKey)"
+        }.joined(separator: ";")
+        return "\(header)#\(body)"
+    }
+
+    private func loadCachedMessages(defaults: UserDefaults = .standard) -> [String: String] {
+        guard let data = defaults.data(forKey: Self.messageCacheKey),
+              let dict = try? JSONDecoder().decode([String: String].self, from: data) else {
+            return [:]
+        }
+        return dict
+    }
+
+    private func saveCachedMessages(_ messages: [String: String], defaults: UserDefaults = .standard) {
+        var trimmed = messages
+        if trimmed.count > Self.maxCachedMessages {
+            let keysToKeep = Array(trimmed.keys.sorted().suffix(Self.maxCachedMessages))
+            trimmed = trimmed.filter { keysToKeep.contains($0.key) }
+        }
+        if let data = try? JSONEncoder().encode(trimmed) {
+            defaults.set(data, forKey: Self.messageCacheKey)
+        }
+    }
+
+    private func shouldUseOnDeviceLLM() -> Bool {
+        let info = ProcessInfo.processInfo
+        if info.isLowPowerModeEnabled {
+            return false
+        }
+        if info.thermalState == .serious || info.thermalState == .critical {
+            return false
+        }
+        return true
+    }
+
     // MARK: - Scheduling Entry Point
 
     func syncScheduledSummaries(modelContext: ModelContext? = nil) async {
-        await removePendingSummaryRequests()
+        if isSyncing {
+            needsResyncAfterCurrent = true
+            return
+        }
+        isSyncing = true
+        defer {
+            isSyncing = false
+            if needsResyncAfterCurrent {
+                needsResyncAfterCurrent = false
+                scheduleRefreshIfEnabled(delayMilliseconds: 400)
+            }
+        }
 
         guard NotificationManager.savedNotificationsEnabled() else {
+            await removePendingSummaryRequests()
+            UserDefaults.standard.removeObject(forKey: Self.lastFingerprintKey)
             scheduleBackgroundRefreshIfNeeded()
             return
         }
@@ -211,6 +323,8 @@ final class AiSummaryNotificationService {
         let weeklyEnabled = Self.savedWeeklyEnabled()
         let monthlyEnabled = Self.savedMonthlyEnabled()
         guard weeklyEnabled || monthlyEnabled else {
+            await removePendingSummaryRequests()
+            UserDefaults.standard.removeObject(forKey: Self.lastFingerprintKey)
             scheduleBackgroundRefreshIfNeeded()
             return
         }
@@ -219,6 +333,8 @@ final class AiSummaryNotificationService {
         let payables = (try? context.fetch(FetchDescriptor<Payable>())) ?? []
         let activePayables = payables.filter { $0.isActive }
         guard !activePayables.isEmpty else {
+            await removePendingSummaryRequests()
+            UserDefaults.standard.removeObject(forKey: Self.lastFingerprintKey)
             scheduleBackgroundRefreshIfNeeded()
             return
         }
@@ -250,11 +366,9 @@ final class AiSummaryNotificationService {
             ))
         }
 
-        var weeklyIndex = 0
-        var monthlyIndex = 0
-
-        let cachedRateTable = CurrencyExchangeService.loadCachedRateTable()
-        for slot in slots {
+        let earliestFireDate = slots.map(\.fireDate).min()
+        let cachedRateTable = CurrencyExchangeService.shared.rateTable ?? CurrencyExchangeService.loadCachedRateTable()
+        let slotStats: [(slot: AiSummaryDeliverySlot, stats: AiPeriodSummaryStats)] = slots.map { slot in
             let stats = Self.computePeriodStats(
                 payables: payables,
                 periodStart: slot.periodStart,
@@ -264,17 +378,77 @@ final class AiSummaryNotificationService {
                 calendar: calendar,
                 rateTable: cachedRateTable
             )
+            return (slot, stats)
+        }
 
-            // Use Apple Intelligence for the immediate upcoming period and fast deterministic copy for further-out slots
+        let allowLLM = shouldUseOnDeviceLLM()
+        let fingerprint = Self.buildScheduleFingerprint(
+            mainCurrency: mainCurrency,
+            hour: hour,
+            minute: minute,
+            alertStyle: alertStyle,
+            usedLowPowerMode: !allowLLM,
+            slotStats: slotStats
+        )
+
+        var expectedIDs = Set<String>()
+        var wCount = 0
+        var mCount = 0
+        for slot in slots {
+            switch slot.kind {
+            case .weekly:
+                expectedIDs.insert("\(slot.kind.identifierPrefix)\(wCount)")
+                wCount += 1
+            case .monthly:
+                expectedIDs.insert("\(slot.kind.identifierPrefix)\(mCount)")
+                mCount += 1
+            }
+        }
+
+        // Fast no-op exit: if summary content, timing, and alert preferences haven't changed
+        // AND the expected summary notifications are already scheduled, skip removing/rebuilding
+        // notifications and avoid waking the on-device Apple Intelligence model completely.
+        if UserDefaults.standard.string(forKey: Self.lastFingerprintKey) == fingerprint {
+            let pending = await center.pendingNotificationRequests()
+            let existingSummaryIDs = Set(
+                pending.map(\.identifier).filter { $0.hasPrefix(NotificationManager.aiSummaryIdentifierPrefix) }
+            )
+            if existingSummaryIDs == expectedIDs {
+                scheduleBackgroundRefreshIfNeeded(earliestSummaryFireDate: earliestFireDate)
+                return
+            }
+        }
+
+        await removePendingSummaryRequests()
+
+        var messageCache = loadCachedMessages()
+        var messageCacheDirty = false
+        var weeklyIndex = 0
+        var monthlyIndex = 0
+
+        for entry in slotStats {
+            let slot = entry.slot
+            let stats = entry.stats
+
+            // Use Apple Intelligence for the immediate upcoming period (with per-stats caching)
+            // and fast deterministic copy for further-out slots.
             let isImmediateSlot = (slot.kind == .weekly && weeklyIndex == 0)
                 || (slot.kind == .monthly && monthlyIndex == 0)
             let body: String
-            if isImmediateSlot {
-                body = await generateSummaryMessage(
-                    stats: stats,
-                    mainCurrency: mainCurrency,
-                    kind: slot.kind
-                )
+            if isImmediateSlot && allowLLM {
+                let msgKey = "\(slot.kind.rawValue)|\(Int(slot.periodStart.timeIntervalSince1970))|\(Self.statsFingerprint(stats, mainCurrency: mainCurrency))"
+                if let cachedCopy = messageCache[msgKey] {
+                    body = cachedCopy
+                } else {
+                    let generated = await generateSummaryMessage(
+                        stats: stats,
+                        mainCurrency: mainCurrency,
+                        kind: slot.kind
+                    )
+                    body = generated
+                    messageCache[msgKey] = generated
+                    messageCacheDirty = true
+                }
             } else {
                 body = Self.buildFallbackSummary(stats: stats, mainCurrency: mainCurrency)
             }
@@ -321,7 +495,11 @@ final class AiSummaryNotificationService {
             }
         }
 
-        scheduleBackgroundRefreshIfNeeded()
+        if messageCacheDirty {
+            saveCachedMessages(messageCache)
+        }
+        UserDefaults.standard.set(fingerprint, forKey: Self.lastFingerprintKey)
+        scheduleBackgroundRefreshIfNeeded(earliestSummaryFireDate: earliestFireDate)
     }
 
     func removePendingSummaryRequests() async {
@@ -474,8 +652,8 @@ final class AiSummaryNotificationService {
             if payable.isPaused { continue }
 
             let convertedAmount = CurrencyConverter.convertDecimalIfAvailable(
-                amount: payable.amount,
-                from: payable.currencyCode,
+                amount: payable.activeAmount,
+                from: payable.activeCurrencyCode,
                 to: mainCurrency,
                 rateTable: rateTable
             ) ?? 0
@@ -618,7 +796,8 @@ final class AiSummaryNotificationService {
         let remainingFormatted = stats.remainingTotal.formatted(.currency(code: mainCurrency))
 
         #if canImport(FoundationModels)
-        if #available(iOS 26.0, macOS 26.0, visionOS 26.0, *),
+        if shouldUseOnDeviceLLM(),
+           #available(iOS 26.0, macOS 26.0, visionOS 26.0, *),
            case .available = SystemLanguageModel.default.availability {
             do {
                 let periodWord = kind == .monthly ? "monthly" : "weekly"
