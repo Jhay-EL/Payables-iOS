@@ -63,6 +63,7 @@ extension InsightsView {
             barScaleByKey = [:]
             animateForecastBars = true
             animateCashFlowBars = true
+            animateTopFiveChart = true
             return
         }
 
@@ -72,6 +73,8 @@ extension InsightsView {
         barScaleByKey = [:]
         animateForecastBars = false
         animateCashFlowBars = false
+        animateTopFiveChart = false
+        selectedTopFiveID = nil
 
         // Wait briefly so the initial 0-height bars & starting hero state render on screen first.
         try? await Task.sleep(for: .milliseconds(55))
@@ -244,6 +247,8 @@ extension InsightsView {
         barScaleByKey = [:]
         animateForecastBars = false
         animateCashFlowBars = false
+        animateTopFiveChart = false
+        selectedTopFiveID = nil
     }
 
 }

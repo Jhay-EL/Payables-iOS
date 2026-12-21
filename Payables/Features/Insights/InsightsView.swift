@@ -54,6 +54,7 @@ struct InsightsView: View {
     @State var expandedBreakdownKey: String? = nil
     @State var selectedChartKey: String? = nil
     @State var selectedCashFlowMonth: InsightsYearMonth? = nil
+    @State var selectedTopFiveID: UUID? = nil
     @State var hasEnteredScreen: Bool = false
     @State var hasAnimatedHeroAmount: Bool = false
     @State var isPlayingBreakdownWave: Bool = false
@@ -61,6 +62,7 @@ struct InsightsView: View {
     @State var breakdownWaveTask: Task<Void, Never>? = nil
     @State var animateForecastBars: Bool = false
     @State var animateCashFlowBars: Bool = false
+    @State var animateTopFiveChart: Bool = false
     @State var containerWidth: CGFloat = 0
     @State var chartWidth: CGFloat = 0
 
@@ -218,6 +220,7 @@ struct InsightsView: View {
         .sensoryFeedback(.selection, trigger: selectedChartKey)
         .sensoryFeedback(.selection, trigger: expandedBreakdownKey)
         .sensoryFeedback(.selection, trigger: selectedCashFlowMonth)
+        .sensoryFeedback(.selection, trigger: selectedTopFiveID)
     }
 
     var insightsScrollContent: some View {
@@ -394,11 +397,16 @@ struct InsightsView: View {
                         message: "No data available."
                     )
                 } else {
-                    ForEach(Array(topFivePayables.enumerated()), id: \.element.id) { index, ranked in
+                    if topFiveTotal > 0 {
+                        topFiveConcentrationView
+                            .padding(.vertical, 4)
+                    }
+
+                    ForEach(topFiveItems) { item in
                         NavigationLink {
-                            PayableDetailView(payable: ranked.payable)
+                            PayableDetailView(payable: item.ranked.payable)
                         } label: {
-                            topFiveRowContent(ranked: ranked, rank: index + 1)
+                            topFiveRowContent(item: item)
                         }
                     }
                 }
