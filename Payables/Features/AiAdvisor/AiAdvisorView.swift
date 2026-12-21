@@ -340,12 +340,21 @@ struct AiAdvisorView: View {
     private var engineStatusFooter: some View {
         HStack(spacing: 6) {
             Image(systemName: advisorService.isAppleIntelligenceAvailable ? "apple.intelligence" : "cpu")
-            Text("Powered by \(report?.engineLabel ?? advisorService.activeEngineLabel)")
-            if let generatedAt = report?.generatedAt {
-                Text("·")
-                Text(generatedAt, style: .relative)
-            }
+            Text(engineStatusText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
+    }
+
+    private var engineStatusText: String {
+        let engine = report?.engineLabel ?? advisorService.activeEngineLabel
+        guard let generatedAt = report?.generatedAt else {
+            return "Powered by \(engine)"
+        }
+        let timestamp = Calendar.current.isDateInToday(generatedAt)
+            ? generatedAt.formatted(date: .omitted, time: .shortened)
+            : generatedAt.formatted(date: .abbreviated, time: .shortened)
+        return "Powered by \(engine) · Updated \(timestamp)"
     }
 
     @ViewBuilder
