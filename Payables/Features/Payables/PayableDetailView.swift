@@ -18,6 +18,7 @@ struct PayableDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appAppearance) private var appearance
 
     @AppStorage("notificationsEnabled") private var notificationsEnabled = true
     @AppStorage("reminderDaysBefore") private var reminderDaysBefore = 1
@@ -32,6 +33,7 @@ struct PayableDetailView: View {
     @State private var showingDeleteAlert = false
     @State private var paymentTrigger = 0
     @State private var statusTrigger = 0
+    @State private var scrollOffset: CGFloat = 0
 
     private var trimmedPlanDetails: String {
         payable.planDetails.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -90,6 +92,33 @@ struct PayableDetailView: View {
         payable.color.adaptiveBrandAccent(for: colorScheme)
     }
 
+    private var resolvedCompanionBrandHexes: [String] {
+        let stored = payable.brandColorHexes
+        if !stored.isEmpty {
+            return stored
+        }
+        if let fileName = payable.customIconFileName, !fileName.isEmpty {
+            return CustomIconsStore.shared.brandColors(for: fileName)
+        }
+        return []
+    }
+
+    private var brandBleedPalette: PayableBrandBleedPalette {
+        PayableBrandBleedPalette(
+            primaryColor: payable.color,
+            companionHexes: resolvedCompanionBrandHexes,
+            colorScheme: colorScheme
+        )
+    }
+
+    private var paymentPlanSummary: PayablePaymentPlanSummary {
+        PayablePaymentScheduleCalculator.buildSummary(
+            for: payable,
+            defaultCurrency: defaultCurrency,
+            rateTable: exchangeService.rateTable
+        )
+    }
+
     private var statusInfo: (text: String, icon: String, color: Color) {
         if payable.isFinished {
             return ("Finished", "flag.checkered.circle.fill", .indigo)
@@ -141,60 +170,94 @@ struct PayableDetailView: View {
     }
 
     private var iOSDetailListContent: some View {
-        List {
-            // Centered Hero Header
-            Section {
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 20) {
+                // Centered Hero Header
                 heroHeader
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-            }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
 
-            // Quick Actions (Apple Contacts / Wallet Liquid Glass Tiles)
-            Section {
-                actionTiles
-                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-            }
+                // Quick Actions (Unclipped, edge-bleeding responsive Liquid Glass tiles)
+                actionTilesRow
+                    .padding(.horizontal, 12)
 
-            // Billing & Schedule
-            scheduleSection
-                .nativeAdaptiveRowBackground()
-
-            // Category & Payment
-            categorizationSection
-                .nativeAdaptiveRowBackground()
-
-            // Notes
-            if !trimmedNotes.isEmpty {
-                notesSection
-                    .nativeAdaptiveRowBackground()
-            }
-
-            // Website
-            if !payable.websiteURLString.isEmpty, let url = URL(string: payable.websiteURLString) {
-                websiteSection(url: url)
-                    .nativeAdaptiveRowBackground()
-            }
-
-            // Safe Bottom Destructive Action (Apple HIG)
-            Section {
-                Button(role: .destructive) {
-                    showingDeleteAlert = true
-                } label: {
-                    Text("Delete Payable")
-                        .font(.body.weight(.medium))
-                        .frame(maxWidth: .infinity, alignment: .center)
+                // Billing & Schedule
+                iOSDetailCard(title: "Billing & Schedule") {
+                    iOSScheduleRows
                 }
+                .padding(.horizontal, 16)
+
+                // Payment Plan / Payment History (Android-parity logic, Apple Card / Wallet UI)
+                iOSDetailCard(title: paymentPlanSummary.sectionTitle) {
+                    PayablePaymentPlanCard(
+                        summary: paymentPlanSummary,
+                        payableIsPaused: payable.isPaused,
+                        payableIsFinished: payable.isFinished
+                    )
+                }
+                .padding(.horizontal, 16)
+
+                // Category & Payment
+                iOSDetailCard(title: "Details") {
+                    iOSCategorizationRows
+                }
+                .padding(.horizontal, 16)
+
+                // Notes
+                if !trimmedNotes.isEmpty {
+                    iOSDetailCard(title: "Notes") {
+                        Text(trimmedNotes)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 14)
+                    }
+                    .padding(.horizontal, 16)
+                }
+
+                // Website
+                if !payable.websiteURLString.isEmpty, let url = URL(string: payable.websiteURLString) {
+                    iOSDetailCard {
+                        iOSWebsiteRow(url: url)
+                    }
+                    .padding(.horizontal, 16)
+                }
+
+                // Safe Bottom Destructive Action (Apple HIG)
+                iOSDetailCard {
+                    Button(role: .destructive) {
+                        showingDeleteAlert = true
+                    } label: {
+                        Text("Delete Payable")
+                            .font(.body.weight(.medium))
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, 15)
+                            .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.cardCornerRadius, style: .continuous))
+                    }
+                    .tint(.red)
+                }
+                .padding(.horizontal, 16)
             }
-            .nativeAdaptiveRowBackground()
+            .padding(.bottom, 28)
         }
-        .nativeGroupedListStyle()
         #if os(iOS)
-        .listSectionSpacing(18)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            let raw = geometry.contentOffset.y + geometry.contentInsets.top
+            let clamped = max(-90, min(raw, 240))
+            return (clamped / 2).rounded() * 2
+        } action: { _, newOffset in
+            scrollOffset = newOffset
+        }
+        .background {
+            PayableBrandBackdropView(
+                primaryColor: payable.color,
+                companionHexes: resolvedCompanionBrandHexes,
+                scrollOffset: scrollOffset
+            )
+        }
         .navigationTitle("")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -215,7 +278,13 @@ struct PayableDetailView: View {
                 macOSPageLayout
             }
         }
-        .background(AppCanvasBackdropView())
+        .background {
+            PayableBrandBackdropView(
+                primaryColor: payable.color,
+                companionHexes: resolvedCompanionBrandHexes,
+                scrollOffset: 0
+            )
+        }
     }
 
     private var macOSPageLayout: some View {
@@ -238,6 +307,21 @@ struct PayableDetailView: View {
                         macOSCategorizationRows
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+
+                // Payment Plan / Payment History Card
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(paymentPlanSummary.sectionTitle)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+
+                    PayablePaymentPlanCard(
+                        summary: paymentPlanSummary,
+                        payableIsPaused: payable.isPaused,
+                        payableIsFinished: payable.isFinished
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
                 }
 
                 // Notes Card
@@ -296,6 +380,21 @@ struct PayableDetailView: View {
                 // Stacked Metadata Cards
                 macOSMetadataCard(title: "Billing & Schedule") {
                     macOSScheduleRows
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(paymentPlanSummary.sectionTitle)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+
+                    PayablePaymentPlanCard(
+                        summary: paymentPlanSummary,
+                        payableIsPaused: payable.isPaused,
+                        payableIsFinished: payable.isFinished,
+                        compactLayout: true
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
                 }
 
                 macOSMetadataCard(title: "Details") {
@@ -699,6 +798,8 @@ struct PayableDetailView: View {
                 cornerRadius: 18,
                 presentation: .hero
             )
+            .shadow(color: brandBleedPalette.heroShadow, radius: 22, y: 10)
+            .animation(.easeInOut(duration: 0.35), value: payable.hexColor)
 
             VStack(spacing: 3) {
                 Text(payable.title)
@@ -737,26 +838,15 @@ struct PayableDetailView: View {
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(statusInfo.color.opacity(0.14))
-            .clipShape(Capsule())
+            .padding(.horizontal, 13)
+            .padding(.vertical, 7)
+            .modifier(DetailStatusPillGlassModifier(tint: statusInfo.color))
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
     }
 
     // MARK: - Quick Action Tiles
-
-    private var actionTiles: some View {
-        #if os(visionOS)
-        actionTilesRow
-        #else
-        GlassEffectContainer(spacing: 10) {
-            actionTilesRow
-        }
-        #endif
-    }
 
     private var actionTilesRow: some View {
         HStack(spacing: 10) {
@@ -824,136 +914,223 @@ struct PayableDetailView: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 13)
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.vertical, 14)
+            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
         .buttonStyle(.plain)
-        .modifier(DetailActionGlassModifier())
+        .modifier(DetailActionGlassModifier(brandTint: brandAccent))
     }
 
-    // MARK: - Schedule Section
+    // MARK: - iOS Grouped Detail Cards
 
-    private var scheduleSection: some View {
-        Section("Billing & Schedule") {
-            if payable.isFinished, let finishedAt = payable.finishedAt {
-                LabeledContent("Finished On", value: finishedAt.formatted(date: .long, time: .omitted))
-            } else if payable.isPaused, let pausedAt = payable.pausedAt {
-                LabeledContent("Paused On", value: pausedAt.formatted(date: .long, time: .omitted))
-            } else {
-                LabeledContent(
-                    payable.isRecurring ? "Next Due Date" : "Due Date",
-                    value: payable.nextDueDate.formatted(date: .long, time: .omitted)
-                )
+    private var iOSRowVerticalPadding: CGFloat {
+        appearance.listDensity == .compact ? 11 : 14
+    }
+
+    private func iOSDetailCard<Content: View>(
+        title: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 18)
             }
 
-            LabeledContent(
-                "Billing Cycle",
-                value: payable.isRecurring ? payable.billingCycle.displayName : "One-time"
+            VStack(spacing: 0) {
+                content()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(DetailGroupedCardSurfaceModifier(brandAccent: brandAccent))
+        }
+    }
+
+    private var iOSInsetDivider: some View {
+        Divider()
+            .padding(.leading, 18)
+    }
+
+    private func iOSKeyValueRow(
+        _ label: String,
+        value: String,
+        valueColor: Color = .secondary,
+        isAmount: Bool = false
+    ) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(label)
+                .font(.body)
+                .foregroundStyle(.primary)
+
+            Spacer(minLength: 8)
+
+            if isAmount {
+                Text(value)
+                    .appAmountFont(.body, weight: .regular)
+                    .foregroundStyle(valueColor)
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(1)
+            } else {
+                Text(value)
+                    .font(.body)
+                    .foregroundStyle(valueColor)
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, iOSRowVerticalPadding)
+    }
+
+    // MARK: - Schedule Rows
+
+    @ViewBuilder
+    private var iOSScheduleRows: some View {
+        if payable.isFinished, let finishedAt = payable.finishedAt {
+            iOSKeyValueRow("Finished On", value: finishedAt.formatted(date: .long, time: .omitted))
+        } else if payable.isPaused, let pausedAt = payable.pausedAt {
+            iOSKeyValueRow("Paused On", value: pausedAt.formatted(date: .long, time: .omitted))
+        } else {
+            iOSKeyValueRow(
+                payable.isRecurring ? "Next Due Date" : "Due Date",
+                value: payable.nextDueDate.formatted(date: .long, time: .omitted)
+            )
+        }
+
+        iOSInsetDivider
+        iOSKeyValueRow(
+            "Billing Cycle",
+            value: payable.isRecurring ? payable.billingCycle.displayName : "One-time"
+        )
+
+        iOSInsetDivider
+        iOSKeyValueRow("Start Date", value: payable.startDate.formatted(date: .long, time: .omitted))
+
+        if let endDate = payable.endDate {
+            iOSInsetDivider
+            iOSKeyValueRow("End Date", value: endDate.formatted(date: .long, time: .omitted))
+        }
+
+        if hasDifferentDefaultCurrency {
+            iOSInsetDivider
+            iOSKeyValueRow(
+                "In \(defaultCurrency.uppercased())",
+                value: convertedDetailAmountText ?? "Rate unavailable",
+                valueColor: convertedDetailAmountText != nil ? .primary : .secondary,
+                isAmount: true
             )
 
-            LabeledContent("Start Date", value: payable.startDate.formatted(date: .long, time: .omitted))
-
-            if let endDate = payable.endDate {
-                LabeledContent("End Date", value: endDate.formatted(date: .long, time: .omitted))
-            }
-
-            if hasDifferentDefaultCurrency {
-                LabeledContent("In \(defaultCurrency.uppercased())") {
-                    Text(convertedDetailAmountText ?? "Rate unavailable")
-                        .appAmountFont(.body, weight: .regular)
-                        .foregroundStyle(convertedDetailAmountText != nil ? .primary : .secondary)
+            if let exchangeRateLabelText {
+                iOSInsetDivider
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text("Exchange Rate")
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                    Text(exchangeRateLabelText)
+                        .appAmountFont(.footnote, weight: .regular)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
+                .padding(.horizontal, 18)
+                .padding(.vertical, iOSRowVerticalPadding)
+            }
+        }
 
-                if let exchangeRateLabelText {
-                    LabeledContent("Exchange Rate") {
-                        Text(exchangeRateLabelText)
-                            .appAmountFont(.footnote, weight: .regular)
+        if payable.isRecurring {
+            iOSInsetDivider
+            iOSKeyValueRow(
+                "Monthly Equivalent",
+                value: payable.monthlyEquivalentAmount.formatted(.currency(code: payable.currencyCode)),
+                isAmount: true
+            )
+
+            iOSInsetDivider
+            iOSKeyValueRow(
+                "Yearly Estimate",
+                value: (payable.monthlyEquivalentAmount * 12).formatted(.currency(code: payable.currencyCode)),
+                isAmount: true
+            )
+        }
+    }
+
+    // MARK: - Categorization Rows
+
+    @ViewBuilder
+    private var iOSCategorizationRows: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text("Category")
+                .font(.body)
+                .foregroundStyle(.primary)
+
+            Spacer(minLength: 8)
+
+            if let category = payable.category {
+                Text(category.name)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else {
+                Text("None")
+                    .font(.body)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, iOSRowVerticalPadding)
+
+        iOSInsetDivider
+
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text("Payment Method")
+                .font(.body)
+                .foregroundStyle(.primary)
+
+            Spacer(minLength: 8)
+
+            if let method = payable.paymentMethod {
+                Text(method.displayTitle)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else {
+                Text("None")
+                    .font(.body)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, iOSRowVerticalPadding)
+    }
+
+    // MARK: - Website Row
+
+    private func iOSWebsiteRow(url: URL) -> some View {
+        Link(destination: url) {
+            HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                NativeIconBadge(systemName: "safari", tint: .blue)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Visit Service Website")
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                    if let host = url.host {
+                        Text(host)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: "arrow.up.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
             }
-
-            if payable.isRecurring {
-                LabeledContent("Monthly Equivalent") {
-                    Text(payable.monthlyEquivalentAmount.formatted(.currency(code: payable.currencyCode)))
-                        .appAmountFont(.body, weight: .regular)
-                        .foregroundStyle(.secondary)
-                }
-
-                LabeledContent("Yearly Estimate") {
-                    Text((payable.monthlyEquivalentAmount * 12).formatted(.currency(code: payable.currencyCode)))
-                        .appAmountFont(.body, weight: .regular)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
-
-    // MARK: - Categorization Section
-
-    private var categorizationSection: some View {
-        Section("Details") {
-            LabeledContent("Category") {
-                if let category = payable.category {
-                    Text(category.name)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                } else {
-                    Text("None")
-                        .foregroundStyle(.tertiary)
-                }
-            }
-
-            LabeledContent("Payment Method") {
-                if let method = payable.paymentMethod {
-                    Text(method.displayTitle)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                } else {
-                    Text("None")
-                        .foregroundStyle(.tertiary)
-                }
-            }
-        }
-    }
-
-    // MARK: - Notes & Website Sections
-
-    private var notesSection: some View {
-        Section("Notes") {
-            Text(trimmedNotes)
-                .font(.body)
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 2)
-        }
-    }
-
-    private func websiteSection(url: URL) -> some View {
-        Section {
-            Link(destination: url) {
-                HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-                    NativeIconBadge(systemName: "safari", tint: .blue)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Visit Service Website")
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                        if let host = url.host {
-                            Text(host)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .nativeSeparatorAlignedToText()
-
-                    Spacer(minLength: 8)
-
-                    Image(systemName: "arrow.up.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.cardCornerRadius, style: .continuous))
         }
     }
 
@@ -968,9 +1145,105 @@ struct PayableDetailView: View {
     }
 }
 
-private struct DetailActionGlassModifier: ViewModifier {
+private struct DetailStatusPillGlassModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
+
+    let tint: Color
+
     func body(content: Content) -> some View {
-        content
-            .nativeSurfaceCard(cornerRadius: 16, interactive: true)
+        if reduceTransparency {
+            content
+                .background(tint.opacity(colorScheme == .dark ? 0.22 : 0.14), in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(tint.opacity(colorScheme == .dark ? 0.34 : 0.24), lineWidth: 0.75)
+                )
+        } else {
+            #if os(visionOS)
+            content
+                .background(tint.opacity(0.16), in: Capsule())
+                .glassBackgroundEffect(in: .capsule)
+            #else
+            content
+                .glassEffect(
+                    .regular.tint(tint.opacity(colorScheme == .dark ? 0.20 : 0.13)),
+                    in: .capsule
+                )
+            #endif
+        }
+    }
+}
+
+private struct DetailActionGlassModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
+
+    let brandTint: Color
+
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content
+                .nativeSurfaceCard(cornerRadius: 20, interactive: true)
+        } else {
+            #if os(visionOS)
+            content
+                .background(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(brandTint.opacity(0.12))
+                )
+                .glassBackgroundEffect(in: .rect(cornerRadius: 20))
+            #else
+            let glass: Glass = .regular
+                .tint(brandTint.opacity(colorScheme == .dark ? 0.12 : 0.08))
+                .interactive()
+            content
+                .glassEffect(glass, in: .rect(cornerRadius: 20))
+            #endif
+        }
+    }
+}
+
+private struct DetailGroupedCardSurfaceModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.appAppearance) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
+
+    let brandAccent: Color
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: NativeMetrics.cardCornerRadius, style: .continuous)
+
+        if reduceTransparency || appearance.surfaceStyle == .standard {
+            content
+                .background(shape.fill(Color(nsColorOrUIColor: .secondarySystemGroupedBackground)))
+                .clipShape(shape)
+        } else if appearance.surfaceStyle == .translucentGlass {
+            content
+                .background(shape.fill(.regularMaterial))
+                .clipShape(shape)
+                .overlay(
+                    shape.strokeBorder(
+                        Color.white.opacity(colorScheme == .dark ? 0.12 : 0.50),
+                        lineWidth: 0.7
+                    )
+                )
+        } else {
+            content
+                .background {
+                    ZStack {
+                        shape.fill(.ultraThinMaterial)
+                        shape.fill(brandAccent.opacity(colorScheme == .dark ? 0.07 : 0.045))
+                        shape.fill(colorScheme == .dark ? Color.white.opacity(0.03) : Color.white.opacity(0.48))
+                    }
+                }
+                .clipShape(shape)
+                .overlay(
+                    shape.strokeBorder(
+                        Color.white.opacity(colorScheme == .dark ? 0.12 : 0.52),
+                        lineWidth: 0.7
+                    )
+                )
+        }
     }
 }
