@@ -48,6 +48,20 @@ public enum BillingCycle: String, Codable, CaseIterable, Identifiable, Sendable 
         }
     }
 
+    /// Steps back a given date by exactly one billing cycle period.
+    public func stepBack(date: Date, calendar: Calendar = .current) -> Date {
+        switch self {
+        case .weekly:
+            return calendar.date(byAdding: .weekOfYear, value: -1, to: date) ?? date
+        case .monthly:
+            return calendar.date(byAdding: .month, value: -1, to: date) ?? date
+        case .quarterly:
+            return calendar.date(byAdding: .month, value: -3, to: date) ?? date
+        case .yearly:
+            return calendar.date(byAdding: .year, value: -1, to: date) ?? date
+        }
+    }
+
     /// Computes the next upcoming due date based on the start/billing anchor date.
     /// If anchorDate is in the past, advances cycle by cycle until reaching today or later.
     public func calculateNextDueDate(from anchorDate: Date, relativeTo referenceDate: Date = Date(), calendar: Calendar = .current) -> Date {

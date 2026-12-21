@@ -27,6 +27,7 @@ final class Payable {
     var startDate: Date = Date()
     var nextDueDate: Date = Date()
     var endDate: Date? = nil
+    var paidThroughDate: Date? = nil
     var isRecurring: Bool = true
     var isPaused: Bool = false
     var pausedAt: Date? = nil
@@ -55,6 +56,7 @@ final class Payable {
         billingCycle: BillingCycle = .monthly,
         startDate: Date = Date(),
         endDate: Date? = nil,
+        paidThroughDate: Date? = nil,
         isRecurring: Bool = true,
         isPaused: Bool = false,
         isFinished: Bool = false,
@@ -79,6 +81,7 @@ final class Payable {
         self.billingCycleRaw = billingCycle.rawValue
         self.startDate = startDate
         self.endDate = isRecurring ? endDate : nil
+        self.paidThroughDate = paidThroughDate
         self.isRecurring = isRecurring
         self.isPaused = isPaused
         self.isFinished = isFinished
@@ -245,13 +248,16 @@ final class Payable {
 
     public func markAsPaid(currentDate: Date = Date(), calendar: Calendar = .current) {
         guard isRecurring else {
+            paidThroughDate = startDate
             isFinished = true
             finishedAt = currentDate
             updatedAt = currentDate
             return
         }
 
-        let nextDate = billingCycle.advance(date: nextDueDate, calendar: calendar)
+        let paidCycleDate = nextDueDate
+        paidThroughDate = paidCycleDate
+        let nextDate = billingCycle.advance(date: paidCycleDate, calendar: calendar)
         if let end = endDate, calendar.startOfDay(for: nextDate) > calendar.startOfDay(for: end) {
             isFinished = true
             finishedAt = currentDate
@@ -277,6 +283,7 @@ final class Payable {
         if isFinished {
             isFinished = false
             finishedAt = nil
+            paidThroughDate = nil
             nextDueDate = billingCycle.calculateNextDueDate(from: startDate, relativeTo: currentDate)
         } else {
             isFinished = true

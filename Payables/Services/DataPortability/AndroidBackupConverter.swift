@@ -222,10 +222,10 @@ extension BackupManager {
             let cycle = billingCycle(fromAndroidString: payDTO.billingCycle)
             let startDate = payDTO.billingDateMillis.map { dateFromAndroidDayMillis($0) } ?? Date()
             let endDate = isRecurring ? payDTO.endDateMillis.map { dateFromAndroidDayMillis($0) } : nil
+            let paidThroughDate = payDTO.paidThroughMillis.map { dateFromAndroidDayMillis($0) }
 
             var computedNextDue = isRecurring ? cycle.calculateNextDueDate(from: startDate, calendar: calendar) : startDate
-            if isRecurring, let paidThroughMillis = payDTO.paidThroughMillis {
-                let paidThroughDate = dateFromAndroidDayMillis(paidThroughMillis)
+            if isRecurring, let paidThroughDate {
                 let paidStartOfDay = calendar.startOfDay(for: paidThroughDate)
                 var guardCounter = 0
                 while calendar.startOfDay(for: computedNextDue) <= paidStartOfDay && guardCounter < 500 {
@@ -320,6 +320,7 @@ extension BackupManager {
                 existing.startDate = startDate
                 existing.nextDueDate = computedNextDue
                 existing.endDate = endDate
+                existing.paidThroughDate = paidThroughDate
                 existing.isRecurring = isRecurring
                 existing.isPaused = payDTO.isPaused ?? false
                 existing.pausedAt = pausedAt
@@ -346,6 +347,7 @@ extension BackupManager {
                     billingCycle: cycle,
                     startDate: startDate,
                     endDate: endDate,
+                    paidThroughDate: paidThroughDate,
                     isRecurring: isRecurring,
                     isPaused: payDTO.isPaused ?? false,
                     isFinished: payDTO.isFinished ?? false,
