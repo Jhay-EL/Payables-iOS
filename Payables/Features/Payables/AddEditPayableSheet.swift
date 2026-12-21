@@ -6,13 +6,22 @@
 import SwiftUI
 import SwiftData
 
-enum PriceChangeEffectiveMode: String, CaseIterable, Identifiable {
+enum PriceChangeEffectiveMode: String, CaseIterable, Identifiable, Hashable {
     case nextCycle = "Next Cycle"
     case currentCycle = "Current Cycle"
     case customDate = "Custom Date"
     case allPayments = "All Payments"
 
     var id: String { rawValue }
+}
+
+struct PriceChangeEffectiveOption: Identifiable, Hashable {
+    let mode: PriceChangeEffectiveMode
+    let title: String
+    let subtitle: String
+    let effectiveDate: Date?
+
+    var id: PriceChangeEffectiveMode { mode }
 }
 
 struct AddEditPayableSheet: View {
@@ -27,10 +36,10 @@ struct AddEditPayableSheet: View {
     @AppStorage("notificationsEnabled") var notificationsEnabled = true
     @AppStorage("reminderDaysBefore") var reminderDaysBefore = 1
     @AppStorage(BrandGeneratorProvider.storageKey)
-    var brandGeneratorProviderRaw: String = BrandGeneratorProvider.appleIntelligence.rawValue
+    var brandGeneratorProviderRaw: String = BrandGeneratorProvider.theSVG.rawValue
 
     var activeBrandGenerator: BrandGeneratorProvider {
-        BrandGeneratorProvider(rawValue: brandGeneratorProviderRaw) ?? .appleIntelligence
+        BrandGeneratorProvider(rawValue: brandGeneratorProviderRaw) ?? .theSVG
     }
     @State var exchangeService = CurrencyExchangeService.shared
 
@@ -64,8 +73,9 @@ struct AddEditPayableSheet: View {
     @State var notes: String = ""
 
     // Price change effective date (when editing recurring payable with past payments)
-    @State var priceChangeMode: PriceChangeEffectiveMode = .nextCycle
+    @State var userSelectedPriceChangeMode: PriceChangeEffectiveMode? = nil
     @State var customEffectiveDate: Date = Date()
+    @State var showingPriceChangePopup: Bool = false
 
     // Validation & Unsaved Changes
     @State var titleError: String?
@@ -129,8 +139,32 @@ struct AddEditPayableSheet: View {
         currencies.first(where: { $0.code == currencyCode })?.symbol ?? currencyCode
     }
 
+    var effectiveEndDate: Date? {
+        (isRecurring && hasEndDate) ? endDate : nil
+    }
+
+    var preservedPaidThroughDate: Date? {
+        guard let existing = payableToEdit,
+              let rawPaidThrough = existing.paidThroughDate,
+              isRecurring,
+              existing.isRecurring else {
+            return nil
+        }
+        let calendar = Calendar.current
+        guard calendar.startOfDay(for: startDate) <= calendar.startOfDay(for: rawPaidThrough) else {
+            return nil
+        }
+        return rawPaidThrough
+    }
+
     var previewNextDueDate: Date {
-        isRecurring ? billingCycle.calculateNextDueDate(from: startDate) : startDate
+        Payable.resolveDisplayDueDate(
+            startDate: startDate,
+            cycle: billingCycle,
+            isRecurring: isRecurring,
+            endDate: effectiveEndDate,
+            paidThroughDate: preservedPaidThroughDate
+        )
     }
 
     var previewDueBadgeText: String {
@@ -178,9 +212,88 @@ struct AddEditPayableSheet: View {
     var showPriceChangeOptions: Bool {
         guard let existing = payableToEdit, isRecurring else { return false }
         let amountChanged = parsedAmount != existing.amount
-        let currencyChanged = currencyCode != existing.currencyCode
+        let currencyChanged = currencyCode.uppercased() != existing.currencyCode.uppercased()
         let hasPastPayments = Calendar.current.startOfDay(for: startDate) <= Calendar.current.startOfDay(for: Date())
         return (amountChanged || currencyChanged) && hasPastPayments
+    }
+
+    var priceChangeOptions: [PriceChangeEffectiveOption] {
+        Self.buildPriceChangeOptions(
+            startDate: startDate,
+            billingCycle: billingCycle,
+            isRecurring: isRecurring,
+            endDate: effectiveEndDate,
+            paidThroughDate: preservedPaidThroughDate,
+            customEffectiveDate: customEffectiveDate
+        )
+    }
+
+    var selectedPriceChangeOption: PriceChangeEffectiveOption? {
+        if let mode = userSelectedPriceChangeMode,
+           let matched = priceChangeOptions.first(where: { $0.mode == mode }) {
+            return matched
+        }
+        return priceChangeOptions.first
+    }
+
+    var activeSelectedPriceChangeMode: PriceChangeEffectiveMode {
+        selectedPriceChangeOption?.mode ?? .nextCycle
+    }
+
+    var previewDisplayPrice: (amount: Decimal, currencyCode: String, scheduledNote: String?) {
+        let validAmount = parsedAmount
+        guard let existing = payableToEdit else {
+            return (validAmount, currencyCode, nil)
+        }
+        let calendar = Calendar.current
+        let today = Date()
+        let todayDay = calendar.startOfDay(for: today)
+        let simulatedHistory = Payable.resolveUpdatedPriceHistoryOnSave(
+            isRecurring: isRecurring,
+            oldStartDate: existing.startDate,
+            newStartDate: startDate,
+            oldAmount: existing.amount,
+            oldCurrencyCode: existing.currencyCode,
+            existingPriceHistory: existing.priceHistory,
+            newAmount: validAmount,
+            newCurrencyCode: currencyCode,
+            applyPriceChangeOption: showPriceChangeOptions,
+            effectiveDate: selectedPriceChangeOption?.effectiveDate,
+            endDate: effectiveEndDate,
+            today: today,
+            calendar: calendar
+        )
+        let lookupDate: Date = {
+            if let end = effectiveEndDate, todayDay > calendar.startOfDay(for: end) {
+                return calendar.startOfDay(for: end)
+            }
+            return todayDay
+        }()
+        let activeEntry = Payable.resolvePriceEntry(
+            for: lookupDate,
+            fallbackAmount: validAmount,
+            fallbackCurrencyCode: currencyCode,
+            priceHistory: simulatedHistory,
+            calendar: calendar
+        )
+        let endDay = effectiveEndDate.map { calendar.startOfDay(for: $0) }
+        let nextScheduled = simulatedHistory.first { entry in
+            let entryDay = calendar.startOfDay(for: entry.effectiveDate)
+            let withinEnd = endDay == nil || entryDay <= endDay!
+            return entryDay > todayDay && withinEnd
+        }
+        let scheduledNote: String? = {
+            guard !existing.isPaused,
+                  !existing.isFinished,
+                  let next = nextScheduled,
+                  (next.amount != activeEntry.amount || next.currencyCode.uppercased() != activeEntry.currencyCode.uppercased()) else {
+                return nil
+            }
+            let formattedPrice = next.amount.formatted(.currency(code: next.currencyCode))
+            let formattedDate = next.effectiveDate.formatted(date: .abbreviated, time: .omitted)
+            return "From \(formattedDate): \(formattedPrice)"
+        }()
+        return (activeEntry.amount, activeEntry.currencyCode, scheduledNote)
     }
 
     var canSave: Bool {
@@ -221,20 +334,22 @@ struct AddEditPayableSheet: View {
         Form {
             // MARK: - Live Payable Preview Card (Top)
             Section {
+                let previewPrice = previewDisplayPrice
                 PayableLivePreviewCard(
                     title: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? (isEditing ? "Edit Payable" : "New Payable")
                         : title,
                     subtitle: previewSubtitleText,
                     dueBadge: previewDueBadgeText,
-                    amount: parsedAmount,
-                    currencyCode: currencyCode,
+                    amount: previewPrice.amount,
+                    currencyCode: previewPrice.currencyCode,
                     defaultCurrency: defaultCurrency,
                     rateTable: exchangeService.rateTable,
                     iconName: selectedIcon,
                     customIconFileName: customIconFileName,
                     billingCycleLabel: isRecurring ? billingCycle.displayName : "One-time",
-                    backgroundColor: Color(hex: selectedColorHex)
+                    backgroundColor: Color(hex: selectedColorHex),
+                    scheduledPriceNote: previewPrice.scheduledNote
                 )
             } header: {
                 Text("Preview")
@@ -309,25 +424,44 @@ struct AddEditPayableSheet: View {
                 }
             }
 
-            // MARK: - Price Change Effective Date (Edit Mode Only)
-            if showPriceChangeOptions {
+            // MARK: - Apply Price Change (Edit Mode Only, Android Parity)
+            if showPriceChangeOptions && !priceChangeOptions.isEmpty {
                 Section {
-                    Picker("Apply New Price From", selection: $priceChangeMode) {
-                        ForEach(PriceChangeEffectiveMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
+                    ForEach(priceChangeOptions) { option in
+                        let isSelected = activeSelectedPriceChangeMode == option.mode
+                        Button {
+                            withAnimation(.snappy(duration: 0.22)) {
+                                userSelectedPriceChangeMode = option.mode
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 20, weight: .semibold))
+                                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary.opacity(0.5))
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(option.title)
+                                        .font(isSelected ? .body.weight(.semibold) : .body)
+                                        .foregroundStyle(.primary)
+
+                                    Text(option.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+
+                                Spacer(minLength: 8)
+                            }
+                            .padding(.vertical, 2)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                     }
 
-                    if priceChangeMode == .customDate {
-                        DatePicker(
-                            "Effective Date",
-                            selection: $customEffectiveDate,
-                            in: startDate...,
-                            displayedComponents: .date
-                        )
+                    if activeSelectedPriceChangeMode == .customDate {
+                        customEffectiveDatePicker
                     }
                 } header: {
-                    Text("Price Change Effective Date")
+                    Text("Apply Price Change")
                 } footer: {
                     Text(priceChangeFooterText)
                 }
@@ -335,11 +469,15 @@ struct AddEditPayableSheet: View {
 
             // MARK: - Payment Type (Recurring vs One-Time)
             Section {
-                Picker("Payment Type", selection: $isRecurring) {
-                    Text("Recurring").tag(true)
-                    Text("One-Time").tag(false)
-                }
-                .pickerStyle(.segmented)
+                NativeSegmentedControl(
+                    "Payment Type",
+                    selection: $isRecurring,
+                    options: [
+                        NativeSegmentedOption(value: true, title: "Recurring"),
+                        NativeSegmentedOption(value: false, title: "One-Time"),
+                    ],
+                    placement: .standalone
+                )
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             }
@@ -355,6 +493,11 @@ struct AddEditPayableSheet: View {
                     if hasEndDate && endDate < newStart {
                         endDate = newStart
                     }
+                    customEffectiveDate = Payable.clampEffectiveDate(
+                        customEffectiveDate,
+                        startDate: newStart,
+                        endDate: effectiveEndDate
+                    )
                     if dateError != nil { dateError = nil }
                 }
 
@@ -366,6 +509,13 @@ struct AddEditPayableSheet: View {
                     }
 
                     Toggle("End Date", isOn: $hasEndDate)
+                        .onChange(of: hasEndDate) { _, _ in
+                            customEffectiveDate = Payable.clampEffectiveDate(
+                                customEffectiveDate,
+                                startDate: startDate,
+                                endDate: effectiveEndDate
+                            )
+                        }
 
                     if hasEndDate {
                         DatePicker(
@@ -374,6 +524,13 @@ struct AddEditPayableSheet: View {
                             in: startDate...,
                             displayedComponents: .date
                         )
+                        .onChange(of: endDate) { _, newEnd in
+                            customEffectiveDate = Payable.clampEffectiveDate(
+                                customEffectiveDate,
+                                startDate: startDate,
+                                endDate: newEnd
+                            )
+                        }
                     }
                 }
             } header: {
@@ -504,14 +661,14 @@ struct AddEditPayableSheet: View {
                             }
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(customIconFileName != nil ? "Custom Brand Icon" : "Brand Generator")
+                                Text(customIconFileName != nil ? "Custom Brand Icon" : "Brand Logo")
                                     .font(.body.weight(.medium))
                                     .foregroundStyle(.primary)
                                 Text(
                                     customIconFileName != nil
-                                        ? "Tap to change via Brand Generator or Photos"
-                                        : (activeBrandGenerator == .appleIntelligence
-                                            ? "Generate icon & colors with Apple Intelligence"
+                                        ? "Tap to change from offline catalog, Brandfetch, or Photos"
+                                        : (activeBrandGenerator == .theSVG
+                                            ? "Search 8,150+ offline brand logos & colors"
                                             : "Fetch official logos via Brandfetch")
                                 )
                                     .font(.caption)
@@ -820,6 +977,14 @@ struct AddEditPayableSheet: View {
                     }
             }
             .macOSSheetFrame(minWidth: 560, idealWidth: 640, minHeight: 480, idealHeight: 560)
+        }
+        .sheet(isPresented: $showingPriceChangePopup) {
+            applyPriceChangePopupSheet
+        }
+        .onChange(of: showPriceChangeOptions) { _, isShown in
+            if !isShown {
+                userSelectedPriceChangeMode = nil
+            }
         }
         .onAppear {
             if !hasLoadedInitialState {

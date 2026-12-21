@@ -116,27 +116,29 @@ extension Payable {
         return dueDay >= startOfToday && dueDay <= calendar.startOfDay(for: endOfMonth)
     }
 
-    /// Converts the raw bill amount into the target currency.
+    /// Converts the active-cycle bill amount into the target currency.
     func convertedAmount(
         targetCurrency: String,
         rateTable: CachedExchangeRateTable? = nil
     ) -> Decimal {
-        CurrencyConverter.convert(
-            amount: amount,
-            from: currencyCode,
+        let active = activePriceEntry()
+        return CurrencyConverter.convert(
+            amount: active.amount,
+            from: active.currencyCode,
             to: targetCurrency,
             rateTable: rateTable
         )
     }
 
-    /// Converts the raw bill amount into the target currency, returning `nil` when no rate is available.
+    /// Converts the active-cycle bill amount into the target currency, returning `nil` when no rate is available.
     func convertedAmountIfAvailable(
         targetCurrency: String,
         rateTable: CachedExchangeRateTable? = nil
     ) -> Decimal? {
-        CurrencyConverter.convertDecimalIfAvailable(
-            amount: amount,
-            from: currencyCode,
+        let active = activePriceEntry()
+        return CurrencyConverter.convertDecimalIfAvailable(
+            amount: active.amount,
+            from: active.currencyCode,
             to: targetCurrency,
             rateTable: rateTable
         )

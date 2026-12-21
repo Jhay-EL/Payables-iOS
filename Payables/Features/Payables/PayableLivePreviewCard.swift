@@ -19,6 +19,7 @@ struct PayableLivePreviewCard: View {
     let customIconFileName: String?
     let billingCycleLabel: String
     let backgroundColor: Color
+    var scheduledPriceNote: String? = nil
 
     private var hasDifferentCurrency: Bool {
         currencyCode.uppercased() != defaultCurrency.uppercased()
@@ -74,7 +75,13 @@ struct PayableLivePreviewCard: View {
                     .monospacedDigit()
                     .foregroundStyle(.primary)
 
-                if convertedAmount != nil {
+                if let scheduledPriceNote {
+                    Text(scheduledPriceNote)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(Color.accentColor)
+                        .lineLimit(1)
+                } else if convertedAmount != nil {
                     Text(formattedOriginalAmount)
                         .font(.caption)
                         .monospacedDigit()

@@ -116,8 +116,8 @@ struct PayablesListView: View {
             case .name:
                 ascendingResult = lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
             case .amount:
-                let lhsVal = lhs.convertedAmountIfAvailable(targetCurrency: defaultCurrency, rateTable: exchangeService.rateTable) ?? lhs.amount
-                let rhsVal = rhs.convertedAmountIfAvailable(targetCurrency: defaultCurrency, rateTable: exchangeService.rateTable) ?? rhs.amount
+                let lhsVal = lhs.convertedAmountIfAvailable(targetCurrency: defaultCurrency, rateTable: exchangeService.rateTable) ?? lhs.activeAmount
+                let rhsVal = rhs.convertedAmountIfAvailable(targetCurrency: defaultCurrency, rateTable: exchangeService.rateTable) ?? rhs.activeAmount
                 ascendingResult = lhsVal < rhsVal
             case .dueDate:
                 if filter.isFinishedList {

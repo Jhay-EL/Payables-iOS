@@ -4,7 +4,8 @@
 //
 //  Computes chronological payment history, fixed-term payment plans / installments,
 //  and historical total paid using the exact scheduling and price-history rules
-//  from Android Payables (ViewPayableScreen & Payable.kt).
+//  from Android Payables (ViewPayableScreen & Payable.kt), plus per-date manual
+//  Paid / Not Paid status overrides.
 //
 
 import Foundation
@@ -12,6 +13,7 @@ import Foundation
 public struct PayablePaymentScheduleItem: Identifiable, Hashable, Sendable {
     public enum Status: String, Hashable, Sendable {
         case paid
+        case unpaid
         case scheduled
     }
 
@@ -20,9 +22,19 @@ public struct PayablePaymentScheduleItem: Identifiable, Hashable, Sendable {
     public let status: Status
     public let amount: Decimal
     public let currencyCode: String
+    public let isManuallyOverridden: Bool
+    public let isAfterToday: Bool
 
     public var id: String {
-        "\(installmentNumber)-\(Int(date.timeIntervalSince1970))-\(status.rawValue)"
+        "\(installmentNumber)-\(Int(date.timeIntervalSince1970))"
+    }
+
+    public var isPaid: Bool {
+        status == .paid
+    }
+
+    public var isUnpaid: Bool {
+        status == .unpaid
     }
 
     public var isUpcoming: Bool {
@@ -42,9 +54,10 @@ public struct PayablePaymentPlanSummary: Sendable {
     }
 
     public let kind: Kind
-    /// Ordered matching Android: Paid items (most recent first) followed by Scheduled items (chronological).
+    /// Ordered matching Android: Past/settled items (most recent first) followed by Scheduled items (chronological).
     public let items: [PayablePaymentScheduleItem]
     public let paidItems: [PayablePaymentScheduleItem]
+    public let unpaidItems: [PayablePaymentScheduleItem]
     public let scheduledItems: [PayablePaymentScheduleItem]
 
     public let totalPaidAmount: Decimal
@@ -57,6 +70,7 @@ public struct PayablePaymentPlanSummary: Sendable {
     public let statusBannerText: String?
 
     public var paidCount: Int { paidItems.count }
+    public var unpaidCount: Int { unpaidItems.count }
     public var scheduledCount: Int { scheduledItems.count }
 
     public var completionProgress: Double {
@@ -84,7 +98,8 @@ public struct PayablePaymentPlanSummary: Sendable {
 enum PayablePaymentScheduleCalculator {
     private static let maxCycleIterations = 2_000
 
-    /// Builds the full payment plan / history summary for a `Payable`, matching Android Payables logic.
+    /// Builds the full payment plan / history summary for a `Payable`, matching Android Payables logic
+    /// and honoring any per-date manual Paid / Not Paid status overrides.
     static func buildSummary(
         for payable: Payable,
         defaultCurrency: String,
@@ -102,6 +117,7 @@ enum PayablePaymentScheduleCalculator {
             calendar: calendar
         )
         let normalizedHistory = normalizePriceHistory(payable.priceHistory, calendar: calendar)
+        let statusOverrides = payable.paymentStatusOverrides
 
         let isInactive = payable.isPaused || payable.isFinished
         let eventCutoffDay: Date? = {
@@ -134,15 +150,37 @@ enum PayablePaymentScheduleCalculator {
             }
         }()
 
+        func resolveItemStatus(
+            for date: Date,
+            dateDay: Date,
+            defaultUpcoming: Bool
+        ) -> (status: PayablePaymentScheduleItem.Status, isOverridden: Bool) {
+            let key = Payable.paymentDayKey(for: date, calendar: calendar)
+            if let overrideValue = statusOverrides[key] {
+                switch overrideValue {
+                case .paid: return (.paid, true)
+                case .unpaid: return (.unpaid, true)
+                }
+            }
+            return (defaultUpcoming ? .scheduled : .paid, false)
+        }
+
         // 1. Build chronological payment items (matching ViewPayableScreen.calculatePaymentDates)
         var chronologicalItems: [PayablePaymentScheduleItem] = []
 
         if !payable.isRecurring {
+            let key = Payable.paymentDayKey(for: payable.startDate, calendar: calendar)
+            let hasExplicitOverride = statusOverrides[key] != nil
             let isPaid = (paidThroughDay != nil && startDay <= paidThroughDay!)
-            let excludedByInactiveCutoff = (eventCutoffDay != nil && startDay > eventCutoffDay! && !isPaid)
+            let excludedByInactiveCutoff = (eventCutoffDay != nil && startDay > eventCutoffDay! && !isPaid && !hasExplicitOverride)
             if !excludedByInactiveCutoff {
-                let isUpcoming = !isInactive && !isPaid && startDay > todayDay
-                let resolved = resolvePrice(
+                let defaultUpcoming = !isInactive && !isPaid && startDay > todayDay
+                let resolvedStatus = resolveItemStatus(
+                    for: payable.startDate,
+                    dateDay: startDay,
+                    defaultUpcoming: defaultUpcoming
+                )
+                let resolvedPrice = resolvePrice(
                     for: startDay,
                     fallbackAmount: payable.amount,
                     fallbackCurrency: payable.currencyCode,
@@ -153,9 +191,11 @@ enum PayablePaymentScheduleCalculator {
                     PayablePaymentScheduleItem(
                         installmentNumber: 1,
                         date: payable.startDate,
-                        status: isUpcoming ? .scheduled : .paid,
-                        amount: resolved.amount,
-                        currencyCode: resolved.currencyCode
+                        status: resolvedStatus.status,
+                        amount: resolvedPrice.amount,
+                        currencyCode: resolvedPrice.currencyCode,
+                        isManuallyOverridden: resolvedStatus.isOverridden,
+                        isAfterToday: startDay > todayDay
                     )
                 )
             }
@@ -188,8 +228,13 @@ enum PayablePaymentScheduleCalculator {
             while calendar.startOfDay(for: currentDate) <= effectiveEndDay && index <= maxCycleIterations {
                 let currentDay = calendar.startOfDay(for: currentDate)
                 let isPaid = (paidThroughDay != nil && currentDay <= paidThroughDay!)
-                let isUpcoming = !isInactive && !isPaid && currentDay > todayDay
-                let resolved = resolvePrice(
+                let defaultUpcoming = !isInactive && !isPaid && currentDay > todayDay
+                let resolvedStatus = resolveItemStatus(
+                    for: currentDate,
+                    dateDay: currentDay,
+                    defaultUpcoming: defaultUpcoming
+                )
+                let resolvedPrice = resolvePrice(
                     for: currentDay,
                     fallbackAmount: payable.amount,
                     fallbackCurrency: payable.currencyCode,
@@ -200,9 +245,11 @@ enum PayablePaymentScheduleCalculator {
                     PayablePaymentScheduleItem(
                         installmentNumber: index,
                         date: currentDate,
-                        status: isUpcoming ? .scheduled : .paid,
-                        amount: resolved.amount,
-                        currencyCode: resolved.currencyCode
+                        status: resolvedStatus.status,
+                        amount: resolvedPrice.amount,
+                        currencyCode: resolvedPrice.currencyCode,
+                        isManuallyOverridden: resolvedStatus.isOverridden,
+                        isAfterToday: currentDay > todayDay
                     )
                 )
                 let next = payable.billingCycle.advance(date: currentDate, calendar: calendar)
@@ -214,23 +261,31 @@ enum PayablePaymentScheduleCalculator {
             }
         }
 
-        // Order matching Android: Paid items (most recent first), followed by Scheduled items chronologically
-        let paidItems = Array(chronologicalItems.filter { !$0.isUpcoming }.reversed())
+        // Order matching Android:
+        // Past / manually marked items (Paid & Not Paid) keep reverse-chronological order so
+        // toggling a date between Paid and Not Paid never jumps its position, followed by
+        // Scheduled items chronologically.
+        let historyItems = Array(chronologicalItems.filter { !$0.isUpcoming }.reversed())
         let scheduledItems = chronologicalItems.filter { $0.isUpcoming }
-        let orderedItems = paidItems + scheduledItems
+        let orderedItems = historyItems + scheduledItems
 
-        // 2. Calculate Total Paid (matching ViewPayableScreen.calculateTotalPaid)
+        let paidItems = historyItems.filter { $0.isPaid }
+        let unpaidItems = historyItems.filter { $0.isUnpaid }
+
+        // 2. Calculate Total Paid (strictly Paid items; excludes any date marked Not Paid)
+        let activeCurrency = payable.activeCurrencyCode
         let totalPaid = aggregateAmount(
             items: paidItems,
-            payableCurrency: payable.currencyCode,
+            payableCurrency: activeCurrency,
             defaultCurrency: defaultCurrency,
             rateTable: rateTable
         )
 
-        // 3. Calculate Remaining Scheduled Total
+        // 3. Calculate Remaining Total (Scheduled + Unpaid installments)
+        let remainingItems = unpaidItems + scheduledItems
         let remainingScheduled = aggregateAmount(
-            items: scheduledItems,
-            payableCurrency: payable.currencyCode,
+            items: remainingItems,
+            payableCurrency: activeCurrency,
             defaultCurrency: defaultCurrency,
             rateTable: rateTable
         )
@@ -239,6 +294,7 @@ enum PayablePaymentScheduleCalculator {
             kind: kind,
             items: orderedItems,
             paidItems: paidItems,
+            unpaidItems: unpaidItems,
             scheduledItems: scheduledItems,
             totalPaidAmount: totalPaid.amount,
             totalPaidCurrencyCode: totalPaid.currencyCode,

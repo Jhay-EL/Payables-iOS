@@ -142,8 +142,8 @@ struct DashboardView: View {
                 }
             }
         }
-        .task(id: "\(defaultCurrency)-\(activePayables.contains { $0.currencyCode.uppercased() != defaultCurrency.uppercased() })") {
-            let hasForeign = activePayables.contains { $0.currencyCode.uppercased() != defaultCurrency.uppercased() }
+        .task(id: "\(defaultCurrency)-\(activePayables.contains { $0.activeCurrencyCode.uppercased() != defaultCurrency.uppercased() })") {
+            let hasForeign = activePayables.contains { $0.activeCurrencyCode.uppercased() != defaultCurrency.uppercased() }
             if hasForeign {
                 await exchangeService.ensureRatesLoaded(mainCurrency: defaultCurrency, hasForeignPayables: true)
             }

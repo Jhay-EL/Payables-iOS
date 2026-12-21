@@ -24,7 +24,7 @@ struct UpcomingPaymentCardView: View {
     }
 
     private var displayPrice: String {
-        if payable.currencyCode.uppercased() != defaultCurrency.uppercased(),
+        if payable.activeCurrencyCode.uppercased() != defaultCurrency.uppercased(),
            let converted = payable.convertedAmountIfAvailable(targetCurrency: defaultCurrency, rateTable: rateTable) {
             return converted.formatted(.currency(code: defaultCurrency))
         }
@@ -116,7 +116,8 @@ struct UpcomingPaymentCardView: View {
                         .foregroundStyle(.primary)
                 }
             }
-            .padding(16)
+            .padding(.horizontal, NativeMetrics.listRowHorizontalInset)
+            .padding(.vertical, 16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius, interactive: true)
         }

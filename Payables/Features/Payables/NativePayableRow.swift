@@ -24,7 +24,7 @@ struct NativePayableRow: View {
     }
 
     private var hasDifferentCurrency: Bool {
-        payable.currencyCode.uppercased() != defaultCurrency.uppercased()
+        payable.activeCurrencyCode.uppercased() != defaultCurrency.uppercased()
     }
 
     private var convertedAmount: Decimal? {

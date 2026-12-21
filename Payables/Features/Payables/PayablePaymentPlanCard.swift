@@ -12,6 +12,7 @@ struct PayablePaymentPlanCard: View {
     private enum Filter: String, CaseIterable, Identifiable {
         case all
         case paid
+        case unpaid
         case upcoming
 
         var id: String { rawValue }
@@ -24,6 +25,7 @@ struct PayablePaymentPlanCard: View {
     let payableIsPaused: Bool
     let payableIsFinished: Bool
     var compactLayout: Bool = false
+    var onUpdatePaymentStatus: ((PayablePaymentScheduleItem, PayablePaymentStatusOverride?) -> Void)? = nil
 
     private var indicatorAccent: Color {
         appearance.effectiveAccentColor.adaptiveBrandAccent(for: colorScheme)
@@ -32,8 +34,22 @@ struct PayablePaymentPlanCard: View {
     @State private var isExpanded = false
     @State private var showAllRows = false
     @State private var selectedFilter: Filter = .all
+    @State private var isFilterBarRevealed = false
+    @State private var filterRevealTask: Task<Void, Never>? = nil
 
     private let initialVisibleLimit = 6
+
+    private var availableFilters: [Filter] {
+        var result: [Filter] = [.all]
+        if summary.paidCount > 0 { result.append(.paid) }
+        if summary.unpaidCount > 0 { result.append(.unpaid) }
+        if summary.scheduledCount > 0 { result.append(.upcoming) }
+        return result
+    }
+
+    private var showsFilterPicker: Bool {
+        availableFilters.count >= 3
+    }
 
     private var filteredItems: [PayablePaymentScheduleItem] {
         switch selectedFilter {
@@ -41,6 +57,8 @@ struct PayablePaymentPlanCard: View {
             return summary.items
         case .paid:
             return summary.paidItems
+        case .unpaid:
+            return summary.unpaidItems
         case .upcoming:
             return summary.scheduledItems
         }
@@ -51,10 +69,6 @@ struct PayablePaymentPlanCard: View {
             return filteredItems
         }
         return Array(filteredItems.prefix(initialVisibleLimit))
-    }
-
-    private var hasBothStatuses: Bool {
-        summary.paidCount > 0 && summary.scheduledCount > 0
     }
 
     private var horizontalInset: CGFloat {
@@ -102,9 +116,33 @@ struct PayablePaymentPlanCard: View {
                 .accessibilityHidden(!isExpanded)
             }
         }
-        .onChange(of: summary.items.count) { _, _ in
-            if !hasBothStatuses && selectedFilter != .all {
-                selectedFilter = .all
+        .onAppear {
+            isFilterBarRevealed = showsFilterPicker
+        }
+        .onDisappear {
+            filterRevealTask?.cancel()
+        }
+        .onChange(of: availableFilters) { _, newFilters in
+            if !newFilters.contains(selectedFilter) {
+                withAnimation(.smooth(duration: 0.28)) {
+                    selectedFilter = .all
+                }
+            }
+        }
+        .onChange(of: showsFilterPicker) { _, shouldShow in
+            filterRevealTask?.cancel()
+            if !isExpanded {
+                isFilterBarRevealed = shouldShow
+            } else {
+                // Let the long-press context menu finish landing cleanly before smoothly
+                // rolling the segmented filter bar open/closed so rows never jump or clip.
+                filterRevealTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(260))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.90)) {
+                        isFilterBarRevealed = shouldShow
+                    }
+                }
             }
         }
     }
@@ -132,7 +170,7 @@ struct PayablePaymentPlanCard: View {
 
                     Spacer(minLength: 8)
 
-                    if summary.scheduledCount > 0 {
+                    if summary.scheduledCount > 0 || summary.unpaidCount > 0 {
                         VStack(alignment: .trailing, spacing: 2) {
                             Text("Remaining")
                                 .font(.caption.weight(.medium))
@@ -184,10 +222,15 @@ struct PayablePaymentPlanCard: View {
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(indicatorAccent)
                             .monospacedDigit()
+                    } else if summary.unpaidCount > 0 {
+                        Text("\(summary.unpaidCount) not paid")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.red)
+                            .monospacedDigit()
                     } else if summary.paidCount > 0 {
                         Text("Plan Complete")
                             .font(.footnote.weight(.semibold))
-                            .foregroundStyle(indicatorAccent)
+                            .foregroundStyle(.green)
                     }
                 }
             }
@@ -221,20 +264,7 @@ struct PayablePaymentPlanCard: View {
 
                 Spacer(minLength: 8)
 
-                Text(paymentCountBadgeText)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(summary.items.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(indicatorAccent))
-                    .monospacedDigit()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule()
-                            .fill(
-                                summary.items.isEmpty
-                                    ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06)
-                                    : indicatorAccent.opacity(colorScheme == .dark ? 0.18 : 0.12)
-                            )
-                    )
+                paymentCountBadge
 
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
@@ -253,6 +283,66 @@ struct PayablePaymentPlanCard: View {
         let count = summary.items.count
         if count == 0 { return "None yet" }
         return count == 1 ? "1 payment" : "\(count) payments"
+    }
+
+    @ViewBuilder
+    private var paymentCountBadge: some View {
+        let accent = appearance.effectiveAccentColor
+
+        if summary.items.isEmpty {
+            Text(paymentCountBadgeText)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                )
+        } else {
+            switch appearance.badgeStyle {
+            case .gradient:
+                Text(paymentCountBadgeText)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(accent.contrastingForegroundColor)
+                    .monospacedDigit()
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule()
+                            .fill(accent.gradient)
+                    )
+
+            case .tintedGlass:
+                Text(paymentCountBadgeText)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(indicatorAccent)
+                    .monospacedDigit()
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule()
+                            .fill(indicatorAccent.opacity(colorScheme == .dark ? 0.18 : 0.12))
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(indicatorAccent.opacity(0.32), lineWidth: 0.75)
+                    )
+
+            case .monochrome:
+                Text(paymentCountBadgeText)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary.opacity(0.88))
+                    .monospacedDigit()
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule()
+                            .fill(Color.primary.opacity(0.09))
+                    )
+            }
+        }
     }
 
     // MARK: - One-Time Payable Inline Content
@@ -282,18 +372,20 @@ struct PayablePaymentPlanCard: View {
                 statusBannerRow(statusBanner)
             }
 
-            if hasBothStatuses {
-                Picker("Filter payments", selection: filterBinding) {
-                    Text("All (\(summary.items.count))").tag(Filter.all)
-                    Text("Paid (\(summary.paidCount))").tag(Filter.paid)
-                    Text("Upcoming (\(summary.scheduledCount))").tag(Filter.upcoming)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+            FluidDisclosureContainer(progress: isFilterBarRevealed ? 1 : 0) {
+                NativeSegmentedControl(
+                    "Filter payments",
+                    selection: filterBinding,
+                    items: availableFilters,
+                    title: { filterLabel(for: $0) },
+                    size: .compact
+                )
                 .padding(.horizontal, horizontalInset)
                 .padding(.top, summary.statusBannerText == nil ? 12 : 4)
                 .padding(.bottom, 6)
             }
+            .allowsHitTesting(isFilterBarRevealed)
+            .accessibilityHidden(!isFilterBarRevealed)
 
             if displayedItems.isEmpty {
                 emptyPaymentsRow
@@ -303,7 +395,7 @@ struct PayablePaymentPlanCard: View {
 
                     if index < displayedItems.count - 1 {
                         Divider()
-                            .padding(.leading, horizontalInset + 40)
+                            .padding(.leading, horizontalInset + 36)
                     }
                 }
 
@@ -372,23 +464,57 @@ struct PayablePaymentPlanCard: View {
         .padding(.vertical, 14)
     }
 
+    private func filterLabel(for filter: Filter) -> String {
+        switch filter {
+        case .all:
+            return "All (\(summary.items.count))"
+        case .paid:
+            return "Paid (\(summary.paidCount))"
+        case .unpaid:
+            return "Not Paid (\(summary.unpaidCount))"
+        case .upcoming:
+            return "Upcoming (\(summary.scheduledCount))"
+        }
+    }
+
     private func paymentRow(_ item: PayablePaymentScheduleItem) -> some View {
-        let isUpcoming = item.isUpcoming
+        let badgeSymbol: String
+        let badgeTint: Color
+        let statusLabel: String
+        let statusColor: Color
+        let amountColor: Color
+
+        switch item.status {
+        case .paid:
+            badgeSymbol = "checkmark.circle.fill"
+            badgeTint = .green
+            statusLabel = "Paid"
+            statusColor = .green
+            amountColor = .primary
+        case .unpaid:
+            badgeSymbol = "xmark.circle.fill"
+            badgeTint = .red
+            statusLabel = "Not Paid"
+            statusColor = .red
+            amountColor = .primary
+        case .scheduled:
+            badgeSymbol = "clock.fill"
+            badgeTint = .gray
+            statusLabel = "Scheduled"
+            statusColor = .secondary
+            amountColor = .secondary
+        }
 
         return HStack(spacing: 12) {
-            NativeIconBadge(
-                systemName: isUpcoming ? "clock.fill" : "checkmark",
-                tint: isUpcoming ? .gray : appearance.effectiveAccentColor,
-                size: 28,
-                cornerRadius: 7,
-                symbolSize: isUpcoming ? 13 : 12,
-                useAppAccent: !isUpcoming
+            PaymentRowStatusBadge(
+                systemName: badgeSymbol,
+                tint: badgeTint
             )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.date.formatted(date: .long, time: .omitted))
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(isUpcoming ? Color.primary.opacity(0.88) : Color.primary)
+                    .foregroundStyle(item.isUpcoming ? Color.primary.opacity(0.88) : Color.primary)
                     .lineLimit(1)
 
                 Text(rowSubtitle(for: item))
@@ -402,16 +528,48 @@ struct PayablePaymentPlanCard: View {
             VStack(alignment: .trailing, spacing: 2) {
                 Text(item.formattedAmount)
                     .appAmountFont(.subheadline, weight: .semibold)
-                    .foregroundStyle(isUpcoming ? Color.secondary : Color.primary)
+                    .foregroundStyle(amountColor)
                     .lineLimit(1)
 
-                Text(isUpcoming ? "Scheduled" : "Paid")
+                Text(statusLabel)
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(isUpcoming ? Color.secondary : indicatorAccent)
+                    .foregroundStyle(statusColor)
+                    .contentTransition(.opacity)
             }
         }
+        .animation(.smooth(duration: 0.28), value: item.status)
         .padding(.horizontal, horizontalInset)
         .padding(.vertical, rowVerticalPadding)
+        .contentShape(Rectangle())
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contextMenu {
+            if let onUpdatePaymentStatus {
+                if !item.isPaid {
+                    Button {
+                        onUpdatePaymentStatus(item, .paid)
+                    } label: {
+                        Label("Mark as Paid", systemImage: "checkmark.circle.fill")
+                    }
+                }
+
+                if !item.isUnpaid {
+                    Button(role: .destructive) {
+                        onUpdatePaymentStatus(item, .unpaid)
+                    } label: {
+                        Label("Mark as Not Paid", systemImage: "xmark.circle.fill")
+                    }
+                }
+
+                if item.isManuallyOverridden && item.isAfterToday {
+                    Divider()
+                    Button {
+                        onUpdatePaymentStatus(item, nil)
+                    } label: {
+                        Label("Reset to Scheduled", systemImage: "clock")
+                    }
+                }
+            }
+        }
     }
 
     private func rowSubtitle(for item: PayablePaymentScheduleItem) -> String {
@@ -423,6 +581,23 @@ struct PayablePaymentPlanCard: View {
         case .oneTime:
             return "One-time payment"
         }
+    }
+}
+
+// MARK: - Smoothly Animated Circular Payment Status Badge
+
+private struct PaymentRowStatusBadge: View {
+    let systemName: String
+    let tint: Color
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: 22, weight: .semibold))
+            .foregroundStyle(tint)
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: 24, height: 24)
+            .animation(.smooth(duration: 0.28), value: systemName)
+            .animation(.smooth(duration: 0.28), value: tint)
     }
 }
 
