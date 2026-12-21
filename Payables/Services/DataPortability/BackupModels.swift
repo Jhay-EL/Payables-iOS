@@ -12,6 +12,7 @@ import UniformTypeIdentifiers
 public nonisolated enum BackupSourceFormat: String, Sendable {
     case ios = "iOS"
     case android = "Android"
+    case singlePayable = "Single Payable"
 }
 
 public nonisolated struct BackupRestoreResult: Sendable {
@@ -55,6 +56,18 @@ public nonisolated struct PaymentMethodDTO: Codable, Sendable, Identifiable {
     public let isDefault: Bool
 }
 
+public nonisolated struct PayablePriceHistoryDTO: Codable, Hashable, Sendable {
+    public let effectiveDate: Date
+    public let amount: Decimal
+    public let currencyCode: String
+
+    public init(effectiveDate: Date, amount: Decimal, currencyCode: String) {
+        self.effectiveDate = effectiveDate
+        self.amount = amount
+        self.currencyCode = currencyCode
+    }
+}
+
 public nonisolated struct PayableDTO: Codable, Sendable, Identifiable {
     public let id: UUID
     public let title: String
@@ -65,9 +78,12 @@ public nonisolated struct PayableDTO: Codable, Sendable, Identifiable {
     public let startDate: Date
     public let nextDueDate: Date
     public let endDate: Date?
+    public let paidThroughDate: Date?
     public let isRecurring: Bool
     public let isPaused: Bool
+    public let pausedAt: Date?
     public let isFinished: Bool
+    public let finishedAt: Date?
     public let notes: String
     public let websiteURLString: String
     public let iconName: String
@@ -76,6 +92,68 @@ public nonisolated struct PayableDTO: Codable, Sendable, Identifiable {
     public let hexColor: String
     public let categoryId: UUID?
     public let paymentMethodId: UUID?
+    public let priceHistory: [PayablePriceHistoryDTO]?
+    public let paymentStatusOverrides: [String: PayablePaymentStatusOverride]?
+    public let createdAt: Date?
+    public let updatedAt: Date?
+
+    public init(
+        id: UUID,
+        title: String,
+        planDetails: String?,
+        amount: Decimal,
+        currencyCode: String,
+        billingCycleRaw: String,
+        startDate: Date,
+        nextDueDate: Date,
+        endDate: Date?,
+        paidThroughDate: Date? = nil,
+        isRecurring: Bool,
+        isPaused: Bool,
+        pausedAt: Date? = nil,
+        isFinished: Bool,
+        finishedAt: Date? = nil,
+        notes: String,
+        websiteURLString: String,
+        iconName: String,
+        customIconFileName: String?,
+        brandColorsCSV: String?,
+        hexColor: String,
+        categoryId: UUID?,
+        paymentMethodId: UUID?,
+        priceHistory: [PayablePriceHistoryDTO]? = nil,
+        paymentStatusOverrides: [String: PayablePaymentStatusOverride]? = nil,
+        createdAt: Date? = nil,
+        updatedAt: Date? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.planDetails = planDetails
+        self.amount = amount
+        self.currencyCode = currencyCode
+        self.billingCycleRaw = billingCycleRaw
+        self.startDate = startDate
+        self.nextDueDate = nextDueDate
+        self.endDate = endDate
+        self.paidThroughDate = paidThroughDate
+        self.isRecurring = isRecurring
+        self.isPaused = isPaused
+        self.pausedAt = pausedAt
+        self.isFinished = isFinished
+        self.finishedAt = finishedAt
+        self.notes = notes
+        self.websiteURLString = websiteURLString
+        self.iconName = iconName
+        self.customIconFileName = customIconFileName
+        self.brandColorsCSV = brandColorsCSV
+        self.hexColor = hexColor
+        self.categoryId = categoryId
+        self.paymentMethodId = paymentMethodId
+        self.priceHistory = priceHistory
+        self.paymentStatusOverrides = paymentStatusOverrides
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
 }
 
 public nonisolated struct BackupPayload: Codable, Sendable {

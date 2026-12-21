@@ -3,7 +3,8 @@
 //  Payables
 //
 //  Unified Backup & Restore settings page combining iCloud Sync status,
-//  JSON/CSV export, and JSON restore (iOS & Android).
+//  PDF Statement / Excel Workbook (.xlsx) / JSON Backup exports (Save to Files or Share),
+//  and JSON restore (iOS, Android, and single-payable exports).
 //
 
 import SwiftUI
@@ -13,31 +14,37 @@ import UniformTypeIdentifiers
 struct BackupRestoreSettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
 
     @Query private var allPayables: [Payable]
     @Query private var allCategories: [Category]
     @Query private var allPaymentMethods: [PaymentMethod]
 
     @State private var syncCoordinator = CloudKitSyncCoordinator.shared
+    @State private var exchangeService = CurrencyExchangeService.shared
 
+    @AppStorage("defaultCurrency") private var defaultCurrency = "USD"
     @AppStorage(NotificationManager.PrefKey.notificationsEnabled) private var notificationsEnabled = true
     @AppStorage(NotificationManager.PrefKey.reminderDaysBefore) private var reminderDaysBefore = 1
     @AppStorage("lastBackupExportTimestamp") private var lastExportTimestamp: Double = 0
     @AppStorage("lastBackupRestoreTimestamp") private var lastRestoreTimestamp: Double = 0
 
-    @State private var showingJSONExportSheet = false
-    @State private var showingCSVExportSheet = false
+    @State private var exportDestination: PayableExportDestination = .saveToFiles
+    @State private var showingFileExporter = false
     @State private var showingImportSheet = false
 
-    @State private var exportDocument: PayablesBackupDocument?
-    @State private var csvDocument: CSVDocument?
+    @State private var pendingExportDocument: ExportedBinaryDocument?
+    @State private var pendingExportContentType: UTType = .json
+    @State private var pendingExportFilename: String = ""
+    @State private var pendingExportFormat: PayableExportFormat?
+    @State private var shareFile: ShareableExportFile?
 
     @State private var activeOperation: ActiveOperation?
     @State private var statusAlert: StatusAlert?
+    @State private var successTrigger = 0
 
-    private enum ActiveOperation {
-        case exportingJSON
-        case exportingCSV
+    private enum ActiveOperation: Equatable {
+        case exporting(PayableExportFormat)
         case restoringJSON
     }
 
@@ -55,6 +62,13 @@ struct BackupRestoreSettingsView: View {
         !allPayables.isEmpty || !allCategories.isEmpty || !allPaymentMethods.isEmpty
     }
 
+    private var hasForeignPayables: Bool {
+        let main = defaultCurrency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return allPayables.contains {
+            $0.activeCurrencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() != main
+        }
+    }
+
     private var lastExportDateText: String? {
         guard lastExportTimestamp > 0 else { return nil }
         return Date(timeIntervalSince1970: lastExportTimestamp).formatted(date: .abbreviated, time: .shortened)
@@ -66,7 +80,7 @@ struct BackupRestoreSettingsView: View {
     }
 
     private var exportFooterText: String {
-        let base = "JSON backups save payables, categories, payment methods, and icon metadata. CSV exports are formatted for Numbers, Excel, and other spreadsheet apps."
+        let base = "PDF statements and Excel workbooks include full details, currency conversions in \(defaultCurrency.uppercased()), and category summaries. JSON backups save payables, categories, payment methods, price history, and payment statuses."
         if let lastExportDateText {
             return "Last exported \(lastExportDateText). \(base)"
         }
@@ -74,7 +88,7 @@ struct BackupRestoreSettingsView: View {
     }
 
     private var restoreFooterText: String {
-        let base = "Merges records safely without duplicating existing categories or payment methods. Android backups also restore embedded brand logos."
+        let base = "Merges records safely without duplicating existing categories or payment methods. Supports iOS backups, Android backups (with brand logos), and single-payable JSON exports."
         if let lastRestoreDateText {
             return "Last restored \(lastRestoreDateText). \(base)"
         }
@@ -92,8 +106,17 @@ struct BackupRestoreSettingsView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .sensoryFeedback(.success, trigger: successTrigger)
         .background {
             filePresenterHost
+        }
+        .exportShareSheet(item: $shareFile) { completed, error in
+            if let error, !ExportFileUtilities.isUserCancellation(error) {
+                statusAlert = StatusAlert(title: "Export Failed", message: error.localizedDescription)
+            } else if completed {
+                lastExportTimestamp = Date().timeIntervalSince1970
+                successTrigger += 1
+            }
         }
         .alert(item: $statusAlert) { alert in
             Alert(
@@ -104,6 +127,10 @@ struct BackupRestoreSettingsView: View {
         }
         .task {
             await syncCoordinator.refreshAccountStatus()
+            await exchangeService.ensureRatesLoaded(
+                mainCurrency: defaultCurrency,
+                hasForeignPayables: hasForeignPayables
+            )
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
@@ -246,35 +273,63 @@ struct BackupRestoreSettingsView: View {
         .accessibilityLabel("\(label): \(count)")
     }
 
-    // MARK: - 2. Backup & Export
+    // MARK: - 2. Backup & Export (PDF, Excel .xlsx, JSON)
 
     private var backupAndExportSection: some View {
         Section {
+            NativeSegmentedControl(
+                "Export destination",
+                selection: $exportDestination,
+                items: PayableExportDestination.allCases,
+                title: \.title,
+                systemImage: \.systemImage,
+                size: .compact,
+                placement: .embedded
+            )
+            .disabled(isBusy)
+            .padding(.vertical, 3)
+
             actionRowButton(
-                icon: "square.and.arrow.up",
-                tint: .blue,
-                useAppAccent: true,
-                title: "Export JSON Backup…",
-                subtitle: hasAnyData
-                    ? "Save a full .json backup file"
-                    : "Add data to create a backup",
-                isLoading: activeOperation == .exportingJSON,
-                isDisabled: isBusy || !hasAnyData
+                icon: PayableExportFormat.pdf.systemImage,
+                tint: PayableExportFormat.pdf.badgeTint,
+                title: PayableExportFormat.pdf.settingsTitle,
+                subtitle: allPayables.isEmpty
+                    ? "Add payables to export a .pdf statement"
+                    : PayableExportFormat.pdf.allPayablesSubtitle,
+                badgeExtension: "pdf",
+                isLoading: activeOperation == .exporting(.pdf),
+                isDisabled: isBusy || allPayables.isEmpty
             ) {
-                prepareJSONExport()
+                runAllPayablesExport(format: .pdf)
             }
 
             actionRowButton(
-                icon: "tablecells",
-                tint: .green,
-                title: "Export CSV Spreadsheet…",
+                icon: PayableExportFormat.excel.systemImage,
+                tint: PayableExportFormat.excel.badgeTint,
+                title: PayableExportFormat.excel.settingsTitle,
                 subtitle: allPayables.isEmpty
-                    ? "Add payables to export a .csv table"
-                    : "Export payables for Numbers or Excel",
-                isLoading: activeOperation == .exportingCSV,
+                    ? "Add payables to export an .xlsx workbook"
+                    : PayableExportFormat.excel.allPayablesSubtitle,
+                badgeExtension: "xlsx",
+                isLoading: activeOperation == .exporting(.excel),
                 isDisabled: isBusy || allPayables.isEmpty
             ) {
-                prepareCSVExport()
+                runAllPayablesExport(format: .excel)
+            }
+
+            actionRowButton(
+                icon: PayableExportFormat.json.systemImage,
+                tint: PayableExportFormat.json.badgeTint,
+                useAppAccent: true,
+                title: PayableExportFormat.json.settingsTitle,
+                subtitle: hasAnyData
+                    ? PayableExportFormat.json.allPayablesSubtitle
+                    : "Add data to create a backup",
+                badgeExtension: "json",
+                isLoading: activeOperation == .exporting(.json),
+                isDisabled: isBusy || !hasAnyData
+            ) {
+                runAllPayablesExport(format: .json)
             }
         } header: {
             Text("Backup & Export")
@@ -292,7 +347,7 @@ struct BackupRestoreSettingsView: View {
                 icon: "square.and.arrow.down",
                 tint: .indigo,
                 title: "Restore from JSON Backup…",
-                subtitle: "Import an iOS or Android Payables .json file",
+                subtitle: "Import an iOS, Android, or single-payable .json file",
                 isLoading: activeOperation == .restoringJSON,
                 isDisabled: isBusy
             ) {
@@ -314,6 +369,7 @@ struct BackupRestoreSettingsView: View {
         useAppAccent: Bool = false,
         title: String,
         subtitle: String,
+        badgeExtension: String? = nil,
         isLoading: Bool = false,
         isDisabled: Bool = false,
         action: @escaping () -> Void
@@ -344,6 +400,16 @@ struct BackupRestoreSettingsView: View {
                         #if os(macOS)
                         .controlSize(.small)
                         #endif
+                } else if let badgeExtension {
+                    Text(".\(badgeExtension)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                            in: Capsule()
+                        )
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -359,29 +425,18 @@ struct BackupRestoreSettingsView: View {
     // MARK: - Isolated File Importer / Exporter Presenters
 
     /// Mounts each file panel presenter on its own background view so SwiftUI
-    /// does not drop presentations when multiple exporters/importers coexist.
+    /// does not drop presentations when exporter and importer coexist.
     private var filePresenterHost: some View {
         ZStack {
             Color.clear
                 .frame(width: 0, height: 0)
                 .fileExporter(
-                    isPresented: $showingJSONExportSheet,
-                    document: exportDocument,
-                    contentType: .json,
-                    defaultFilename: Self.datedFilename(prefix: "Payables-Backup", ext: "json")
+                    isPresented: $showingFileExporter,
+                    document: pendingExportDocument,
+                    contentType: pendingExportContentType,
+                    defaultFilename: pendingExportFilename
                 ) { result in
-                    handleJSONExportResult(result)
-                }
-
-            Color.clear
-                .frame(width: 0, height: 0)
-                .fileExporter(
-                    isPresented: $showingCSVExportSheet,
-                    document: csvDocument,
-                    contentType: .commaSeparatedText,
-                    defaultFilename: Self.datedFilename(prefix: "Payables-Report", ext: "csv")
-                ) { result in
-                    handleCSVExportResult(result)
+                    handleFileExportResult(result)
                 }
 
             Color.clear
@@ -394,13 +449,8 @@ struct BackupRestoreSettingsView: View {
                 }
         }
         .accessibilityHidden(true)
-        .onChange(of: showingJSONExportSheet) { _, isPresented in
-            if !isPresented && activeOperation == .exportingJSON {
-                activeOperation = nil
-            }
-        }
-        .onChange(of: showingCSVExportSheet) { _, isPresented in
-            if !isPresented && activeOperation == .exportingCSV {
+        .onChange(of: showingFileExporter) { _, isPresented in
+            if !isPresented, case .exporting = activeOperation {
                 activeOperation = nil
             }
         }
@@ -408,65 +458,139 @@ struct BackupRestoreSettingsView: View {
 
     // MARK: - Export & Restore Actions
 
-    private func prepareJSONExport() {
-        activeOperation = .exportingJSON
-        do {
-            let payload = try BackupManager.createBackup(modelContext: modelContext)
-            exportDocument = PayablesBackupDocument(payload: payload)
-            showingJSONExportSheet = true
-        } catch {
-            activeOperation = nil
-            statusAlert = StatusAlert(
-                title: "Export Failed",
-                message: "Could not prepare JSON backup: \(error.localizedDescription)"
+    private func runAllPayablesExport(format: PayableExportFormat) {
+        guard !isBusy else { return }
+        activeOperation = .exporting(format)
+        pendingExportFormat = format
+        let chosenDestination = exportDestination
+
+        switch format {
+        case .json:
+            do {
+                let payload = try BackupManager.createBackup(modelContext: modelContext)
+                let filename = ExportFileUtilities.makeFilename(
+                    baseName: "Payables",
+                    suffix: "Backup",
+                    extension: "json"
+                )
+                Task {
+                    do {
+                        let data: Data = try await Task.detached(priority: .userInitiated) {
+                            let encoder = JSONEncoder()
+                            encoder.dateEncodingStrategy = .iso8601
+                            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                            return try encoder.encode(payload)
+                        }.value
+                        deliverExportedData(data, filename: filename, format: .json, destination: chosenDestination)
+                    } catch {
+                        activeOperation = nil
+                        statusAlert = StatusAlert(
+                            title: "Export Failed",
+                            message: "Could not encode JSON backup: \(error.localizedDescription)"
+                        )
+                    }
+                }
+            } catch {
+                activeOperation = nil
+                statusAlert = StatusAlert(
+                    title: "Export Failed",
+                    message: "Could not prepare JSON backup: \(error.localizedDescription)"
+                )
+            }
+
+        case .pdf, .excel:
+            let snapshot = PayableExportSnapshotBuilder.buildAllPayablesSnapshot(
+                payables: allPayables,
+                defaultCurrency: defaultCurrency,
+                rateTable: exchangeService.rateTable
             )
+            let suffix = (format == .pdf) ? "Statement" : "Workbook"
+            let filename = ExportFileUtilities.makeFilename(
+                baseName: "Payables",
+                suffix: suffix,
+                extension: format.fileExtension
+            )
+
+            Task {
+                let data: Data = await Task.detached(priority: .userInitiated) {
+                    switch format {
+                    case .pdf:
+                        return PDFStatementGenerator.generateAllPayablesPDF(from: snapshot)
+                    case .excel:
+                        return ExcelWorkbookGenerator.generateAllPayablesWorkbook(from: snapshot)
+                    case .json:
+                        return Data()
+                    }
+                }.value
+
+                guard !data.isEmpty else {
+                    activeOperation = nil
+                    statusAlert = StatusAlert(
+                        title: "Export Failed",
+                        message: "Could not generate \(format.title)."
+                    )
+                    return
+                }
+                deliverExportedData(data, filename: filename, format: format, destination: chosenDestination)
+            }
         }
     }
 
-    private func handleJSONExportResult(_ result: Result<URL, Error>) {
+    private func deliverExportedData(
+        _ data: Data,
+        filename: String,
+        format: PayableExportFormat,
+        destination: PayableExportDestination
+    ) {
+        pendingExportFilename = filename
+
+        switch destination {
+        case .saveToFiles:
+            pendingExportDocument = ExportedBinaryDocument(data: data)
+            pendingExportContentType = format.utType
+            showingFileExporter = true
+        case .share:
+            do {
+                let tempURL = try ExportFileUtilities.writeTemporaryShareFile(
+                    data: data,
+                    filename: filename
+                )
+                activeOperation = nil
+                shareFile = ShareableExportFile(url: tempURL, filename: filename)
+            } catch {
+                activeOperation = nil
+                statusAlert = StatusAlert(
+                    title: "Share Failed",
+                    message: error.localizedDescription
+                )
+            }
+        }
+    }
+
+    private func handleFileExportResult(_ result: Result<URL, Error>) {
+        let exportedFormat = pendingExportFormat
         defer {
-            exportDocument = nil
+            pendingExportDocument = nil
+            pendingExportFormat = nil
             activeOperation = nil
         }
 
         switch result {
         case .success(let url):
             lastExportTimestamp = Date().timeIntervalSince1970
+            successTrigger += 1
+            let title: String
+            switch exportedFormat {
+            case .pdf: title = "PDF Statement Exported"
+            case .excel: title = "Excel Workbook Exported"
+            case .json, .none: title = "Backup Exported"
+            }
             statusAlert = StatusAlert(
-                title: "Backup Exported",
-                message: "Saved JSON backup to \(url.lastPathComponent)."
+                title: title,
+                message: "Saved \(url.lastPathComponent)."
             )
         case .failure(let error):
-            guard !Self.isUserCancellation(error) else { return }
-            statusAlert = StatusAlert(
-                title: "Export Failed",
-                message: error.localizedDescription
-            )
-        }
-    }
-
-    private func prepareCSVExport() {
-        activeOperation = .exportingCSV
-        let csv = CSVExporter.generateCSV(from: allPayables)
-        csvDocument = CSVDocument(csvString: csv)
-        showingCSVExportSheet = true
-    }
-
-    private func handleCSVExportResult(_ result: Result<URL, Error>) {
-        defer {
-            csvDocument = nil
-            activeOperation = nil
-        }
-
-        switch result {
-        case .success(let url):
-            lastExportTimestamp = Date().timeIntervalSince1970
-            statusAlert = StatusAlert(
-                title: "Spreadsheet Exported",
-                message: "Saved CSV report to \(url.lastPathComponent)."
-            )
-        case .failure(let error):
-            guard !Self.isUserCancellation(error) else { return }
+            guard !ExportFileUtilities.isUserCancellation(error) else { return }
             statusAlert = StatusAlert(
                 title: "Export Failed",
                 message: error.localizedDescription
@@ -493,6 +617,7 @@ struct BackupRestoreSettingsView: View {
                 let data = try Data(contentsOf: url)
                 let summary = try BackupManager.restoreFromJSONData(data, modelContext: modelContext)
                 lastRestoreTimestamp = Date().timeIntervalSince1970
+                successTrigger += 1
 
                 if notificationsEnabled,
                    let refreshedPayables = try? modelContext.fetch(FetchDescriptor<Payable>()) {
@@ -524,30 +649,12 @@ struct BackupRestoreSettingsView: View {
                 )
             }
         case .failure(let error):
-            guard !Self.isUserCancellation(error) else { return }
+            guard !ExportFileUtilities.isUserCancellation(error) else { return }
             statusAlert = StatusAlert(
                 title: "Restore Failed",
                 message: "Could not open file: \(error.localizedDescription)"
             )
         }
-    }
-
-    // MARK: - Helpers
-
-    private static func datedFilename(prefix: String, ext: String) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        return "\(prefix)-\(formatter.string(from: Date())).\(ext)"
-    }
-
-    private static func isUserCancellation(_ error: Error) -> Bool {
-        if error is CancellationError {
-            return true
-        }
-        let nsError = error as NSError
-        return nsError.domain == NSCocoaErrorDomain && nsError.code == CocoaError.userCancelled.rawValue
     }
 }
 

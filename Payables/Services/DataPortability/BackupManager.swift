@@ -29,28 +29,47 @@ public struct BackupManager {
             PaymentMethodDTO(id: $0.id, name: $0.name, lastFourDigits: $0.lastFourDigits, iconName: $0.iconName, hexColor: $0.hexColor, isDefault: $0.isDefault)
         }
 
-        let payableDTOs = payables.map {
-            PayableDTO(
-                id: $0.id,
-                title: $0.title,
-                planDetails: $0.planDetails,
-                amount: $0.amount,
-                currencyCode: $0.currencyCode,
-                billingCycleRaw: $0.billingCycleRaw,
-                startDate: $0.startDate,
-                nextDueDate: $0.nextDueDate,
-                endDate: $0.endDate,
-                isRecurring: $0.isRecurring,
-                isPaused: $0.isPaused,
-                isFinished: $0.isFinished,
-                notes: $0.notes,
-                websiteURLString: $0.websiteURLString,
-                iconName: $0.iconName,
-                customIconFileName: $0.customIconFileName,
-                brandColorsCSV: $0.brandColorsCSV,
-                hexColor: $0.hexColor,
-                categoryId: $0.category?.id,
-                paymentMethodId: $0.paymentMethod?.id
+        let payableDTOs = payables.map { payable -> PayableDTO in
+            let historyDTOs: [PayablePriceHistoryDTO]? = {
+                let entries = payable.priceHistory
+                guard !entries.isEmpty else { return nil }
+                return entries.map {
+                    PayablePriceHistoryDTO(
+                        effectiveDate: $0.effectiveDate,
+                        amount: $0.amount,
+                        currencyCode: $0.currencyCode
+                    )
+                }
+            }()
+            let overrides = payable.paymentStatusOverrides
+            return PayableDTO(
+                id: payable.id,
+                title: payable.title,
+                planDetails: payable.planDetails,
+                amount: payable.amount,
+                currencyCode: payable.currencyCode,
+                billingCycleRaw: payable.billingCycleRaw,
+                startDate: payable.startDate,
+                nextDueDate: payable.nextDueDate,
+                endDate: payable.endDate,
+                paidThroughDate: payable.paidThroughDate,
+                isRecurring: payable.isRecurring,
+                isPaused: payable.isPaused,
+                pausedAt: payable.pausedAt,
+                isFinished: payable.isFinished,
+                finishedAt: payable.finishedAt,
+                notes: payable.notes,
+                websiteURLString: payable.websiteURLString,
+                iconName: payable.iconName,
+                customIconFileName: payable.customIconFileName,
+                brandColorsCSV: payable.brandColorsCSV,
+                hexColor: payable.hexColor,
+                categoryId: payable.category?.id,
+                paymentMethodId: payable.paymentMethod?.id,
+                priceHistory: historyDTOs,
+                paymentStatusOverrides: overrides.isEmpty ? nil : overrides,
+                createdAt: payable.createdAt,
+                updatedAt: payable.updatedAt
             )
         }
 
@@ -275,6 +294,19 @@ public struct BackupManager {
             let cat = payDTO.categoryId.flatMap { categoryMap[$0] }
             let meth = payDTO.paymentMethodId.flatMap { methodMap[$0] }
 
+            let mappedHistory: [PayablePriceHistoryEntry] = (payDTO.priceHistory ?? []).map {
+                PayablePriceHistoryEntry(
+                    effectiveDate: $0.effectiveDate,
+                    amount: $0.amount,
+                    currencyCode: $0.currencyCode
+                )
+            }
+            let encodedHistoryData = mappedHistory.isEmpty ? nil : (try? JSONEncoder().encode(mappedHistory.sorted { $0.effectiveDate < $1.effectiveDate }))
+            let encodedOverridesData: Data? = {
+                guard let overrides = payDTO.paymentStatusOverrides, !overrides.isEmpty else { return nil }
+                return try? JSONEncoder().encode(overrides)
+            }()
+
             if let existing = payableMap[payDTO.id] {
                 existing.title = payDTO.title
                 existing.planDetails = payDTO.planDetails ?? ""
@@ -284,9 +316,12 @@ public struct BackupManager {
                 existing.startDate = payDTO.startDate
                 existing.nextDueDate = payDTO.nextDueDate
                 existing.endDate = payDTO.endDate
+                existing.paidThroughDate = payDTO.paidThroughDate
                 existing.isRecurring = payDTO.isRecurring
                 existing.isPaused = payDTO.isPaused
+                existing.pausedAt = payDTO.pausedAt
                 existing.isFinished = payDTO.isFinished
+                existing.finishedAt = payDTO.finishedAt
                 existing.notes = payDTO.notes
                 existing.websiteURLString = payDTO.websiteURLString
                 existing.iconName = payDTO.iconName
@@ -294,9 +329,12 @@ public struct BackupManager {
                 existing.customIconData = CustomIconsStore.shared.loadPNGData(fileName: payDTO.customIconFileName)
                 existing.brandColorsCSV = payDTO.brandColorsCSV
                 existing.hexColor = payDTO.hexColor
+                existing.priceHistoryData = encodedHistoryData
+                existing.paymentStatusOverridesData = encodedOverridesData
                 existing.category = cat
                 existing.paymentMethod = meth
-                existing.updatedAt = Date()
+                if let createdAt = payDTO.createdAt { existing.createdAt = createdAt }
+                existing.updatedAt = payDTO.updatedAt ?? Date()
             } else {
                 let newPayable = Payable(
                     id: payDTO.id,
@@ -307,6 +345,7 @@ public struct BackupManager {
                     billingCycle: BillingCycle(rawValue: payDTO.billingCycleRaw) ?? .monthly,
                     startDate: payDTO.startDate,
                     endDate: payDTO.endDate,
+                    paidThroughDate: payDTO.paidThroughDate,
                     isRecurring: payDTO.isRecurring,
                     isPaused: payDTO.isPaused,
                     isFinished: payDTO.isFinished,
@@ -316,12 +355,16 @@ public struct BackupManager {
                     customIconFileName: payDTO.customIconFileName,
                     brandColorsCSV: payDTO.brandColorsCSV,
                     hexColor: payDTO.hexColor,
+                    priceHistoryData: encodedHistoryData,
+                    paymentStatusOverridesData: encodedOverridesData,
                     category: cat,
                     paymentMethod: meth,
-                    createdAt: Date(),
-                    updatedAt: Date()
+                    createdAt: payDTO.createdAt ?? Date(),
+                    updatedAt: payDTO.updatedAt ?? Date()
                 )
                 newPayable.nextDueDate = payDTO.nextDueDate
+                newPayable.pausedAt = payDTO.pausedAt
+                newPayable.finishedAt = payDTO.finishedAt
                 modelContext.insert(newPayable)
                 payableMap[payDTO.id] = newPayable
             }
@@ -354,6 +397,12 @@ public struct BackupManager {
             )
         }
 
+        // Single-payable JSON export check (iOS / Android single-payable export)
+        if rootObject["schemaVersion"] != nil && rootObject["payable"] != nil {
+            let singlePayload = try JSONDecoder().decode(SinglePayableExportPayload.self, from: data)
+            return try restoreSinglePayableExport(singlePayload, modelContext: modelContext)
+        }
+
         // Android backup check
         let androidKeys: Set<String> = ["payables", "categories", "customPaymentMethods", "iconFiles", "importedIconsList"]
         guard !Set(rootObject.keys).isDisjoint(with: androidKeys) else {
@@ -362,6 +411,171 @@ public struct BackupManager {
 
         let payload = try JSONDecoder().decode(AndroidBackupPayload.self, from: data)
         return try restoreAndroidBackup(payload, modelContext: modelContext)
+    }
+
+    /// Restores a single exported payable JSON payload (`SinglePayableExportPayload`) safely into SwiftData.
+    private static func restoreSinglePayableExport(
+        _ payload: SinglePayableExportPayload,
+        modelContext: ModelContext
+    ) throws -> BackupRestoreResult {
+        let p = payload.payable
+        let calendar = Calendar.current
+
+        func parseISODay(_ iso: String?) -> Date? {
+            guard let iso, !iso.isEmpty else { return nil }
+            let parts = iso.split(separator: "-").compactMap { Int($0) }
+            guard parts.count == 3 else { return nil }
+            return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+        }
+
+        // Resolve or create category
+        var resolvedCategory: Category?
+        var categoriesTouched = 0
+        let cleanCategory = p.category.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanCategory.isEmpty && cleanCategory.lowercased() != "not set" && cleanCategory.lowercased() != "uncategorized" {
+            let existingCategories = (try? modelContext.fetch(FetchDescriptor<Category>())) ?? []
+            if let existing = existingCategories.first(where: {
+                $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == cleanCategory.lowercased()
+            }) {
+                resolvedCategory = existing
+            } else {
+                let newCat = Category(name: cleanCategory)
+                modelContext.insert(newCat)
+                resolvedCategory = newCat
+                categoriesTouched = 1
+            }
+        }
+
+        // Resolve or create payment method
+        var resolvedMethod: PaymentMethod?
+        var methodsTouched = 0
+        let cleanMethod = p.paymentMethod.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanMethod.isEmpty && cleanMethod.lowercased() != "not set" {
+            let existingMethods = (try? modelContext.fetch(FetchDescriptor<PaymentMethod>())) ?? []
+            if let existing = existingMethods.first(where: {
+                $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == cleanMethod.lowercased()
+            }) {
+                if let digits = p.paymentMethod.lastFourDigits, !digits.isEmpty {
+                    existing.lastFourDigits = digits
+                }
+                resolvedMethod = existing
+            } else {
+                let newMethod = PaymentMethod(
+                    name: cleanMethod,
+                    lastFourDigits: p.paymentMethod.lastFourDigits
+                )
+                modelContext.insert(newMethod)
+                resolvedMethod = newMethod
+                methodsTouched = 1
+            }
+        }
+
+        let payableID = UUID(uuidString: p.id) ?? UUID()
+        let cycle = BillingCycle(rawValue: p.billingCycle) ?? .monthly
+        let startDate = parseISODay(p.subscribedSinceIso) ?? Date()
+        let endDate = p.isRecurring ? parseISODay(p.endDateIso) : nil
+        let paidThroughDate = parseISODay(p.paidThroughDateIso)
+        let nextDue = parseISODay(p.nextBillingDateIso) ?? (p.isRecurring ? cycle.calculateNextDueDate(from: startDate, calendar: calendar) : startDate)
+        let pausedAt = parseISODay(p.pausedOnIso)
+        let finishedAt = parseISODay(p.finishedOnIso)
+        let createdAt = parseISODay(p.createdAtIso) ?? Date()
+        let updatedAt = parseISODay(p.updatedAtIso) ?? Date()
+
+        let historyEntries: [PayablePriceHistoryEntry] = payload.priceHistory.compactMap { item in
+            guard let date = parseISODay(item.effectiveDateIso) else { return nil }
+            return PayablePriceHistoryEntry(
+                effectiveDate: date,
+                amount: Decimal(string: String(format: "%.2f", item.amount)) ?? Decimal(item.amount),
+                currencyCode: item.currency
+            )
+        }
+        let encodedHistory: Data? = historyEntries.count > 1
+            ? (try? JSONEncoder().encode(historyEntries.sorted { $0.effectiveDate < $1.effectiveDate }))
+            : nil
+
+        var overrides: [String: PayablePaymentStatusOverride] = [:]
+        for item in payload.paymentList where item.isManuallyOverridden {
+            if item.isPaid {
+                overrides[item.dateIso] = .paid
+            } else if item.isUnpaid {
+                overrides[item.dateIso] = .unpaid
+            }
+        }
+        let encodedOverrides: Data? = overrides.isEmpty ? nil : (try? JSONEncoder().encode(overrides))
+
+        let brandCSV = p.brandColors.isEmpty ? nil : p.brandColors.joined(separator: ",")
+        let configuredDecimal = Decimal(string: String(format: "%.2f", p.configuredAmount)) ?? Decimal(p.configuredAmount)
+        let isPaused = (p.status == "Paused")
+        let isFinished = (p.status == "Finished")
+
+        let existingPayables = (try? modelContext.fetch(FetchDescriptor<Payable>())) ?? []
+        if let existing = existingPayables.first(where: { $0.id == payableID }) {
+            existing.title = p.title
+            existing.planDetails = p.description
+            existing.amount = configuredDecimal
+            existing.currencyCode = p.configuredCurrency
+            existing.billingCycle = cycle
+            existing.startDate = startDate
+            existing.nextDueDate = nextDue
+            existing.endDate = endDate
+            existing.paidThroughDate = paidThroughDate
+            existing.isRecurring = p.isRecurring
+            existing.isPaused = isPaused
+            existing.pausedAt = pausedAt
+            existing.isFinished = isFinished
+            existing.finishedAt = finishedAt
+            existing.notes = p.notes
+            existing.websiteURLString = p.website
+            existing.iconName = p.iconName
+            existing.customIconFileName = p.customIconFileName
+            existing.brandColorsCSV = brandCSV
+            existing.hexColor = p.backgroundColorHex
+            existing.priceHistoryData = encodedHistory
+            existing.paymentStatusOverridesData = encodedOverrides
+            existing.category = resolvedCategory
+            existing.paymentMethod = resolvedMethod
+            existing.updatedAt = updatedAt
+        } else {
+            let newPayable = Payable(
+                id: payableID,
+                title: p.title,
+                planDetails: p.description,
+                amount: configuredDecimal,
+                currencyCode: p.configuredCurrency,
+                billingCycle: cycle,
+                startDate: startDate,
+                endDate: endDate,
+                paidThroughDate: paidThroughDate,
+                isRecurring: p.isRecurring,
+                isPaused: isPaused,
+                isFinished: isFinished,
+                notes: p.notes,
+                websiteURLString: p.website,
+                iconName: p.iconName,
+                customIconFileName: p.customIconFileName,
+                brandColorsCSV: brandCSV,
+                hexColor: p.backgroundColorHex,
+                priceHistoryData: encodedHistory,
+                paymentStatusOverridesData: encodedOverrides,
+                category: resolvedCategory,
+                paymentMethod: resolvedMethod,
+                createdAt: createdAt,
+                updatedAt: updatedAt
+            )
+            newPayable.nextDueDate = nextDue
+            newPayable.pausedAt = pausedAt
+            newPayable.finishedAt = finishedAt
+            modelContext.insert(newPayable)
+        }
+
+        try modelContext.save()
+        return BackupRestoreResult(
+            sourceFormat: .singlePayable,
+            payablesCount: 1,
+            categoriesCount: categoriesTouched,
+            paymentMethodsCount: methodsTouched,
+            restoredIconsCount: 0
+        )
     }
 
 }

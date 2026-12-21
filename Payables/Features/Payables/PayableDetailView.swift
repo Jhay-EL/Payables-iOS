@@ -30,10 +30,11 @@ struct PayableDetailView: View {
     var onDeleted: (() -> Void)? = nil
 
     @State private var showingEditSheet = false
+    @State private var showingExportSheet = false
     @State private var showingDeleteAlert = false
     @State private var paymentTrigger = 0
     @State private var statusTrigger = 0
-    @State private var scrollOffset: CGFloat = 0
+    @State private var scrollState = PayableDetailScrollState()
 
     private var trimmedPlanDetails: String {
         payable.planDetails.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -43,8 +44,16 @@ struct PayableDetailView: View {
         payable.notes.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var activePriceEntry: PayablePriceHistoryEntry {
+        payable.activePriceEntry()
+    }
+
+    private var nextScheduledPrice: PayablePriceHistoryEntry? {
+        payable.nextScheduledPriceChange()
+    }
+
     private var hasDifferentDefaultCurrency: Bool {
-        payable.currencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() !=
+        activePriceEntry.currencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() !=
             defaultCurrency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
     }
 
@@ -61,26 +70,26 @@ struct PayableDetailView: View {
 
     private var exchangeRateLabelText: String? {
         guard hasDifferentDefaultCurrency else { return nil }
-        let amountDouble = NSDecimalNumber(decimal: payable.amount).doubleValue
+        let amountDouble = NSDecimalNumber(decimal: activePriceEntry.amount).doubleValue
         if let live = exchangeService.resolveConversion(
             amount: amountDouble,
-            from: payable.currencyCode,
+            from: activePriceEntry.currencyCode,
             to: defaultCurrency
         ) {
             return CurrencyConverter.formatExchangeRate(
-                payableCurrency: payable.currencyCode,
+                payableCurrency: activePriceEntry.currencyCode,
                 mainCurrency: defaultCurrency,
                 displayRate: live.displayRate
             )
         }
         if let fallback = CurrencyConverter.convertIfAvailable(
             amount: 1.0,
-            from: payable.currencyCode,
+            from: activePriceEntry.currencyCode,
             to: defaultCurrency,
             rateTable: exchangeService.rateTable
         ) {
             return CurrencyConverter.formatExchangeRate(
-                payableCurrency: payable.currencyCode,
+                payableCurrency: activePriceEntry.currencyCode,
                 mainCurrency: defaultCurrency,
                 displayRate: fallback
             )
@@ -141,8 +150,8 @@ struct PayableDetailView: View {
         }
         .sensoryFeedback(.success, trigger: paymentTrigger)
         .sensoryFeedback(.selection, trigger: statusTrigger)
-        .task(id: "\(payable.currencyCode)-\(defaultCurrency)") {
-            if payable.currencyCode.uppercased() != defaultCurrency.uppercased() {
+        .task(id: "\(activePriceEntry.currencyCode)-\(defaultCurrency)") {
+            if activePriceEntry.currencyCode.uppercased() != defaultCurrency.uppercased() {
                 await exchangeService.ensureRatesLoaded(mainCurrency: defaultCurrency, hasForeignPayables: true)
             }
         }
@@ -151,6 +160,14 @@ struct PayableDetailView: View {
                 AddEditPayableSheet(payableToEdit: payable)
             }
             .macOSSheetFrame(minWidth: 560, idealWidth: 590, minHeight: 600, idealHeight: 690)
+        }
+        .sheet(isPresented: $showingExportSheet) {
+            ExportPayableSheet(payable: payable)
+                #if os(iOS)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                #endif
+                .macOSSheetFrame(minWidth: 440, idealWidth: 480, minHeight: 460, idealHeight: 500)
         }
         .alert("Delete Payable", isPresented: $showingDeleteAlert) {
             Button("Delete", role: .destructive) {
@@ -192,10 +209,19 @@ struct PayableDetailView: View {
                     PayablePaymentPlanCard(
                         summary: paymentPlanSummary,
                         payableIsPaused: payable.isPaused,
-                        payableIsFinished: payable.isFinished
+                        payableIsFinished: payable.isFinished,
+                        onUpdatePaymentStatus: handleUpdatePaymentStatus
                     )
                 }
                 .padding(.horizontal, 16)
+
+                // Price History (when price changes have been recorded)
+                if !payable.priceHistory.isEmpty {
+                    iOSDetailCard(title: "Price History") {
+                        iOSPriceHistoryRows
+                    }
+                    .padding(.horizontal, 16)
+                }
 
                 // Category & Payment
                 iOSDetailCard(title: "Details") {
@@ -224,18 +250,17 @@ struct PayableDetailView: View {
                     .padding(.horizontal, 16)
                 }
 
-                // Safe Bottom Destructive Action (Apple HIG)
-                iOSDetailCard {
-                    Button(role: .destructive) {
-                        showingDeleteAlert = true
-                    } label: {
-                        Text("Delete Payable")
-                            .font(.body.weight(.medium))
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, 15)
-                            .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.cardCornerRadius, style: .continuous))
+                // Safe Bottom Actions: Export alongside Delete (Apple HIG)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        iOSExportBottomButton
+                        iOSDeleteBottomButton
                     }
-                    .tint(.red)
+
+                    VStack(spacing: 12) {
+                        iOSExportBottomButton
+                        iOSDeleteBottomButton
+                    }
                 }
                 .padding(.horizontal, 16)
             }
@@ -249,13 +274,15 @@ struct PayableDetailView: View {
             let clamped = max(-90, min(raw, 240))
             return (clamped / 2).rounded() * 2
         } action: { _, newOffset in
-            scrollOffset = newOffset
+            if scrollState.offset != newOffset {
+                scrollState.offset = newOffset
+            }
         }
         .background {
             PayableBrandBackdropView(
                 primaryColor: payable.color,
                 companionHexes: resolvedCompanionBrandHexes,
-                scrollOffset: scrollOffset
+                scrollState: scrollState
             )
         }
         .navigationTitle("")
@@ -318,7 +345,8 @@ struct PayableDetailView: View {
                     PayablePaymentPlanCard(
                         summary: paymentPlanSummary,
                         payableIsPaused: payable.isPaused,
-                        payableIsFinished: payable.isFinished
+                        payableIsFinished: payable.isFinished,
+                        onUpdatePaymentStatus: handleUpdatePaymentStatus
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
@@ -347,6 +375,15 @@ struct PayableDetailView: View {
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Menu {
+                    Button {
+                        showingExportSheet = true
+                    } label: {
+                        Label("Export Payable…", systemImage: "square.and.arrow.up")
+                    }
+                    .keyboardShortcut("e", modifiers: [.command, .shift])
+
+                    Divider()
+
                     Button(role: .destructive) {
                         showingDeleteAlert = true
                     } label: {
@@ -391,7 +428,8 @@ struct PayableDetailView: View {
                         summary: paymentPlanSummary,
                         payableIsPaused: payable.isPaused,
                         payableIsFinished: payable.isFinished,
-                        compactLayout: true
+                        compactLayout: true,
+                        onUpdatePaymentStatus: handleUpdatePaymentStatus
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
@@ -424,6 +462,14 @@ struct PayableDetailView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut("e", modifiers: .command)
+
+                    Button {
+                        showingExportSheet = true
+                    } label: {
+                        Label("Export", systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut("e", modifiers: [.command, .shift])
 
                     Button(role: .destructive) {
                         showingDeleteAlert = true
@@ -496,8 +542,18 @@ struct PayableDetailView: View {
                     .foregroundStyle(.primary)
                     .contentTransition(.numericText())
 
+                if let scheduled = nextScheduledPrice {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.right.circle.fill")
+                            .font(.caption.weight(.semibold))
+                        Text("From \(scheduled.effectiveDate.formatted(date: .abbreviated, time: .omitted)): \(scheduled.amount.formatted(.currency(code: scheduled.currencyCode)))")
+                            .appAmountFont(.caption, weight: .semibold)
+                    }
+                    .foregroundStyle(brandAccent)
+                }
+
                 if payable.isRecurring {
-                    Text("\(payable.monthlyEquivalentAmount.formatted(.currency(code: payable.currencyCode))) / mo")
+                    Text("\(payable.monthlyEquivalentAmount.formatted(.currency(code: activePriceEntry.currencyCode))) / mo")
                         .appAmountFont(.subheadline, weight: .medium)
                         .foregroundStyle(.secondary)
                 } else {
@@ -557,6 +613,16 @@ struct PayableDetailView: View {
             }
 
             Spacer(minLength: 8)
+
+            Button {
+                showingExportSheet = true
+            } label: {
+                Label("Export", systemImage: "square.and.arrow.up")
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.bordered)
 
             if !payable.websiteURLString.isEmpty, let url = URL(string: payable.websiteURLString) {
                 Link(destination: url) {
@@ -626,6 +692,20 @@ struct PayableDetailView: View {
             )
         }
 
+        if let scheduled = nextScheduledPrice {
+            Divider()
+            HStack {
+                Text("From \(scheduled.effectiveDate.formatted(date: .long, time: .omitted))")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 12)
+                Text(scheduled.amount.formatted(.currency(code: scheduled.currencyCode)))
+                    .appAmountFont(.subheadline, weight: .semibold)
+                    .foregroundStyle(brandAccent)
+                    .lineLimit(1)
+            }
+        }
+
         Divider()
         macOSKeyValueRow(
             "Billing Cycle",
@@ -657,14 +737,14 @@ struct PayableDetailView: View {
             Divider()
             macOSKeyValueRow(
                 "Monthly Equivalent",
-                value: payable.monthlyEquivalentAmount.formatted(.currency(code: payable.currencyCode)),
+                value: payable.monthlyEquivalentAmount.formatted(.currency(code: activePriceEntry.currencyCode)),
                 monospaced: true
             )
 
             Divider()
             macOSKeyValueRow(
                 "Yearly Estimate",
-                value: (payable.monthlyEquivalentAmount * 12).formatted(.currency(code: payable.currencyCode)),
+                value: (payable.monthlyEquivalentAmount * 12).formatted(.currency(code: activePriceEntry.currencyCode)),
                 monospaced: true
             )
         }
@@ -719,7 +799,7 @@ struct PayableDetailView: View {
         }
 
         Divider()
-        macOSKeyValueRow("Currency", value: payable.currencyCode)
+        macOSKeyValueRow("Currency", value: activePriceEntry.currencyCode)
 
         if !payable.websiteURLString.isEmpty, let url = URL(string: payable.websiteURLString) {
             Divider()
@@ -764,18 +844,44 @@ struct PayableDetailView: View {
     }
 
     private var macOSPriceHistoryCard: some View {
-        let sortedHistory = payable.priceHistory.sorted { $0.effectiveDate > $1.effectiveDate }
+        let calendar = Calendar.current
+        let todayDay = calendar.startOfDay(for: Date())
+        let activeDay = calendar.startOfDay(for: activePriceEntry.effectiveDate)
+        let sortedHistory = Payable.normalizePriceHistory(payable.priceHistory, calendar: calendar)
+            .sorted { $0.effectiveDate > $1.effectiveDate }
 
         return macOSMetadataCard(title: "Price History") {
             ForEach(Array(sortedHistory.enumerated()), id: \.element.id) { index, entry in
-                HStack {
+                let entryDay = calendar.startOfDay(for: entry.effectiveDate)
+                let isFuture = entryDay > todayDay
+                let isCurrent = !isFuture && entryDay == activeDay && !payable.isPaused && !payable.isFinished
+
+                HStack(spacing: 8) {
                     Text(entry.effectiveDate.formatted(date: .abbreviated, time: .omitted))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+
+                    if isFuture {
+                        Text("Scheduled")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(brandAccent)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(brandAccent.opacity(0.14), in: Capsule())
+                    } else if isCurrent {
+                        Text("Current")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.primary.opacity(0.08), in: Capsule())
+                    }
+
                     Spacer()
+
                     Text(entry.amount.formatted(.currency(code: entry.currencyCode)))
                         .appAmountFont(.subheadline, weight: .semibold)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(isFuture ? brandAccent : .primary)
                 }
                 if index < sortedHistory.count - 1 {
                     Divider()
@@ -815,11 +921,23 @@ struct PayableDetailView: View {
                 }
             }
 
-            Text(payable.formattedAmount)
-                .appAmountFont(size: 38, weight: .bold)
-                .foregroundStyle(.primary)
-                .contentTransition(.numericText())
-                .padding(.top, 2)
+            VStack(spacing: 4) {
+                Text(payable.formattedAmount)
+                    .appAmountFont(size: 38, weight: .bold)
+                    .foregroundStyle(.primary)
+                    .contentTransition(.numericText())
+
+                if let scheduled = nextScheduledPrice {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.right.circle.fill")
+                            .font(.caption.weight(.semibold))
+                        Text("From \(scheduled.effectiveDate.formatted(date: .abbreviated, time: .omitted)): \(scheduled.amount.formatted(.currency(code: scheduled.currencyCode)))")
+                            .appAmountFont(.caption, weight: .semibold)
+                    }
+                    .foregroundStyle(brandAccent)
+                }
+            }
+            .padding(.top, 2)
 
             HStack(spacing: 6) {
                 Image(systemName: statusInfo.icon)
@@ -998,6 +1116,16 @@ struct PayableDetailView: View {
             )
         }
 
+        if let scheduled = nextScheduledPrice {
+            iOSInsetDivider
+            iOSKeyValueRow(
+                "From \(scheduled.effectiveDate.formatted(date: .long, time: .omitted))",
+                value: scheduled.amount.formatted(.currency(code: scheduled.currencyCode)),
+                valueColor: brandAccent,
+                isAmount: true
+            )
+        }
+
         iOSInsetDivider
         iOSKeyValueRow(
             "Billing Cycle",
@@ -1042,16 +1170,64 @@ struct PayableDetailView: View {
             iOSInsetDivider
             iOSKeyValueRow(
                 "Monthly Equivalent",
-                value: payable.monthlyEquivalentAmount.formatted(.currency(code: payable.currencyCode)),
+                value: payable.monthlyEquivalentAmount.formatted(.currency(code: activePriceEntry.currencyCode)),
                 isAmount: true
             )
 
             iOSInsetDivider
             iOSKeyValueRow(
                 "Yearly Estimate",
-                value: (payable.monthlyEquivalentAmount * 12).formatted(.currency(code: payable.currencyCode)),
+                value: (payable.monthlyEquivalentAmount * 12).formatted(.currency(code: activePriceEntry.currencyCode)),
                 isAmount: true
             )
+        }
+    }
+
+    // MARK: - iOS Price History Rows
+
+    @ViewBuilder
+    private var iOSPriceHistoryRows: some View {
+        let calendar = Calendar.current
+        let todayDay = calendar.startOfDay(for: Date())
+        let activeDay = calendar.startOfDay(for: activePriceEntry.effectiveDate)
+        let sortedHistory = Payable.normalizePriceHistory(payable.priceHistory, calendar: calendar)
+            .sorted { $0.effectiveDate > $1.effectiveDate }
+
+        ForEach(Array(sortedHistory.enumerated()), id: \.element.id) { index, entry in
+            let entryDay = calendar.startOfDay(for: entry.effectiveDate)
+            let isFuture = entryDay > todayDay
+            let isCurrent = !isFuture && entryDay == activeDay && !payable.isPaused && !payable.isFinished
+
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.effectiveDate.formatted(date: .long, time: .omitted))
+                        .font(.body)
+                        .foregroundStyle(.primary)
+
+                    if isFuture {
+                        Text("Scheduled price change")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(brandAccent)
+                    } else if isCurrent {
+                        Text("Current price")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                Text(entry.amount.formatted(.currency(code: entry.currencyCode)))
+                    .appAmountFont(.body, weight: .semibold)
+                    .foregroundStyle(isFuture ? brandAccent : .primary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, iOSRowVerticalPadding)
+
+            if index < sortedHistory.count - 1 {
+                iOSInsetDivider
+            }
         }
     }
 
@@ -1134,7 +1310,56 @@ struct PayableDetailView: View {
         }
     }
 
+    // MARK: - Bottom Action Buttons (iOS)
+
+    private var iOSExportBottomButton: some View {
+        iOSDetailCard {
+            Button {
+                showingExportSheet = true
+            } label: {
+                Label("Export", systemImage: "square.and.arrow.up")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(brandAccent)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 15)
+                    .padding(.horizontal, 12)
+                    .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.cardCornerRadius, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Export this payable as PDF, Excel, or JSON")
+        }
+    }
+
+    private var iOSDeleteBottomButton: some View {
+        iOSDetailCard {
+            Button(role: .destructive) {
+                showingDeleteAlert = true
+            } label: {
+                Label("Delete", systemImage: "trash")
+                    .font(.body.weight(.medium))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 15)
+                    .padding(.horizontal, 12)
+                    .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.cardCornerRadius, style: .continuous))
+            }
+            .tint(.red)
+        }
+    }
+
     // MARK: - Helpers
+
+    private func handleUpdatePaymentStatus(
+        for item: PayablePaymentScheduleItem,
+        overrideStatus: PayablePaymentStatusOverride?
+    ) {
+        withAnimation(.smooth(duration: 0.30)) {
+            payable.setPaymentStatus(overrideStatus, for: item.date)
+            statusTrigger += 1
+            try? modelContext.save()
+        }
+    }
 
     private func updateNotification() {
         if notificationsEnabled && payable.isActive {
