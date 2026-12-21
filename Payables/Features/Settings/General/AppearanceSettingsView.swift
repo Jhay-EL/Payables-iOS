@@ -9,7 +9,7 @@
 //  - App Accent Color (Default + 8 swatches + native ColorPicker)
 //  - Ambient MeshGradient Backdrop (6 presets)
 //  - Surface & Liquid Glass Style + Icon Badge Style
-//  - Numeric Typography Design, List Density & Default Launch Tab
+//  - List Density & Default Launch Tab
 //  - Dashboard section visibility toggles & Reset to Defaults
 //
 
@@ -255,40 +255,8 @@ struct AppearanceSettingsView: View {
                 Text(appearance.surfaceStyle.description)
             }
 
-            // MARK: - 5. Typography & Layout
+            // MARK: - 5. Layout
             Section {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("Number Style")
-                            .font(.body)
-                        Spacer()
-                        Text("$149.99")
-                            .appAmountFont(.subheadline, weight: .semibold)
-                            .foregroundStyle(appearance.effectiveAccentColor)
-                            .contentTransition(.numericText())
-                    }
-
-                    Picker(
-                        "Number Style",
-                        selection: Binding(
-                            get: { appearance.numberFontDesign },
-                            set: { newDesign in
-                                withAnimation(.easeInOut(duration: 0.18)) {
-                                    appearance.numberFontDesign = newDesign
-                                }
-                                selectionHapticTrigger += 1
-                            }
-                        )
-                    ) {
-                        ForEach(AppNumberFontDesign.allCases) { design in
-                            Text(design.displayName).tag(design)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                .padding(.vertical, 2)
-                .nativeAdaptiveRowBackground()
-
                 VStack(alignment: .leading, spacing: 10) {
                     Text("List Density")
                         .font(.body)
@@ -337,9 +305,9 @@ struct AppearanceSettingsView: View {
                 }
                 .nativeAdaptiveRowBackground()
             } header: {
-                Text("Typography & Layout")
+                Text("Layout")
             } footer: {
-                Text("Tailor currency numerals, row spacing, and which screen opens first when launching Payables.")
+                Text("Tailor row spacing and which screen opens first when launching Payables.")
             }
 
             // MARK: - 6. Customize Dashboard

@@ -22,7 +22,6 @@ struct AppearanceAndAppIconTests {
         #expect(manager.useMeshBackdrop == false)
         #expect(manager.surfaceStyle == .standard)
         #expect(manager.badgeStyle == .gradient)
-        #expect(manager.numberFontDesign == .rounded)
         #expect(manager.listDensity == .comfortable)
         #expect(manager.defaultLaunchTab == .dashboard)
         #expect(!manager.isCustomized)
@@ -33,7 +32,6 @@ struct AppearanceAndAppIconTests {
         manager.gradientPreset = .aurora
         manager.surfaceStyle = .liquidGlass
         manager.badgeStyle = .tintedGlass
-        manager.numberFontDesign = .monospaced
         manager.listDensity = .compact
         manager.defaultLaunchTab = .insights
 
@@ -49,7 +47,6 @@ struct AppearanceAndAppIconTests {
         #expect(reloaded.gradientPreset == .aurora)
         #expect(reloaded.surfaceStyle == .liquidGlass)
         #expect(reloaded.badgeStyle == .tintedGlass)
-        #expect(reloaded.numberFontDesign == .monospaced)
         #expect(reloaded.listDensity == .compact)
         #expect(reloaded.defaultLaunchTab == .insights)
 
@@ -71,7 +68,6 @@ struct AppearanceAndAppIconTests {
         #expect(reloaded.useMeshBackdrop == false)
         #expect(reloaded.surfaceStyle == .standard)
         #expect(reloaded.badgeStyle == .gradient)
-        #expect(reloaded.numberFontDesign == .rounded)
         #expect(reloaded.listDensity == .comfortable)
         #expect(reloaded.defaultLaunchTab == .dashboard)
     }

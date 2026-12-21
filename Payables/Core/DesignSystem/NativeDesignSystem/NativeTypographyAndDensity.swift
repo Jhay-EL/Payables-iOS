@@ -8,25 +8,23 @@ import SwiftUI
 // MARK: - Numeric Font & Density Modifiers
 
 private struct AppAmountFontSizeModifier: ViewModifier {
-    @Environment(\.appAppearance) private var appearance
     let size: CGFloat
     let weight: Font.Weight
 
     func body(content: Content) -> some View {
         content
-            .font(.system(size: size, weight: weight, design: appearance.numberFontDesign.fontDesign))
+            .font(.system(size: size, weight: weight, design: .rounded))
             .monospacedDigit()
     }
 }
 
 private struct AppAmountTextStyleModifier: ViewModifier {
-    @Environment(\.appAppearance) private var appearance
     let textStyle: Font.TextStyle
     let weight: Font.Weight
 
     func body(content: Content) -> some View {
         content
-            .font(.system(textStyle, design: appearance.numberFontDesign.fontDesign, weight: weight))
+            .font(.system(textStyle, design: .rounded, weight: weight))
             .monospacedDigit()
     }
 }

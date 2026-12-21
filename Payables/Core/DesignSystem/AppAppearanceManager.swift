@@ -311,32 +311,6 @@ enum AppIconBadgeStyle: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - Numeric Typography Design
-
-enum AppNumberFontDesign: String, CaseIterable, Identifiable {
-    case standard = "standard"
-    case rounded = "rounded"
-    case monospaced = "monospaced"
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .standard: return "Standard"
-        case .rounded: return "Rounded"
-        case .monospaced: return "Mono"
-        }
-    }
-
-    var fontDesign: Font.Design {
-        switch self {
-        case .standard: return .default
-        case .rounded: return .rounded
-        case .monospaced: return .monospaced
-        }
-    }
-}
-
 // MARK: - List Density
 
 enum AppListDensity: String, CaseIterable, Identifiable {
@@ -410,7 +384,6 @@ final class AppAppearanceManager {
         static let gradientPreset = "appGradientPreset"
         static let surfaceStyle = "appSurfaceStyle"
         static let badgeStyle = "appIconBadgeStyle"
-        static let numberFontDesign = "appNumberFontDesign"
         static let listDensity = "appListDensity"
         static let defaultLaunchTab = "appDefaultLaunchTab"
     }
@@ -449,10 +422,6 @@ final class AppAppearanceManager {
         didSet { defaults.set(badgeStyle.rawValue, forKey: Keys.badgeStyle) }
     }
 
-    var numberFontDesign: AppNumberFontDesign {
-        didSet { defaults.set(numberFontDesign.rawValue, forKey: Keys.numberFontDesign) }
-    }
-
     var listDensity: AppListDensity {
         didSet { defaults.set(listDensity.rawValue, forKey: Keys.listDensity) }
     }
@@ -471,7 +440,6 @@ final class AppAppearanceManager {
         self.gradientPreset = AppGradientPreset(rawValue: defaults.string(forKey: Keys.gradientPreset) ?? "") ?? .adaptive
         self.surfaceStyle = AppSurfaceStyle(rawValue: defaults.string(forKey: Keys.surfaceStyle) ?? "") ?? .standard
         self.badgeStyle = AppIconBadgeStyle(rawValue: defaults.string(forKey: Keys.badgeStyle) ?? "") ?? .gradient
-        self.numberFontDesign = AppNumberFontDesign(rawValue: defaults.string(forKey: Keys.numberFontDesign) ?? "") ?? .rounded
         self.listDensity = AppListDensity(rawValue: defaults.string(forKey: Keys.listDensity) ?? "") ?? .comfortable
         self.defaultLaunchTab = AppLaunchTab(rawValue: defaults.string(forKey: Keys.defaultLaunchTab) ?? "") ?? .dashboard
     }
@@ -522,7 +490,6 @@ final class AppAppearanceManager {
         gradientPreset != .adaptive ||
         surfaceStyle != .standard ||
         badgeStyle != .gradient ||
-        numberFontDesign != .rounded ||
         listDensity != .comfortable ||
         defaultLaunchTab != .dashboard
     }
@@ -552,7 +519,6 @@ final class AppAppearanceManager {
         gradientPreset = .adaptive
         surfaceStyle = .standard
         badgeStyle = .gradient
-        numberFontDesign = .rounded
         listDensity = .comfortable
         defaultLaunchTab = .dashboard
     }
