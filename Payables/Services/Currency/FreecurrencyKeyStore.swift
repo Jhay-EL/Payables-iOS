@@ -80,12 +80,15 @@ public nonisolated enum FreecurrencyKeyStore {
 
         if status == errSecSuccess {
             UserDefaults.standard.removeObject(forKey: fallbackDefaultsKey)
+            UserDefaults.standard.set(true, forKey: hasKeyFlagKey)
         } else {
             #if DEBUG
             UserDefaults.standard.set(sanitized, forKey: fallbackDefaultsKey)
+            UserDefaults.standard.set(true, forKey: hasKeyFlagKey)
+            #else
+            UserDefaults.standard.set(false, forKey: hasKeyFlagKey)
             #endif
         }
-        UserDefaults.standard.set(true, forKey: hasKeyFlagKey)
     }
 
     public static func deleteCustomApiKey() {

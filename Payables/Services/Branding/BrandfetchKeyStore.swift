@@ -82,13 +82,16 @@ public nonisolated enum BrandfetchKeyStore {
         if status == errSecSuccess {
             // Keychain succeeded; remove any plaintext fallback copy
             UserDefaults.standard.removeObject(forKey: fallbackDefaultsKey)
+            UserDefaults.standard.set(true, forKey: hasKeyFlagKey)
         } else {
             #if DEBUG
             // Keychain unavailable (e.g. unsigned simulator build without keychain entitlement)
             UserDefaults.standard.set(sanitized, forKey: fallbackDefaultsKey)
+            UserDefaults.standard.set(true, forKey: hasKeyFlagKey)
+            #else
+            UserDefaults.standard.set(false, forKey: hasKeyFlagKey)
             #endif
         }
-        UserDefaults.standard.set(true, forKey: hasKeyFlagKey)
     }
 
     public static func deleteCustomApiKey() {
