@@ -14,6 +14,7 @@ import Observation
 import SwiftData
 import CoreData
 import CloudKit
+import OSLog
 
 @Observable
 @MainActor
@@ -60,7 +61,11 @@ final class CloudKitSyncCoordinator {
             case .restricted:
                 return "iCloud is restricted on this device. Your payables are safely stored locally."
             case .temporarilyUnavailable:
-                return "iCloud is temporarily unavailable. Changes are saved locally and will sync automatically when online."
+                #if targetEnvironment(simulator)
+                return "iCloud is unavailable in Simulator. Apple Accounts with Advanced Data Protection require a physical device."
+                #else
+                return "Verify your Apple Account in Settings or check your internet connection. Changes stay saved locally."
+                #endif
             case .localOnly(let reason):
                 return "Running in local-only mode (\(reason)). Your data is stored safely on this device."
             }
@@ -166,13 +171,16 @@ final class CloudKitSyncCoordinator {
             case .restricted:
                 status = .restricted
             case .temporarilyUnavailable:
+                AppLogger.sync.notice("CloudKit accountStatus returned temporarilyUnavailable (often Advanced Data Protection on Simulator or pending iCloud account verification).")
                 status = .temporarilyUnavailable
             case .couldNotDetermine:
+                AppLogger.sync.notice("CloudKit accountStatus returned couldNotDetermine.")
                 status = .temporarilyUnavailable
             @unknown default:
                 status = .temporarilyUnavailable
             }
         } catch {
+            AppLogger.sync.error("CloudKit accountStatus check failed: \(error.localizedDescription, privacy: .public)")
             status = .temporarilyUnavailable
         }
     }

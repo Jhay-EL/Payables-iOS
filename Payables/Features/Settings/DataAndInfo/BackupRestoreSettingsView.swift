@@ -174,7 +174,11 @@ struct BackupRestoreSettingsView: View {
         case .restricted:
             return "Restricted on this device"
         case .temporarilyUnavailable:
-            return "Will sync when back online"
+            #if targetEnvironment(simulator)
+            return "Advanced Data Protection isn't supported in Simulator"
+            #else
+            return "Verify iCloud in Settings or check connection"
+            #endif
         case .localOnly(let reason):
             return reason
         }
@@ -225,6 +229,30 @@ struct BackupRestoreSettingsView: View {
                 }
             }
             .padding(.vertical, 2)
+
+            if syncCoordinator.isCloudKitContainerActive &&
+                (syncCoordinator.status == .temporarilyUnavailable || syncCoordinator.status == .noAccount) {
+                Button {
+                    Task {
+                        await syncCoordinator.refreshAccountStatus()
+                    }
+                } label: {
+                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                        NativeIconBadge(systemName: "arrow.clockwise", tint: .blue)
+
+                        Text("Check Again")
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                            .nativeSeparatorAlignedToText()
+
+                        Spacer(minLength: 8)
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(syncCoordinator.isRefreshingStatus)
+            }
 
             librarySummaryRow
         } header: {
