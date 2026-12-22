@@ -30,8 +30,7 @@ struct NativeIconBadge: View {
                 shape
                     .fill(resolvedTint.gradient)
 
-                Image(systemName: systemName)
-                    .font(.system(size: symbolSize, weight: .semibold))
+                NativeSymbolImage(name: systemName, size: symbolSize, weight: .semibold)
                     .foregroundStyle(resolvedTint.contrastingForegroundColor)
 
             case .tintedGlass:
@@ -42,16 +41,14 @@ struct NativeIconBadge: View {
                             .strokeBorder(resolvedTint.opacity(0.32), lineWidth: 0.75)
                     )
 
-                Image(systemName: systemName)
-                    .font(.system(size: symbolSize, weight: .semibold))
+                NativeSymbolImage(name: systemName, size: symbolSize, weight: .semibold)
                     .foregroundStyle(resolvedTint)
 
             case .monochrome:
                 shape
                     .fill(Color.primary.opacity(0.09))
 
-                Image(systemName: systemName)
-                    .font(.system(size: symbolSize, weight: .semibold))
+                NativeSymbolImage(name: systemName, size: symbolSize, weight: .semibold)
                     .foregroundStyle(.primary.opacity(0.88))
             }
         }

@@ -111,7 +111,7 @@ struct PayablesFilterPopoverContent: View {
                             }
                         } label: {
                             HStack(spacing: 8) {
-                                Label(method.displayTitle, systemImage: method.iconName)
+                                PaymentMethodLabel(title: method.displayTitle, iconName: method.iconName)
                                     .foregroundStyle(.primary)
                                 Spacer()
                                 if selectedPaymentMethodIDs.contains(method.id) {
@@ -193,7 +193,7 @@ struct PayablesFilterSheet: View {
                                 }
                             } label: {
                                 HStack {
-                                    Label(method.displayTitle, systemImage: method.iconName)
+                                    PaymentMethodLabel(title: method.displayTitle, iconName: method.iconName)
                                         .foregroundStyle(.primary)
                                     Spacer()
                                     if selectedPaymentMethodIDs.contains(method.id) {

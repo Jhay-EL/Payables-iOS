@@ -601,8 +601,7 @@ struct PayablesListView: View {
                     TableColumn("Payment Method") { payable in
                         if let method = payable.paymentMethod {
                             HStack(spacing: 6) {
-                                Image(systemName: method.iconName)
-                                    .font(.caption)
+                                NativeSymbolImage(name: method.iconName, size: 12, weight: .regular)
                                     .foregroundStyle(method.color)
                                 Text(method.displayTitle)
                                     .font(.subheadline)

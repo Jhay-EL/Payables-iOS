@@ -557,7 +557,7 @@ struct AddEditPayableSheet: View {
                     Picker("Payment Method", selection: $selectedPaymentMethod) {
                         Text("Not set").tag(nil as PaymentMethod?)
                         ForEach(paymentMethods) { method in
-                            Label(method.displayTitle, systemImage: method.iconName)
+                            PaymentMethodLabel(title: method.displayTitle, iconName: method.iconName)
                                 .tag(method as PaymentMethod?)
                         }
                     }
@@ -569,8 +569,7 @@ struct AddEditPayableSheet: View {
                                 .fill(badgeColors.background)
                                 .frame(width: 38, height: 38)
 
-                            Image(systemName: selectedPaymentMethod?.iconName ?? "creditcard")
-                                .font(.system(size: 16, weight: .semibold))
+                            NativeSymbolImage(name: selectedPaymentMethod?.iconName ?? "creditcard", size: 16, weight: .semibold)
                                 .foregroundStyle(badgeColors.foreground)
                         }
 

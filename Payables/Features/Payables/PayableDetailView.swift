@@ -775,8 +775,7 @@ struct PayableDetailView: View {
             Spacer(minLength: 12)
             if let method = payable.paymentMethod {
                 HStack(spacing: 6) {
-                    Image(systemName: method.iconName)
-                        .font(.footnote.weight(.semibold))
+                    NativeSymbolImage(name: method.iconName, size: 13, weight: .semibold)
                         .foregroundStyle(method.color)
                     Text(method.displayTitle)
                         .font(.subheadline)
