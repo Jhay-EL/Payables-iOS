@@ -213,8 +213,6 @@ struct CurrencyConversionAndApiTests {
             latestURL: "https://mock.local/v1/latest",
             statusURL: "https://mock.local/v1/status",
             defaultFallbackKeyProvider: { "default-valid" },
-            fawazCdnBaseURL: "",
-            fawazMirrorBaseURL: "",
             frankfurterV2RatesURL: "",
             frankfurterLatestURL: ""
         )
@@ -320,8 +318,6 @@ struct CurrencyConversionAndApiTests {
             latestURL: "",
             statusURL: "",
             defaultFallbackKeyProvider: { "" },
-            fawazCdnBaseURL: "",
-            fawazMirrorBaseURL: "",
             frankfurterV2RatesURL: "https://mock.local/v2/rates",
             frankfurterLatestURL: "https://mock.local/v1/latest"
         )
@@ -382,7 +378,6 @@ struct CurrencyConversionAndApiTests {
         final class Flags: @unchecked Sendable {
             var failFrankfurter = false
             var failFreecurrencyWith429 = false
-            var failFawazCdn = false
         }
         let flags = Flags()
         let hits = LockedRecorder<String>()
@@ -405,11 +400,6 @@ struct CurrencyConversionAndApiTests {
             case "/fc/v1/latest":
                 if flags.failFreecurrencyWith429 { return (429, [:], #"{"message":"Rate limit"}"#) }
                 return (200, [:], #"{"data":{"EUR":1.0,"USD":1.14,"PHP":66.0}}"#)
-            case "/cdn/eur.json":
-                if flags.failFawazCdn { return (503, [:], "{}") }
-                return (200, [:], #"{"date":"2026-12-21","eur":{"usd":1.15,"php":67.0}}"#)
-            case "/mirror/eur.json":
-                return (200, [:], #"{"date":"2026-12-21","eur":{"usd":1.16,"php":68.0}}"#)
             default:
                 return (404, [:], "{}")
             }
@@ -424,8 +414,6 @@ struct CurrencyConversionAndApiTests {
             latestURL: "https://mock.local/fc/v1/latest",
             statusURL: "https://mock.local/fc/v1/status",
             defaultFallbackKeyProvider: { "fc-fallback-key" },
-            fawazCdnBaseURL: "https://mock.local/cdn",
-            fawazMirrorBaseURL: "https://mock.local/mirror",
             frankfurterV2RatesURL: "https://mock.local/v2/rates",
             frankfurterLatestURL: "https://mock.local/frankfurter/v1/latest",
             clock: { clock.now() }
@@ -439,7 +427,7 @@ struct CurrencyConversionAndApiTests {
             clock: { clock.now() }
         )
 
-        // 1. Primary Frankfurter succeeds with 0 calls to FreecurrencyAPI or fawazahmed0
+        // 1. Primary Frankfurter succeeds with 0 calls to FreecurrencyAPI
         let primary = await service.refreshRates(baseCurrency: "EUR", force: true)
         if case .success(let table, _) = primary {
             #expect(table.source == .frankfurter)
@@ -449,7 +437,7 @@ struct CurrencyConversionAndApiTests {
         }
         #expect(hits.snapshot() == ["/v2/rates"])
 
-        // 2. Frankfurter fails -> falls back to FreecurrencyAPI (Fallback #1)
+        // 2. Frankfurter fails -> falls back to FreecurrencyAPI
         hits.clear()
         flags.failFrankfurter = true
         let fcFallback = await service.refreshRates(baseCurrency: "EUR", force: true)
@@ -461,110 +449,76 @@ struct CurrencyConversionAndApiTests {
         }
         #expect(hits.snapshot() == ["/v2/rates", "/frankfurter/v1/latest", "/fc/v1/latest"])
 
-        // 3. Frankfurter fails & FreecurrencyAPI 429 -> falls back to fawazahmed0 CDN (Fallback #2)
+        // 3. Frankfurter fails & FreecurrencyAPI 429 -> returns failure and activates 6h FreecurrencyAPI cooldown
         hits.clear()
         flags.failFreecurrencyWith429 = true
-        let fawazCdn = await service.refreshRates(baseCurrency: "EUR", force: true)
-        if case .success(let table, _) = fawazCdn {
-            #expect(table.source == .fawazahmed0)
-            #expect(abs((table.rates["USD"] ?? 0) - 1.15) < 0.0001)
-        } else {
-            Issue.record("Expected fawazahmed0 CDN fallback success")
-        }
+        let failed = await service.refreshRates(baseCurrency: "EUR", force: true)
+        #expect(failed == .httpError(503))
+        #expect(hits.snapshot() == ["/v2/rates", "/frankfurter/v1/latest", "/fc/v1/latest"])
 
-        // 4. Subsequent refresh during 6h 429 cooldown skips FreecurrencyAPI and fails over CDN -> mirror
+        // 4. Subsequent refresh during 6h 429 cooldown skips FreecurrencyAPI
         hits.clear()
-        flags.failFawazCdn = true
-        let fawazMirror = await service.refreshRates(baseCurrency: "EUR", force: true)
-        if case .success(let table, _) = fawazMirror {
-            #expect(table.source == .fawazahmed0)
-            #expect(abs((table.rates["USD"] ?? 0) - 1.16) < 0.0001)
-        } else {
-            Issue.record("Expected fawazahmed0 mirror fallback success")
-        }
+        _ = await service.refreshRates(baseCurrency: "EUR", force: true)
         #expect(!hits.snapshot().contains("/fc/v1/latest"))
     }
 
-    @Test func freecurrencyApiClientPublicFallbackAndHrkPeg() async {
-        final class Flags: @unchecked Sendable {
-            var failCdn = false
-            var failMirror = false
+    @MainActor
+    @Test func currencyExchangeServiceRespectsChosenPreferredProvider() async {
+        final class ProviderBox: @unchecked Sendable {
+            var selected: CurrencyExchangeProvider = .frankfurter
         }
-        let flags = Flags()
+        let box = ProviderBox()
+        let hits = LockedRecorder<String>()
+        let clock = MutableClock(Date(timeIntervalSince1970: 1_766_200_000))
 
         let (session, sessionID) = makeMockSession { request in
             let path = request.url?.path ?? ""
+            hits.append(path)
             switch path {
-            case "/v1/latest":
-                return (429, [:], #"{"message":"Quota exceeded"}"#)
-            case "/cdn/eur.json":
-                return flags.failCdn
-                    ? (503, [:], "{}")
-                    : (200, [:], #"{"date":"2026-12-20","eur":{"usd":1.08,"php":62.5,"hrk":7.5345,"btc":0.00001}}"#)
-            case "/mirror/eur.json":
-                return flags.failMirror
-                    ? (500, [:], "{}")
-                    : (200, [:], #"{"date":"2026-12-20","eur":{"usd":1.09,"php":63.0,"hrk":7.5345}}"#)
-            case "/frankfurter/latest":
-                return (200, [:], #"{"amount":1.0,"base":"EUR","date":"2026-12-20","rates":{"USD":1.11,"PHP":64.0}}"#)
+            case "/v2/rates":
+                return (200, [:], #"[{"date":"2026-12-22","base":"EUR","quote":"USD","rate":1.10}]"#)
+            case "/fc/v1/latest":
+                return (200, [:], #"{"data":{"EUR":1.0,"USD":1.20}}"#)
             default:
                 return (404, [:], "{}")
             }
         }
         defer { CurrencyMockURLProtocol.unregister(sessionID: sessionID) }
 
+        let (defaults, suiteName) = makeEphemeralDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
         let client = FreecurrencyApiClient(
             session: session,
-            latestURL: "https://mock.local/v1/latest",
-            statusURL: "https://mock.local/v1/status",
+            latestURL: "https://mock.local/fc/v1/latest",
+            statusURL: "https://mock.local/fc/v1/status",
             defaultFallbackKeyProvider: { "fc-key" },
-            fawazCdnBaseURL: "https://mock.local/cdn",
-            fawazMirrorBaseURL: "https://mock.local/mirror",
-            frankfurterV2RatesURL: "",
-            frankfurterLatestURL: "https://mock.local/frankfurter/latest"
+            frankfurterV2RatesURL: "https://mock.local/v2/rates",
+            frankfurterLatestURL: "",
+            clock: { clock.now() }
         )
 
-        // 1. CDN returns filtered rates (unsupported BTC excluded)
-        let cdnRes = await client.fetchPublicFallbackRates(baseCurrency: "EUR")
-        if case .success(let table, _) = cdnRes {
-            #expect(table.source == .fawazahmed0)
-            #expect(abs((table.rates["USD"] ?? 0) - 1.08) < 0.0001)
-            #expect(abs((table.rates["PHP"] ?? 0) - 62.5) < 0.0001)
-            #expect(table.rates["BTC"] == nil)
-        } else {
-            Issue.record("Expected CDN fallback success, got \(cdnRes)")
-        }
+        let service = CurrencyExchangeService(
+            apiClient: client,
+            defaults: defaults,
+            customApiKeyProvider: { "fc-key" },
+            preferredProvider: { box.selected },
+            fallbackEnabled: true,
+            clock: { clock.now() }
+        )
 
-        // 2. CDN outage fails over to mirror
-        flags.failCdn = true
-        let mirrorRes = await client.fetchPublicFallbackRates(baseCurrency: "EUR")
-        if case .success(let table, _) = mirrorRes {
-            #expect(table.source == .fawazahmed0)
-            #expect(abs((table.rates["USD"] ?? 0) - 1.09) < 0.0001)
-        } else {
-            Issue.record("Expected mirror fallback success, got \(mirrorRes)")
-        }
+        // 1. Chosen: FreecurrencyAPI
+        box.selected = .freecurrency
+        _ = await service.refreshForProviderChange(baseCurrency: "EUR")
+        #expect(service.lastSource == .freecurrency)
+        #expect(hits.snapshot() == ["/fc/v1/latest"])
 
-        // 3. Both fawazahmed0 endpoints down falls back to Frankfurter + fixed HRK peg
-        flags.failMirror = true
-        let frankRes = await client.fetchPublicFallbackRates(baseCurrency: "EUR")
-        if case .success(let table, _) = frankRes {
-            #expect(table.source == .frankfurter)
-            #expect(abs((table.rates["USD"] ?? 0) - 1.11) < 0.0001)
-            #expect(abs((table.rates["HRK"] ?? 0) - FreecurrencyApiClient.eurToHrkFixedPeg) < 0.0001)
-        } else {
-            Issue.record("Expected Frankfurter fallback success, got \(frankRes)")
-        }
-
-        // 4. HRK base query on Frankfurter derives cross-rates via fixed EUR peg
-        let hrkRes = await client.fetchPublicFallbackRates(baseCurrency: "HRK")
-        if case .success(let table, _) = hrkRes {
-            #expect(table.baseCurrency == "HRK")
-            #expect(abs((table.rates["HRK"] ?? 0) - 1.0) < 0.0001)
-            #expect(abs((table.rates["EUR"] ?? 0) - (1.0 / FreecurrencyApiClient.eurToHrkFixedPeg)) < 0.0001)
-        } else {
-            Issue.record("Expected HRK cross-rate fallback success, got \(hrkRes)")
-        }
+        // 2. Chosen: Frankfurter
+        hits.clear()
+        box.selected = .frankfurter
+        _ = await service.refreshForProviderChange(baseCurrency: "EUR")
+        #expect(service.lastSource == .frankfurter)
+        #expect(hits.snapshot() == ["/v2/rates"])
     }
 
     @MainActor
@@ -605,9 +559,6 @@ struct CurrencyConversionAndApiTests {
                     return (429, [:], #"{"message":"Rate limit"}"#)
                 }
             }
-            if path == "/cdn/eur.json" {
-                return (200, [:], #"{"date":"2026-12-20","eur":{"usd":1.08,"php":61.0}}"#)
-            }
             return (404, [:], "{}")
         }
         defer { CurrencyMockURLProtocol.unregister(sessionID: sessionID) }
@@ -620,8 +571,6 @@ struct CurrencyConversionAndApiTests {
             latestURL: "https://mock.local/v1/latest",
             statusURL: "https://mock.local/v1/status",
             defaultFallbackKeyProvider: { "initial-key" },
-            fawazCdnBaseURL: "https://mock.local/cdn",
-            fawazMirrorBaseURL: "",
             frankfurterV2RatesURL: "https://mock.local/v2/rates",
             frankfurterLatestURL: "",
             clock: { clock.now() }
@@ -769,8 +718,6 @@ struct CurrencyConversionAndApiTests {
             latestURL: "https://mock.local/fc/v1/latest",
             statusURL: "https://mock.local/fc/v1/status",
             defaultFallbackKeyProvider: { "fc-key" },
-            fawazCdnBaseURL: "https://mock.local/cdn",
-            fawazMirrorBaseURL: "https://mock.local/mirror",
             frankfurterV2RatesURL: "https://mock.local/v2/rates",
             frankfurterLatestURL: "https://mock.local/v1/latest",
             clock: { clock.now() }

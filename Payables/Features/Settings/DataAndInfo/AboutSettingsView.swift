@@ -86,7 +86,7 @@ struct AboutSettingsView: View {
             icon: "dollarsign.circle.fill",
             color: .green,
             title: "Multi-Currency & Live Rates",
-            subtitle: "Track 33 currencies with automatic converted totals via FreecurrencyAPI and keyless public fallbacks."
+            subtitle: "Track 33 currencies with live converted totals via Frankfurter and automatic fallbacks."
         ),
         AboutFeatureItem(
             icon: "sparkles",
@@ -345,7 +345,7 @@ struct AboutSettingsView: View {
 
                     policyBlock(
                         title: "4. Public RSS, Currency Rates & Brandfetch",
-                        body: "Payables fetches live currency exchange rates primarily from Frankfurter (api.frankfurter.dev, open-source lineofflight/frankfurter), with automatic fallbacks to FreecurrencyAPI (api.freecurrencyapi.com, when configured) and fawazahmed0/currency-api (cdn.jsdelivr.net / latest.currency-api.pages.dev). Only your 3-letter base currency code is sent. When you scan Price Increase Tracker, it queries public Google News RSS using only cleaned subscription names (skipping generic personal bills). If you look up custom merchant logos, the requested brand name or domain is sent to Brandfetch (api.brandfetch.io)."
+                        body: "Payables fetches live currency exchange rates primarily from Frankfurter (api.frankfurter.dev, open-source lineofflight/frankfurter), with optional fallback to FreecurrencyAPI (api.freecurrencyapi.com) when configured. Only your 3-letter base currency code is sent. When you scan Price Increase Tracker, it queries public Google News RSS using only cleaned subscription names (skipping generic personal bills). If you look up custom merchant logos, the requested brand name or domain is sent to Brandfetch (api.brandfetch.io)."
                     )
 
                     policyBlock(

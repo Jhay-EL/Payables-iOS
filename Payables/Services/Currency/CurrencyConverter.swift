@@ -330,8 +330,8 @@ public struct CurrencyConverter {
     }
 }
 
-/// Manages live FX rates with 48-hour caching, Frankfurter (`lineofflight/frankfurter` v2/v1) primary +
-/// FreecurrencyAPI & `fawazahmed0` fallbacks, zero-API-call local cross-rate re-basing, foreign-currency
+/// Manages live FX rates with 48-hour caching, Frankfurter (`lineofflight/frankfurter` v2/v1) +
+/// FreecurrencyAPI fallback, zero-API-call local cross-rate re-basing, foreign-currency
 /// demand gating, single-flight coalescing, and error/rate-limit cooldown backoff.
 @Observable
 @MainActor
@@ -377,6 +377,7 @@ public final class CurrencyExchangeService {
     private let apiClient: FreecurrencyApiClient
     private let defaults: UserDefaults
     private let customApiKeyProvider: @Sendable () -> String
+    private let preferredProvider: @Sendable () -> CurrencyExchangeProvider
     private let fallbackEnabled: Bool
     private let clock: @Sendable () -> Date
 
@@ -389,6 +390,7 @@ public final class CurrencyExchangeService {
         self.apiClient = FreecurrencyApiClient()
         self.defaults = .standard
         self.customApiKeyProvider = { FreecurrencyKeyStore.loadCustomApiKey() }
+        self.preferredProvider = { CurrencyExchangeProvider.current() }
         self.fallbackEnabled = true
         self.clock = { Date() }
         loadFromStorage()
@@ -399,12 +401,14 @@ public final class CurrencyExchangeService {
         apiClient: FreecurrencyApiClient,
         defaults: UserDefaults,
         customApiKeyProvider: @escaping @Sendable () -> String,
+        preferredProvider: @escaping @Sendable () -> CurrencyExchangeProvider = { .frankfurter },
         fallbackEnabled: Bool = true,
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.apiClient = apiClient
         self.defaults = defaults
         self.customApiKeyProvider = customApiKeyProvider
+        self.preferredProvider = preferredProvider
         self.fallbackEnabled = fallbackEnabled
         self.clock = clock
         loadFromStorage()
@@ -435,7 +439,7 @@ public final class CurrencyExchangeService {
             baseCurrency: "USD",
             rates: decoded,
             lastUpdatedAt: date,
-            source: .fawazahmed0
+            source: .frankfurter
         )
     }
 
@@ -616,6 +620,13 @@ public final class CurrencyExchangeService {
         return result ?? .networkError("Exchange rate refresh failed")
     }
 
+    /// Refreshes rates immediately when the user switches the preferred exchange-rate provider.
+    @discardableResult
+    public func refreshForProviderChange(baseCurrency: String) async -> CurrencyFetchResult? {
+        nextAllowedAutoFetchAt = .distantPast
+        return await refreshRates(baseCurrency: baseCurrency, force: true)
+    }
+
     /// Validates a user-supplied FreecurrencyAPI key strictly against `mainCurrency` (no built-in or
     /// keyless fallback) and atomically replaces the cached table on success.
     public func validateAndRefreshWithKey(
@@ -671,85 +682,82 @@ public final class CurrencyExchangeService {
         lastErrorMessage = nil
         defer { isRefreshing = false }
 
-        // 1. Primary: Frankfurter (lineofflight/frankfurter v2 -> v1 failover)
-        let primaryResult = await apiClient.fetchFrankfurterRates(baseCurrency: baseCurrency)
-        switch primaryResult {
-        case .success(let table, _):
-            nextAllowedAutoFetchAt = .distantPast
-            lastErrorMessage = nil
-            saveRateTable(table)
-            return primaryResult
-        case .unsupportedCurrency:
-            lastErrorMessage = "Currency \(baseCurrency) is not supported."
-            return primaryResult
-        case .networkError where FreecurrencyApiClient.isOfflineFailure(primaryResult):
-            // Device is offline: bail out immediately instead of waking the radio for 3+ fallback hosts.
-            nextAllowedAutoFetchAt = clock().addingTimeInterval(Self.errorCooldown)
-            lastErrorMessage = "Unable to refresh exchange rates. Check your internet connection."
-            return primaryResult
-        case .missingApiKey, .invalidApiKey, .rateLimitExceeded, .httpError, .networkError:
-            break
-        }
+        let primary = preferredProvider()
+        let chain = fallbackEnabled ? primary.fallbackOrder : [primary]
+        var primaryFailure: CurrencyFetchResult?
+        var lastFailure: CurrencyFetchResult?
 
-        if !fallbackEnabled {
-            nextAllowedAutoFetchAt = clock().addingTimeInterval(Self.errorCooldown)
-            lastErrorMessage = "Unable to refresh exchange rates."
-            return primaryResult
-        }
+        for (index, provider) in chain.enumerated() {
+            let result: CurrencyFetchResult?
 
-        // 2. Fallback #1: FreecurrencyAPI (if a key is available and not blocked or in 429 cooldown)
-        let now = clock()
-        let customKey = customApiKeyProvider()
-        let sanitizedCustomKey = FreecurrencyApiClient.sanitizeApiKey(customKey)
-        let skipFreecurrency = (
-            (blockedApiKey != nil && blockedApiKey == sanitizedCustomKey) ||
-            now < freecurrencyCooldownUntil
-        )
+            switch provider {
+            case .frankfurter:
+                result = await apiClient.fetchFrankfurterRates(baseCurrency: baseCurrency)
 
-        if !skipFreecurrency {
-            let response = await apiClient.fetchLatestRates(baseCurrency: baseCurrency, apiKey: customKey)
-            recordApiCall(
-                callStatus: response.callStatus,
-                quotaFromHeaders: response.quotaFromHeaders,
-                errorDetail: errorDetail(for: response.result)
-            )
+            case .freecurrency:
+                let now = clock()
+                let customKey = customApiKeyProvider()
+                let sanitizedCustomKey = FreecurrencyApiClient.sanitizeApiKey(customKey)
+                let skipFreecurrency = fallbackEnabled && (
+                    (blockedApiKey != nil && blockedApiKey == sanitizedCustomKey) ||
+                    now < freecurrencyCooldownUntil
+                )
+                if skipFreecurrency {
+                    result = nil
+                } else {
+                    let response = await apiClient.fetchLatestRates(baseCurrency: baseCurrency, apiKey: customKey)
+                    recordApiCall(
+                        callStatus: response.callStatus,
+                        quotaFromHeaders: response.quotaFromHeaders,
+                        errorDetail: errorDetail(for: response.result)
+                    )
+                    switch response.result {
+                    case .success:
+                        blockedApiKey = nil
+                        freecurrencyCooldownUntil = .distantPast
+                    case .rateLimitExceeded:
+                        freecurrencyCooldownUntil = now.addingTimeInterval(Self.rateLimitCooldown)
+                    case .missingApiKey, .invalidApiKey:
+                        blockedApiKey = sanitizedCustomKey
+                    case .unsupportedCurrency, .httpError, .networkError:
+                        break
+                    }
+                    result = response.result
+                }
+            }
 
-            switch response.result {
+            guard let result else { continue }
+
+            switch result {
             case .success(let table, _):
                 nextAllowedAutoFetchAt = .distantPast
-                blockedApiKey = nil
-                freecurrencyCooldownUntil = .distantPast
                 lastErrorMessage = nil
                 saveRateTable(table)
-                return response.result
+                return result
             case .unsupportedCurrency:
                 lastErrorMessage = "Currency \(baseCurrency) is not supported."
-                return response.result
-            case .rateLimitExceeded:
-                freecurrencyCooldownUntil = now.addingTimeInterval(Self.rateLimitCooldown)
-            case .missingApiKey, .invalidApiKey:
-                blockedApiKey = sanitizedCustomKey
-            case .httpError, .networkError:
-                break
+                return result
+            case .networkError where FreecurrencyApiClient.isOfflineFailure(result):
+                // Device is offline: bail out immediately instead of waking the radio for fallback hosts.
+                nextAllowedAutoFetchAt = clock().addingTimeInterval(Self.errorCooldown)
+                lastErrorMessage = "Unable to refresh exchange rates. Check your internet connection."
+                return result
+            default:
+                if index == 0 {
+                    primaryFailure = result
+                }
+                lastFailure = result
             }
         }
 
-        // 3. Fallback #2: keyless fawazahmed0/currency-api (jsDelivr CDN -> Cloudflare Pages mirror)
-        let fawazResult = await apiClient.fetchFawazahmed0FallbackRates(baseCurrency: baseCurrency)
-        switch fawazResult {
-        case .success(let table, _):
-            nextAllowedAutoFetchAt = .distantPast
-            lastErrorMessage = nil
-            saveRateTable(table)
-            return fawazResult
-        case .unsupportedCurrency:
-            lastErrorMessage = "Currency \(baseCurrency) is not supported."
-            return fawazResult
-        default:
-            nextAllowedAutoFetchAt = clock().addingTimeInterval(Self.errorCooldown)
-            lastErrorMessage = "Unable to refresh exchange rates. Check your internet connection."
-            return primaryResult
+        let now = clock()
+        if !fallbackEnabled, case .rateLimitExceeded = primaryFailure {
+            nextAllowedAutoFetchAt = now.addingTimeInterval(Self.rateLimitCooldown)
+        } else {
+            nextAllowedAutoFetchAt = now.addingTimeInterval(Self.errorCooldown)
         }
+        lastErrorMessage = "Unable to refresh exchange rates. Check your internet connection."
+        return primaryFailure ?? lastFailure ?? .networkError("Exchange rate refresh failed")
     }
 
     private func recordApiCall(

@@ -121,8 +121,14 @@ struct CurrencySettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @Query private var allPayables: [Payable]
     @AppStorage("defaultCurrency") private var defaultCurrency = "USD"
+    @AppStorage(CurrencyExchangeProvider.storageKey)
+    private var currencyExchangeProviderRaw: String = CurrencyExchangeProvider.frankfurter.rawValue
     @State private var exchangeService = CurrencyExchangeService.shared
     @State private var searchText = ""
+
+    private var activeExchangeProvider: CurrencyExchangeProvider {
+        CurrencyExchangeProvider(rawValue: currencyExchangeProviderRaw) ?? .frankfurter
+    }
 
     private var filteredCurrencies: [CurrencyOption] {
         CurrencyOption.search(searchText)
@@ -206,17 +212,14 @@ struct CurrencySettingsView: View {
                 NativeIconBadge(systemName: "arrow.triangle.2.circlepath.circle.fill", tint: .green)
 
                 VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                    Text(exchangeService.lastSource?.shortName ?? "Rates not fetched yet")
+                    Text(exchangeService.lastSource?.label(forPreferred: activeExchangeProvider) ?? "Rates not fetched yet")
                         .font(.body)
                         .foregroundStyle(.primary)
 
                     if let lastUpdated = exchangeService.lastUpdated {
-                        HStack(spacing: 4) {
-                            Text("Base \(exchangeService.cachedBaseCurrency ?? defaultCurrency) · Updated")
-                            Text(lastUpdated, style: .relative)
-                        }
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        Text("Base \(exchangeService.cachedBaseCurrency ?? defaultCurrency) · Updated \(lastUpdated.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     } else {
                         Text("Tap Refresh to download live rates for \(defaultCurrency)")
                             .font(.footnote)
@@ -259,32 +262,28 @@ struct CurrencySettingsView: View {
             }
 
             NavigationLink {
-                FreecurrencySettingsView()
+                CurrencyExchangeSettingsView()
             } label: {
                 HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-                    NativeIconBadge(systemName: "key.fill", tint: .teal)
+                    NativeIconBadge(systemName: activeExchangeProvider.iconName, tint: .teal)
 
-                    Text("FreecurrencyAPI Fallback")
+                    Text("Rate Source")
                         .font(.body)
                         .foregroundStyle(.primary)
                         .nativeSeparatorAlignedToText()
 
                     Spacer(minLength: 8)
 
-                    Text(
-                        FreecurrencyKeyStore.hasCustomKey
-                            ? "Custom"
-                            : (FreecurrencyKeyStore.hasBuiltInKey ? "Default" : "Optional")
-                    )
-                    .font(.body)
-                    .foregroundStyle(.secondary)
+                    Text(activeExchangeProvider.displayName)
+                        .font(.body)
+                        .foregroundStyle(.secondary)
                 }
             }
             .appRowDensity()
         } header: {
             Text("Exchange Rates")
         } footer: {
-            Text("Rates refresh relative to \(defaultCurrency) via Frankfurter (with FreecurrencyAPI & fawazahmed0 fallbacks) and are cached for 48 hours.")
+            Text("Rates refresh relative to \(defaultCurrency) via \(activeExchangeProvider.displayName) with automatic fallbacks, cached for 48 hours.")
         }
         .nativeAdaptiveRowBackground()
     }

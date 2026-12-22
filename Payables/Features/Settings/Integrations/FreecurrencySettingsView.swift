@@ -2,15 +2,21 @@
 //  FreecurrencySettingsView.swift
 //  Payables
 //
-//  Dedicated FreecurrencyAPI configuration, rate source & quota page
-//  (mirrors BrandfetchSettingsView and Android Settings -> App API -> FreecurrencyAPI).
+//  Currency Exchange settings page:
+//  - Select the primary exchange-rate provider (Frankfurter or FreecurrencyAPI)
+//  - Inspect active service details, fallback order, and cached exchange rates
+//  - Configure an optional FreecurrencyAPI key & inspect /v1/status quota
 //
 
 import SwiftUI
 
-struct FreecurrencySettingsView: View {
+typealias FreecurrencySettingsView = CurrencyExchangeSettingsView
+
+struct CurrencyExchangeSettingsView: View {
     @Environment(\.appAppearance) private var appearance
     @AppStorage("defaultCurrency") private var defaultCurrency = "USD"
+    @AppStorage(CurrencyExchangeProvider.storageKey)
+    private var providerRawValue: String = CurrencyExchangeProvider.frankfurter.rawValue
     @State private var exchangeService = CurrencyExchangeService.shared
 
     @State private var apiKeyInput: String = ""
@@ -23,36 +29,194 @@ struct FreecurrencySettingsView: View {
     @State private var isLoadingQuota: Bool = false
     @State private var quotaError: String?
 
+    private var selectedProvider: CurrencyExchangeProvider {
+        get { CurrencyExchangeProvider(rawValue: providerRawValue) ?? .frankfurter }
+        nonmutating set { providerRawValue = newValue.rawValue }
+    }
+
     private var hasEffectiveKey: Bool {
         !savedCustomKey.isEmpty || FreecurrencyKeyStore.hasBuiltInKey
     }
 
-    private var statusBadgeText: String {
-        if !savedCustomKey.isEmpty {
-            return "Custom fallback key configured"
-        } else if FreecurrencyKeyStore.hasBuiltInKey {
-            return "Built-in fallback key active"
-        } else {
-            return "Optional fallback (Frankfurter is primary)"
+    private var activeServiceStatusText: String {
+        switch selectedProvider {
+        case .frankfurter:
+            return "Active · Keyless central bank rates"
+        case .freecurrency:
+            if !savedCustomKey.isEmpty {
+                return "Active · Custom API key"
+            } else if FreecurrencyKeyStore.hasBuiltInKey {
+                return "Active · Built-in API key"
+            } else {
+                return "API key required · Using fallback"
+            }
         }
     }
 
-    private var statusBadgeColor: Color {
-        if !savedCustomKey.isEmpty || FreecurrencyKeyStore.hasBuiltInKey {
+    private var activeServiceStatusColor: Color {
+        switch selectedProvider {
+        case .frankfurter:
+            return .green
+        case .freecurrency:
+            return hasEffectiveKey ? .green : .orange
+        }
+    }
+
+    private var freecurrencyKeyBadgeText: String {
+        if !savedCustomKey.isEmpty {
+            return "Custom API key active"
+        } else if FreecurrencyKeyStore.hasBuiltInKey {
+            return "Built-in API key active"
+        } else {
+            return selectedProvider == .freecurrency
+                ? "Not configured (falling back until key is added)"
+                : "Not configured (optional fallback)"
+        }
+    }
+
+    private var freecurrencyKeyBadgeColor: Color {
+        if hasEffectiveKey {
             return .green
         }
-        return .blue
+        return selectedProvider == .freecurrency ? .orange : .secondary
+    }
+
+    private var fallbackChainSummary: String {
+        selectedProvider.fallbackOrder
+            .dropFirst()
+            .map(\.displayName)
+            .joined(separator: " → ")
+    }
+
+    private func tint(for provider: CurrencyExchangeProvider) -> Color {
+        switch provider {
+        case .frankfurter: return .green
+        case .freecurrency: return .teal
+        }
     }
 
     var body: some View {
         Form {
-            // MARK: - API Key Configuration
+            // MARK: - Default Rate Source
+            Section {
+                ForEach(CurrencyExchangeProvider.allCases) { provider in
+                    Button {
+                        selectProvider(provider)
+                    } label: {
+                        HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                            NativeIconBadge(
+                                systemName: provider.iconName,
+                                tint: tint(for: provider)
+                            )
+
+                            VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
+                                Text(provider.displayName)
+                                    .font(.body)
+                                    .foregroundStyle(.primary)
+                                Text(provider.subtitle)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .nativeSeparatorAlignedToText()
+
+                            Spacer(minLength: 8)
+
+                            if selectedProvider == provider {
+                                Image(systemName: "checkmark")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(appearance.effectiveAccentColor)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .appRowDensity()
+                }
+            } header: {
+                Text("Default Rate Source")
+            } footer: {
+                Text("Falls back automatically to \(fallbackChainSummary) if \(selectedProvider.displayName) is unavailable.")
+            }
+            .nativeAdaptiveRowBackground()
+
+            // MARK: - Chosen Service & Rate Cache
             Section {
                 HStack(spacing: 10) {
                     Circle()
-                        .fill(statusBadgeColor)
+                        .fill(activeServiceStatusColor)
                         .frame(width: 10, height: 10)
-                    Text(statusBadgeText)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(selectedProvider.displayName)
+                            .font(.subheadline.weight(.medium))
+                        Text(activeServiceStatusText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+
+                LabeledContent("Endpoint", value: selectedProvider.endpointDescription)
+                LabeledContent("Base Currency", value: exchangeService.cachedBaseCurrency ?? defaultCurrency)
+                LabeledContent(
+                    "Last Source",
+                    value: exchangeService.lastSource?.label(forPreferred: selectedProvider) ?? "Not fetched yet"
+                )
+                if let lastUpdated = exchangeService.lastUpdated {
+                    LabeledContent("Updated") {
+                        Text(lastUpdated.formatted(date: .abbreviated, time: .shortened))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Button {
+                    Task {
+                        _ = await exchangeService.refreshRates(baseCurrency: defaultCurrency, force: true)
+                        WidgetSyncCoordinator.shared.syncNow()
+                    }
+                } label: {
+                    HStack {
+                        if exchangeService.isRefreshing {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Refreshing Rates…")
+                        } else {
+                            Label("Refresh Rates Now", systemImage: "arrow.clockwise")
+                        }
+                    }
+                }
+                .disabled(exchangeService.isRefreshing)
+
+                if let err = exchangeService.lastErrorMessage {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
+                if let url = selectedProvider.homepageURL {
+                    Link(destination: url) {
+                        HStack {
+                            Label(selectedProvider.homepageLinkTitle, systemImage: "safari")
+                            Spacer()
+                            Image(systemName: "arrow.up.right")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } header: {
+                Text(selectedProvider.displayName)
+            } footer: {
+                Text("Cached for 48 hours and re-based locally with zero network calls when you switch default currency.")
+            }
+            .nativeAdaptiveRowBackground()
+
+            // MARK: - FreecurrencyAPI Key Configuration
+            Section {
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(freecurrencyKeyBadgeColor)
+                        .frame(width: 10, height: 10)
+                    Text(freecurrencyKeyBadgeText)
                         .font(.subheadline.weight(.medium))
                     Spacer()
                 }
@@ -107,7 +271,7 @@ struct FreecurrencySettingsView: View {
                         if isValidating {
                             ProgressView()
                                 .controlSize(.small)
-                            Text("Validating API Key...")
+                            Text("Validating API Key…")
                         } else {
                             Label("Validate & Save Key", systemImage: "checkmark.shield.fill")
                         }
@@ -123,147 +287,12 @@ struct FreecurrencySettingsView: View {
                     }
                     .disabled(isValidating)
                 }
-            } header: {
-                Text("FreecurrencyAPI Key")
-            } footer: {
-                Text("Frankfurter (api.frankfurter.dev) is the primary keyless exchange-rate source across all 33 currencies. Adding a FreecurrencyAPI key here enables it as Fallback #1 (before fawazahmed0) whenever Frankfurter is unavailable. Your key is stored securely in Keychain.")
-            }
 
-            // MARK: - Active Rate Source
-            Section {
-                LabeledContent("Base Currency", value: exchangeService.cachedBaseCurrency ?? defaultCurrency)
-                LabeledContent("Active Source", value: exchangeService.lastSource?.shortName ?? "Not fetched yet")
-                if let lastUpdated = exchangeService.lastUpdated {
-                    LabeledContent("Last Updated") {
-                        Text(lastUpdated, style: .relative)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Button {
-                    Task {
-                        _ = await exchangeService.refreshRates(baseCurrency: defaultCurrency, force: true)
-                        WidgetSyncCoordinator.shared.syncNow()
-                    }
-                } label: {
-                    HStack {
-                        if exchangeService.isRefreshing {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text("Refreshing Rates...")
-                        } else {
-                            Label("Refresh Rates Now", systemImage: "arrow.clockwise")
-                        }
-                    }
-                }
-                .disabled(exchangeService.isRefreshing)
-
-                if let err = exchangeService.lastErrorMessage {
-                    Text(err)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
-            } header: {
-                Text("Exchange Rate Cache")
-            } footer: {
-                Text("Cached rates remain fresh for 48 hours and are re-based locally with zero API calls when you switch your default currency.")
-            }
-
-            // MARK: - Usage & Quota
-            Section {
-                if hasEffectiveKey {
-                    if isLoadingQuota {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text("Checking quota...")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                    } else if let snapshot = exchangeService.quotaSnapshot {
-                        if let plan = snapshot.planName, !plan.isEmpty {
-                            LabeledContent("Plan", value: plan)
-                        }
-                        if let used = snapshot.used, let limit = snapshot.limit, limit > 0 {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text("Monthly Quota")
-                                        .font(.subheadline)
-                                    Spacer()
-                                    Text("\(used) / \(limit)")
-                                        .font(.subheadline.monospacedDigit().weight(.medium))
-                                        .foregroundStyle(.secondary)
-                                }
-                                ProgressView(value: min(Double(used), Double(limit)), total: Double(limit))
-                                    .tint(Double(used) / Double(limit) > 0.85 ? .orange : appearance.effectiveAccentColor)
-                            }
-                            .padding(.vertical, 2)
-                        }
-                        if let remaining = snapshot.remaining {
-                            LabeledContent("Remaining", value: "\(remaining)")
-                        }
-                        if let renewsAt = snapshot.renewsAt, !renewsAt.isEmpty {
-                            LabeledContent("Resets", value: String(renewsAt.prefix(10)))
-                        }
-                    } else if let quotaError {
-                        Label(quotaError, systemImage: "exclamationmark.circle")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("Tap Refresh Quota to check live monthly limits via /v1/status.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                LabeledContent(
-                    "This Device",
-                    value: "\(exchangeService.usageStats.requestsThisMonth) this month · \(exchangeService.usageStats.requestsToday) today"
-                )
-
-                if exchangeService.usageStats.rateLimitHitsThisMonth > 0 {
-                    LabeledContent("Rate Limits (429)") {
-                        Text("\(exchangeService.usageStats.rateLimitHitsThisMonth)")
-                            .foregroundStyle(.red)
-                    }
-                }
-
-                if let lastAt = exchangeService.usageStats.lastRequestAt,
-                   let lastStatus = exchangeService.usageStats.lastStatus {
-                    LabeledContent("Last Call") {
-                        Text("\(lastStatus.displayLabel) · \(lastAt, style: .relative)")
-                            .font(.caption)
-                            .foregroundStyle(
-                                (lastStatus == .invalidKey || lastStatus == .rateLimited) ? .red : .secondary
-                            )
-                    }
-                }
-
-                if hasEffectiveKey {
-                    Button {
-                        Task { await refreshQuota() }
-                    } label: {
-                        Label("Refresh Quota", systemImage: "arrow.clockwise")
-                    }
-                    .disabled(isLoadingQuota)
-                }
-
-                if exchangeService.usageStats.totalRequests > 0 {
-                    Button("Reset Local Stats") {
-                        exchangeService.resetUsageStats()
-                    }
-                    .foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("Usage & Quota")
-            }
-
-            // MARK: - Developer Portal Link
-            Section("Get an API Key") {
-                if let url = URL(string: "https://app.freecurrencyapi.com/register") {
+                if selectedProvider != .freecurrency,
+                   let url = CurrencyExchangeProvider.freecurrency.homepageURL {
                     Link(destination: url) {
                         HStack {
-                            Label("Open FreecurrencyAPI", systemImage: "safari")
+                            Label("Get a FreecurrencyAPI Key", systemImage: "safari")
                             Spacer()
                             Image(systemName: "arrow.up.right")
                                 .font(.caption)
@@ -271,10 +300,111 @@ struct FreecurrencySettingsView: View {
                         }
                     }
                 }
+            } header: {
+                Text(
+                    selectedProvider == .freecurrency
+                        ? "FreecurrencyAPI Key"
+                        : "FreecurrencyAPI (Fallback Option)"
+                )
+            } footer: {
+                Text("Stored securely in your device's Keychain.")
+            }
+            .nativeAdaptiveRowBackground()
+
+            // MARK: - FreecurrencyAPI Usage & Quota
+            if hasEffectiveKey || exchangeService.usageStats.totalRequests > 0 {
+                Section {
+                    if hasEffectiveKey {
+                        if isLoadingQuota {
+                            HStack(spacing: 10) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("Checking quota…")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else if let snapshot = exchangeService.quotaSnapshot {
+                            if let plan = snapshot.planName, !plan.isEmpty {
+                                LabeledContent("Plan", value: plan)
+                            }
+                            if let used = snapshot.used, let limit = snapshot.limit, limit > 0 {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text("Monthly Quota")
+                                            .font(.subheadline)
+                                        Spacer()
+                                        Text("\(used) / \(limit)")
+                                            .font(.subheadline.monospacedDigit().weight(.medium))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    ProgressView(value: min(Double(used), Double(limit)), total: Double(limit))
+                                        .tint(Double(used) / Double(limit) > 0.85 ? .orange : appearance.effectiveAccentColor)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                            if let remaining = snapshot.remaining {
+                                LabeledContent("Remaining", value: "\(remaining)")
+                            }
+                            if let renewsAt = snapshot.renewsAt, !renewsAt.isEmpty {
+                                LabeledContent("Resets", value: String(renewsAt.prefix(10)))
+                            }
+                        } else if let quotaError {
+                            Label(quotaError, systemImage: "exclamationmark.circle")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("Tap Refresh Quota to check live monthly limits via /v1/status.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    LabeledContent(
+                        "This Device",
+                        value: "\(exchangeService.usageStats.requestsThisMonth) this month · \(exchangeService.usageStats.requestsToday) today"
+                    )
+
+                    if exchangeService.usageStats.rateLimitHitsThisMonth > 0 {
+                        LabeledContent("Rate Limits (429)") {
+                            Text("\(exchangeService.usageStats.rateLimitHitsThisMonth)")
+                                .foregroundStyle(.red)
+                        }
+                    }
+
+                    if let lastAt = exchangeService.usageStats.lastRequestAt,
+                       let lastStatus = exchangeService.usageStats.lastStatus {
+                        LabeledContent("Last Call") {
+                            Text("\(lastStatus.displayLabel) · \(lastAt.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.caption)
+                                .foregroundStyle(
+                                    (lastStatus == .invalidKey || lastStatus == .rateLimited) ? .red : .secondary
+                                )
+                        }
+                    }
+
+                    if hasEffectiveKey {
+                        Button {
+                            Task { await refreshQuota() }
+                        } label: {
+                            Label("Refresh Quota", systemImage: "arrow.clockwise")
+                        }
+                        .disabled(isLoadingQuota)
+                    }
+
+                    if exchangeService.usageStats.totalRequests > 0 {
+                        Button("Reset Local Stats") {
+                            exchangeService.resetUsageStats()
+                        }
+                        .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("FreecurrencyAPI Usage & Quota")
+                }
+                .nativeAdaptiveRowBackground()
             }
         }
         .nativeGroupedFormStyle()
-        .navigationTitle("FreecurrencyAPI")
+        .navigationTitle("Currency Exchange")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -288,6 +418,20 @@ struct FreecurrencySettingsView: View {
     }
 
     // MARK: - Actions
+
+    private func selectProvider(_ provider: CurrencyExchangeProvider) {
+        let changed = selectedProvider != provider
+        withAnimation(.snappy(duration: 0.22)) {
+            selectedProvider = provider
+        }
+        guard changed else { return }
+        if provider != .freecurrency || hasEffectiveKey {
+            Task {
+                _ = await exchangeService.refreshForProviderChange(baseCurrency: defaultCurrency)
+                WidgetSyncCoordinator.shared.syncNow()
+            }
+        }
+    }
 
     private func validateAndSaveKey() async {
         let candidate = FreecurrencyApiClient.sanitizeApiKey(apiKeyInput)

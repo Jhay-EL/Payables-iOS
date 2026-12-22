@@ -12,23 +12,39 @@ struct AiEngineSettingsView: View {
     @State private var showingCacheClearedAlert = false
     @AppStorage(BrandGeneratorProvider.storageKey)
     private var brandGeneratorProviderRaw: String = BrandGeneratorProvider.theSVG.rawValue
-    @State private var brandfetchConfigured = BrandfetchKeyStore.isConfigured
+    @AppStorage(CurrencyExchangeProvider.storageKey)
+    private var currencyExchangeProviderRaw: String = CurrencyExchangeProvider.frankfurter.rawValue
 
     private var activeBrandGeneratorProvider: BrandGeneratorProvider {
         BrandGeneratorProvider(rawValue: brandGeneratorProviderRaw) ?? .theSVG
     }
-    @State private var freecurrencyStatusText = Self.currentFreecurrencyStatus()
 
-    private static func currentFreecurrencyStatus() -> String {
-        if FreecurrencyKeyStore.hasCustomKey {
-            return "Custom"
-        }
-        return FreecurrencyKeyStore.hasBuiltInKey ? "Default" : "Fallback"
+    private var activeCurrencyExchangeProvider: CurrencyExchangeProvider {
+        CurrencyExchangeProvider(rawValue: currencyExchangeProviderRaw) ?? .frankfurter
     }
 
-    private func refreshApiStatuses() {
-        brandfetchConfigured = BrandfetchKeyStore.isConfigured
-        freecurrencyStatusText = Self.currentFreecurrencyStatus()
+    private var activeCurrencyExchangeTint: Color {
+        switch activeCurrencyExchangeProvider {
+        case .frankfurter: return .green
+        case .freecurrency: return .teal
+        }
+    }
+
+    private var isUsingAppleIntelligence: Bool {
+        advisorService.activeEngineLabel == "Apple Intelligence"
+    }
+
+    private var engineStatusLabel: String {
+        isUsingAppleIntelligence ? "Ready" : "Fallback"
+    }
+
+    private var engineSubtitle: String? {
+        if isUsingAppleIntelligence {
+            return nil
+        }
+        return advisorService.isAppleIntelligenceAvailable
+            ? "Paused in Low Power Mode"
+            : "Built-in local fallback"
     }
 
     var body: some View {
@@ -36,30 +52,37 @@ struct AiEngineSettingsView: View {
             Section {
                 HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                     NativeIconBadge(
-                        systemName: advisorService.isAppleIntelligenceAvailable ? "apple.intelligence" : "cpu.fill",
-                        tint: advisorService.isAppleIntelligenceAvailable ? .purple : .blue,
-                        useAppAccent: !advisorService.isAppleIntelligenceAvailable
+                        systemName: isUsingAppleIntelligence ? "apple.intelligence" : "cpu.fill",
+                        tint: isUsingAppleIntelligence ? .purple : .blue,
+                        useAppAccent: !isUsingAppleIntelligence
                     )
 
                     VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                         Text(advisorService.activeEngineLabel)
                             .font(.body)
                             .foregroundStyle(.primary)
-                        Text(advisorService.isAppleIntelligenceAvailable
-                             ? "On-device FoundationModels ready offline"
-                             : "Deterministic on-device analyzer active")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                        if let subtitle = engineSubtitle {
+                            Text(subtitle)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .nativeSeparatorAlignedToText()
+
+                    Spacer(minLength: 8)
+
+                    Text(engineStatusLabel)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
+                .nativeAdaptiveRowBackground()
             } header: {
-                Text("Active Inference Engine")
+                Text("Engine")
             } footer: {
-                Text("Payables runs AI analysis and summaries 100% on-device using Apple Intelligence when supported, with an automatic deterministic on-device fallback so your financial records are never sent to cloud AI or developer servers.")
+                Text("Uses on-device Apple Intelligence when supported, with local fallback.")
             }
 
-            Section("Powered Features") {
+            Section("Features") {
                 NavigationLink {
                     AiAdvisorView(embedInNavigationStack: false)
                 } label: {
@@ -67,16 +90,17 @@ struct AiEngineSettingsView: View {
                         NativeIconBadge(systemName: "sparkles", tint: .purple)
 
                         VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                            Text("AI Savings Advisor")
+                            Text("Savings Advisor")
                                 .font(.body)
                                 .foregroundStyle(.primary)
-                            Text("Analyze spending, spot overlaps & simulate cuts")
+                            Text("Spending tips, overlaps & cut simulator")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
                         .nativeSeparatorAlignedToText()
                     }
                 }
+                .nativeAdaptiveRowBackground()
 
                 NavigationLink {
                     EmailScannerSettingsView()
@@ -85,16 +109,17 @@ struct AiEngineSettingsView: View {
                         NativeIconBadge(systemName: "envelope.badge.shield.half.filled.fill", tint: .blue)
 
                         VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                            Text("AI Email Scanner")
+                            Text("Email Scanner")
                                 .font(.body)
                                 .foregroundStyle(.primary)
-                            Text("Scan iCloud Mail, Gmail (IMAP), custom IMAP, or .eml 100% on-device")
+                            Text("Scan connected inboxes, pasted text, or .eml")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
                         .nativeSeparatorAlignedToText()
                     }
                 }
+                .nativeAdaptiveRowBackground()
 
                 NavigationLink {
                     PriceIncreaseTrackerView(embedInNavigationStack: false)
@@ -106,13 +131,14 @@ struct AiEngineSettingsView: View {
                             Text("Price Increase Tracker")
                                 .font(.body)
                                 .foregroundStyle(.primary)
-                            Text("Scan public news & verify subscription hikes")
+                            Text("Check public news for subscription price hikes")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
                         .nativeSeparatorAlignedToText()
                     }
                 }
+                .nativeAdaptiveRowBackground()
             }
 
             Section {
@@ -138,23 +164,27 @@ struct AiEngineSettingsView: View {
                         Spacer(minLength: 8)
 
                         Text(activeBrandGeneratorProvider.displayName)
-                            .font(.body)
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
+                .nativeAdaptiveRowBackground()
 
                 NavigationLink {
-                    FreecurrencySettingsView()
+                    CurrencyExchangeSettingsView()
                 } label: {
                     HStack(spacing: NativeMetrics.iconToLabelSpacing) {
-                        NativeIconBadge(systemName: "arrow.triangle.2.circlepath.circle.fill", tint: .green)
+                        NativeIconBadge(
+                            systemName: activeCurrencyExchangeProvider.iconName,
+                            tint: activeCurrencyExchangeTint
+                        )
 
                         VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                            Text("FreecurrencyAPI")
+                            Text("Currency Exchange")
                                 .font(.body)
                                 .foregroundStyle(.primary)
-                            Text("Live exchange rates & quota tracking")
+                            Text(activeCurrencyExchangeProvider.subtitle)
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -162,34 +192,36 @@ struct AiEngineSettingsView: View {
 
                         Spacer(minLength: 8)
 
-                        Text(freecurrencyStatusText)
-                            .font(.body)
+                        Text(activeCurrencyExchangeProvider.displayName)
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
+                .nativeAdaptiveRowBackground()
             } header: {
                 Text("External APIs")
             } footer: {
-                Text("Manage API keys for brand logo lookups and live exchange rates. These services are separate from on-device AI analysis.")
+                Text("Separate from on-device AI. Used only for logos and exchange rates.")
             }
 
             Section {
-                HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
+                HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                     NativeIconBadge(systemName: "lock.shield.fill", tint: .green)
 
                     VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                        Text("100% On-Device & Private")
+                        Text("On-Device Processing")
                             .font(.body)
                             .foregroundStyle(.primary)
-                        Text("All AI Advisor summaries, Q&A, and AI Email Scanner extraction run locally on your device via Apple Intelligence. No emails, prompts, notes, or financial records are sent to any developer server.")
+                        Text("Prompts, emails, and financial records never leave your device.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                     .nativeSeparatorAlignedToText()
                 }
+                .nativeAdaptiveRowBackground()
             } header: {
-                Text("Privacy Disclosure")
+                Text("Privacy")
             }
 
             Section("Cache") {
@@ -197,8 +229,9 @@ struct AiEngineSettingsView: View {
                     UserDefaults.standard.removeObject(forKey: "payables_ai_advisor_cached_report_v1")
                     showingCacheClearedAlert = true
                 } label: {
-                    Label("Clear Cached AI Report", systemImage: "trash")
+                    Label("Clear Advisor Report", systemImage: "trash")
                 }
+                .nativeAdaptiveRowBackground()
             }
         }
         .nativeGroupedFormStyle()
@@ -206,13 +239,10 @@ struct AiEngineSettingsView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .onAppear {
-            refreshApiStatuses()
-        }
-        .alert("AI Cache Cleared", isPresented: $showingCacheClearedAlert) {
+        .alert("Cache Cleared", isPresented: $showingCacheClearedAlert) {
             Button("OK") {}
         } message: {
-            Text("The cached AI Savings Advisor report has been cleared. A fresh report will be generated the next time you open AI Advisor.")
+            Text("A fresh report will be generated next time you open Savings Advisor.")
         }
     }
 }

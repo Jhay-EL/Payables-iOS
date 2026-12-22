@@ -5,21 +5,111 @@
 
 import Foundation
 
+// MARK: - Preferred Provider Setting
+
+/// User-selectable primary exchange-rate service (with the other service acting as automatic fallback).
+public nonisolated enum CurrencyExchangeProvider: String, CaseIterable, Identifiable, Codable, Sendable {
+    case frankfurter = "frankfurter"
+    case freecurrency = "freecurrency"
+
+    public static let storageKey = "currencyExchangeProvider"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .frankfurter:
+            return "Frankfurter"
+        case .freecurrency:
+            return "FreecurrencyAPI"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .frankfurter:
+            return "Open-source central bank rates · No API key"
+        case .freecurrency:
+            return "Cloud FX API · Requires API key"
+        }
+    }
+
+    public var iconName: String {
+        switch self {
+        case .frankfurter:
+            return "globe.europe.africa.fill"
+        case .freecurrency:
+            return "key.fill"
+        }
+    }
+
+    public var endpointDescription: String {
+        switch self {
+        case .frankfurter:
+            return "api.frankfurter.dev (v2 · v1 failover)"
+        case .freecurrency:
+            return "api.freecurrencyapi.com (v1)"
+        }
+    }
+
+    public var homepageURL: URL? {
+        switch self {
+        case .frankfurter:
+            return URL(string: "https://github.com/lineofflight/frankfurter")
+        case .freecurrency:
+            return URL(string: "https://app.freecurrencyapi.com/register")
+        }
+    }
+
+    public var homepageLinkTitle: String {
+        switch self {
+        case .frankfurter:
+            return "Frankfurter on GitHub"
+        case .freecurrency:
+            return "Open FreecurrencyAPI"
+        }
+    }
+
+    public var fallbackOrder: [CurrencyExchangeProvider] {
+        switch self {
+        case .frankfurter:
+            return [.frankfurter, .freecurrency]
+        case .freecurrency:
+            return [.freecurrency, .frankfurter]
+        }
+    }
+
+    public var correspondingSource: CurrencyRateSource {
+        switch self {
+        case .frankfurter: return .frankfurter
+        case .freecurrency: return .freecurrency
+        }
+    }
+
+    public static func current(from defaults: UserDefaults = .standard) -> CurrencyExchangeProvider {
+        let raw = defaults.string(forKey: storageKey) ?? ""
+        return CurrencyExchangeProvider(rawValue: raw) ?? .frankfurter
+    }
+}
+
 // MARK: - Rate Source & Cache Models
 
 public nonisolated enum CurrencyRateSource: String, Codable, CaseIterable, Sendable {
-    case freecurrency
-    case fawazahmed0
     case frankfurter
+    case freecurrency
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self))?.lowercased() ?? ""
+        self = CurrencyRateSource(rawValue: raw) ?? .frankfurter
+    }
 
     public var displayName: String {
         switch self {
         case .frankfurter:
             return "Frankfurter (v2)"
         case .freecurrency:
-            return "FreecurrencyAPI (Fallback)"
-        case .fawazahmed0:
-            return "fawazahmed0 Currency API (Fallback)"
+            return "FreecurrencyAPI"
         }
     }
 
@@ -28,10 +118,15 @@ public nonisolated enum CurrencyRateSource: String, Codable, CaseIterable, Senda
         case .frankfurter:
             return "Frankfurter"
         case .freecurrency:
-            return "FreecurrencyAPI (Fallback)"
-        case .fawazahmed0:
-            return "fawazahmed0 (Fallback)"
+            return "FreecurrencyAPI"
         }
+    }
+
+    public func label(forPreferred preferred: CurrencyExchangeProvider) -> String {
+        if preferred.correspondingSource == self {
+            return shortName
+        }
+        return "\(shortName) (Fallback)"
     }
 }
 

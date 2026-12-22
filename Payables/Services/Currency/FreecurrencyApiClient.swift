@@ -8,14 +8,12 @@ import Foundation
 // MARK: - HTTP Client
 
 /// Service for fetching exchange rates using Frankfurter (`lineofflight/frankfurter` v2 with v1 failover)
-/// as primary keyless source, plus FreecurrencyAPI v1 and `fawazahmed0/currency-api` CDN/mirror fallbacks.
+/// as primary keyless source and FreecurrencyAPI v1 as optional fallback/alternative.
 public nonisolated final class FreecurrencyApiClient: Sendable {
     public static let defaultFrankfurterV2RatesURL = "https://api.frankfurter.dev/v2/rates"
     public static let defaultFrankfurterLatestURL = "https://api.frankfurter.dev/v1/latest"
     public static let defaultLatestURL = "https://api.freecurrencyapi.com/v1/latest"
     public static let defaultStatusURL = "https://api.freecurrencyapi.com/v1/status"
-    public static let defaultFawazCdnBaseURL = "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies"
-    public static let defaultFawazMirrorBaseURL = "https://latest.currency-api.pages.dev/v1/currencies"
     public static let eurToHrkFixedPeg = 7.53450
     public static let eurToBgnFixedPeg = 1.95583
     public static let offlineErrorMessage = "No internet connection."
@@ -56,8 +54,6 @@ public nonisolated final class FreecurrencyApiClient: Sendable {
     private let latestURL: String
     private let statusURL: String
     private let defaultFallbackKeyProvider: @Sendable () -> String
-    private let fawazCdnBaseURL: String
-    private let fawazMirrorBaseURL: String
     private let frankfurterV2RatesURL: String
     private let frankfurterLatestURL: String
     private let clock: @Sendable () -> Date
@@ -67,8 +63,6 @@ public nonisolated final class FreecurrencyApiClient: Sendable {
         latestURL: String = FreecurrencyApiClient.defaultLatestURL,
         statusURL: String = FreecurrencyApiClient.defaultStatusURL,
         defaultFallbackKeyProvider: @escaping @Sendable () -> String = { FreecurrencyKeyStore.builtInApiKey },
-        fawazCdnBaseURL: String = FreecurrencyApiClient.defaultFawazCdnBaseURL,
-        fawazMirrorBaseURL: String = FreecurrencyApiClient.defaultFawazMirrorBaseURL,
         frankfurterV2RatesURL: String = FreecurrencyApiClient.defaultFrankfurterV2RatesURL,
         frankfurterLatestURL: String = FreecurrencyApiClient.defaultFrankfurterLatestURL,
         clock: @escaping @Sendable () -> Date = { Date() }
@@ -77,8 +71,6 @@ public nonisolated final class FreecurrencyApiClient: Sendable {
         self.latestURL = latestURL
         self.statusURL = statusURL
         self.defaultFallbackKeyProvider = defaultFallbackKeyProvider
-        self.fawazCdnBaseURL = fawazCdnBaseURL
-        self.fawazMirrorBaseURL = fawazMirrorBaseURL
         self.frankfurterV2RatesURL = frankfurterV2RatesURL
         self.frankfurterLatestURL = frankfurterLatestURL
         self.clock = clock
@@ -210,54 +202,6 @@ public nonisolated final class FreecurrencyApiClient: Sendable {
         return lastFailure ?? .networkError("Frankfurter FX endpoint unavailable")
     }
 
-    /// Fetches exchange rates from keyless `fawazahmed0/currency-api` (jsDelivr CDN -> Cloudflare Pages mirror).
-    public func fetchFawazahmed0FallbackRates(baseCurrency: String) async -> CurrencyFetchResult {
-        let normalizedBase = baseCurrency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        guard CurrencyOption.isSupported(normalizedBase) else {
-            return .unsupportedCurrency(normalizedBase)
-        }
-
-        var uniqueFawazEndpoints: [String] = []
-        for raw in [fawazCdnBaseURL, fawazMirrorBaseURL] {
-            let trimmed = raw.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-            if !trimmed.isEmpty && !uniqueFawazEndpoints.contains(trimmed) {
-                uniqueFawazEndpoints.append(trimmed)
-            }
-        }
-
-        var lastFailure: CurrencyFetchResult?
-        for endpoint in uniqueFawazEndpoints {
-            let result = await fetchFromFawazahmed0(baseEndpoint: endpoint, normalizedBase: normalizedBase)
-            if case .success = result {
-                return result
-            }
-            if Self.isOfflineFailure(result) {
-                return result
-            }
-            lastFailure = result
-        }
-
-        return lastFailure ?? .networkError("fawazahmed0 FX fallback unavailable")
-    }
-
-    /// Fetches exchange rates from keyless public FX endpoints without an API key or FreecurrencyAPI quota:
-    /// 1. `fawazahmed0/currency-api` (jsDelivr CDN → Cloudflare Pages mirror)
-    /// 2. `frankfurter.dev` (v2 → v1, with fixed EUR pegs for `HRK` & `BGN`)
-    public func fetchPublicFallbackRates(baseCurrency: String) async -> CurrencyFetchResult {
-        let fawazResult = await fetchFawazahmed0FallbackRates(baseCurrency: baseCurrency)
-        if case .success = fawazResult {
-            return fawazResult
-        }
-        if Self.isOfflineFailure(fawazResult) {
-            return fawazResult
-        }
-        let frankfurterResult = await fetchFrankfurterRates(baseCurrency: baseCurrency)
-        if case .success = frankfurterResult {
-            return frankfurterResult
-        }
-        return frankfurterResult
-    }
-
     // MARK: - Private Requests
 
     private func requestRates(
@@ -324,64 +268,6 @@ public nonisolated final class FreecurrencyApiClient: Sendable {
             }
         } catch {
             return (Self.mapNetworkError(error), .error, nil)
-        }
-    }
-
-    private func fetchFromFawazahmed0(
-        baseEndpoint: String,
-        normalizedBase: String
-    ) async -> CurrencyFetchResult {
-        let baseLower = normalizedBase.lowercased()
-        guard let url = URL(string: "\(baseEndpoint)/\(baseLower).json") else {
-            return .networkError("Invalid fawazahmed0 URL")
-        }
-
-        var request = URLRequest(url: url)
-        request.timeoutInterval = Self.requestTimeout
-
-        do {
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else {
-                return .networkError("Invalid HTTP response")
-            }
-            guard http.statusCode == 200 else {
-                return .httpError(http.statusCode)
-            }
-            guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let ratesDict = root[baseLower] as? [String: Any] else {
-                return .httpError(200)
-            }
-
-            let dateString = root["date"] as? String
-            var filtered: [String: Double] = [:]
-            for (rawCode, rawValue) in ratesDict {
-                let code = rawCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-                guard CurrencyOption.supportedCodes.contains(code) else { continue }
-                let numeric: Double?
-                if let d = rawValue as? Double {
-                    numeric = d
-                } else if let n = rawValue as? NSNumber {
-                    numeric = n.doubleValue
-                } else {
-                    numeric = nil
-                }
-                guard let value = numeric, value.isFinite, value > 0 else { continue }
-                filtered[code] = value
-            }
-            filtered[normalizedBase] = 1.0
-            guard filtered.count > 1 else {
-                return .httpError(200)
-            }
-
-            let table = CachedExchangeRateTable(
-                baseCurrency: normalizedBase,
-                rates: filtered,
-                lastUpdatedAt: clock(),
-                source: .fawazahmed0
-            )
-            return .success(table: table, lastUpdatedAtString: dateString)
-        } catch {
-            return Self.mapNetworkError(error)
         }
     }
 
