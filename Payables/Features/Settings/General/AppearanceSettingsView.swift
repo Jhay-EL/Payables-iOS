@@ -62,7 +62,7 @@ struct AppearanceSettingsView: View {
             } header: {
                 Text("Theme")
             } footer: {
-                Text("Choose how Payables looks across iOS, iPadOS, and macOS.")
+                Text("System matches your device appearance.")
             }
 
             // MARK: - 2. Accent Color
@@ -85,17 +85,14 @@ struct AppearanceSettingsView: View {
                             systemName: "eyedropper.halffull",
                             tint: appearance.effectiveAccentColor
                         )
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Custom Color")
-                                .font(.body)
-                            Text(
-                                appearance.accentMode == .custom
-                                    ? "Active · \(appearance.customAccentHex.uppercased())"
-                                    : "Pick any color or enter a hex code"
-                            )
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .contentTransition(.opacity)
+                        Text("Custom")
+                            .font(.body)
+                        Spacer(minLength: 8)
+                        if appearance.accentMode == .custom {
+                            Text(appearance.customAccentHex.uppercased())
+                                .font(.subheadline.monospaced())
+                                .foregroundStyle(.secondary)
+                                .contentTransition(.opacity)
                         }
                     }
                 }
@@ -113,15 +110,10 @@ struct AppearanceSettingsView: View {
                         }
                         .font(.caption.weight(.semibold))
                         .textCase(nil)
-                    } else {
-                        Text(appearance.activeAccentLabel)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .textCase(nil)
                     }
                 }
             } footer: {
-                Text("Personalizes tints, tab highlights, badges, filter pills, and Spending Insights charts across the entire app.")
+                Text("Applies to buttons, highlights, and charts.")
             }
 
             // MARK: - 3. Background (Ambient MeshGradient)
@@ -140,11 +132,12 @@ struct AppearanceSettingsView: View {
                             systemName: "sparkles.rectangle.stack.fill",
                             tint: appearance.effectiveAccentColor
                         )
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Ambient Mesh Backdrop")
-                                .font(.body)
-                            Text(appearance.useMeshBackdrop ? appearance.gradientPreset.activeLabel : "System grouped background")
-                                .font(.footnote)
+                        Text("Mesh Gradient")
+                            .font(.body)
+                        Spacer(minLength: 8)
+                        if appearance.useMeshBackdrop {
+                            Text(appearance.gradientPreset.displayName)
+                                .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .contentTransition(.opacity)
                         }
@@ -163,20 +156,20 @@ struct AppearanceSettingsView: View {
                 Text("Background")
             } footer: {
                 if reduceTransparency {
-                    Text("Reduce Transparency is enabled in System Settings, so Payables keeps opaque surfaces for accessibility.")
+                    Text("Disabled while Reduce Transparency is on in Settings.")
                 } else {
-                    Text("Adds a subtle Apple MeshGradient atmosphere behind lists and cards. Adaptive automatically harmonizes with your Accent Color.")
+                    Text("Subtle mesh gradient behind lists; Adaptive matches your accent.")
                 }
             }
 
-            // MARK: - 4. Surfaces & Glass
+            // MARK: - 4. Surfaces
             Section {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Surface Style")
+                    Text("Style")
                         .font(.body)
 
                     NativeSegmentedControl(
-                        "Surface Style",
+                        "Style",
                         selection: Binding(
                             get: { appearance.surfaceStyle },
                             set: { newStyle in
@@ -244,9 +237,13 @@ struct AppearanceSettingsView: View {
                 .padding(.vertical, 2)
                 .nativeAdaptiveRowBackground()
             } header: {
-                Text("Surfaces & Glass")
+                Text("Surfaces")
             } footer: {
-                Text(appearance.surfaceStyle.description)
+                if reduceTransparency && appearance.surfaceStyle != .standard {
+                    Text("Opaque while Reduce Transparency is on in Settings.")
+                } else {
+                    Text(appearance.surfaceStyle.description)
+                }
             }
 
             // MARK: - 5. Layout
@@ -298,62 +295,106 @@ struct AppearanceSettingsView: View {
             } header: {
                 Text("Layout")
             } footer: {
-                Text("Tailor row spacing and which screen opens first when launching Payables.")
+                Text("Adjusts row spacing and the initial tab on launch.")
             }
 
-            // MARK: - 6. Customize Dashboard
+            // MARK: - 6. Dashboard
             Section {
-                Toggle("Show Upcoming Payments", isOn: Binding(
+                Toggle("Upcoming Payments", isOn: Binding(
                     get: { !hideUpcomingPayments },
                     set: { hideUpcomingPayments = !$0 }
                 ))
                 .nativeAdaptiveRowBackground()
 
-                Toggle("Show Categories", isOn: Binding(
+                Toggle("Categories", isOn: Binding(
                     get: { !hideCategories },
                     set: { hideCategories = !$0 }
                 ))
                 .nativeAdaptiveRowBackground()
 
-                Toggle("Show Insights & Tools", isOn: Binding(
+                Toggle("Insights & Tools", isOn: Binding(
                     get: { !hideInsights },
                     set: { hideInsights = !$0 }
                 ))
                 .nativeAdaptiveRowBackground()
 
-                Toggle("Show Paused & Finished", isOn: Binding(
+                Toggle("Paused & Finished", isOn: Binding(
                     get: { !hidePausedFinished },
                     set: { hidePausedFinished = !$0 }
                 ))
                 .nativeAdaptiveRowBackground()
             } header: {
-                Text("Customize Dashboard")
+                Text("Dashboard")
             } footer: {
-                Text("Choose which sections appear on your Payables dashboard.")
+                Text("Choose which sections appear on the Dashboard.")
             }
 
             // MARK: - 7. App Icon (12 Native Liquid Glass Icons)
-            Section {
-                appIconPickerContent
-                    .nativeAdaptiveRowBackground()
-            } header: {
-                HStack {
-                    Text("App Icon")
-                    Spacer()
-                    Text(iconManager.activeIcon.displayName)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(appearance.effectiveAccentColor)
-                        .textCase(nil)
+            if iconManager.supportsAlternateIcons {
+                Section {
+                    if let suggestion = recommendedAccentIcon {
+                        HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                            Image(suggestion.previewAssetName)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 29, height: 29)
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                            VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
+                                Text("Match \(appearance.accentPreset.displayName)")
+                                    .font(.body)
+                                Text(suggestion.displayName)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            Spacer(minLength: 8)
+
+                            Button {
+                                selectionHapticTrigger += 1
+                                Task {
+                                    await iconManager.applyIcon(suggestion)
+                                }
+                            } label: {
+                                Text("Apply")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(appearance.effectiveAccentColor.contrastingForegroundColor)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(appearance.effectiveAccentColor, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(iconManager.isApplying)
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .nativeAdaptiveRowBackground()
+                    }
+
+                    appIconGrid
+                        .nativeAdaptiveRowBackground()
+                } header: {
+                    HStack {
+                        Text("App Icon")
+                        Spacer()
+                        Text(iconManager.activeIcon.displayName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .textCase(nil)
+                    }
+                } footer: {
+                    #if os(iOS)
+                    Text("Adapts to Clear, Tinted, and Dark Home Screen styles.")
+                    #else
+                    Text("Updates the Dock icon while Payables is running.")
+                    #endif
                 }
-            } footer: {
-                #if os(iOS)
-                Text("All 12 icons are crafted with iOS 26 Liquid Glass and automatically adapt to Clear, Tinted, and Dark Home Screen styles.")
-                #else
-                Text("Your chosen icon updates the Payables Dock icon while running and restores automatically on launch.")
-                #endif
             }
         }
         .nativeGroupedFormStyle()
+        .animation(.easeInOut(duration: 0.25), value: appearance.useMeshBackdrop)
+        .animation(.easeInOut(duration: 0.22), value: recommendedAccentIcon)
+        .animation(.easeInOut(duration: 0.20), value: appearance.accentMode)
+        .animation(.easeInOut(duration: 0.20), value: appearance.surfaceStyle)
         .navigationTitle("Appearance")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -371,16 +412,16 @@ struct AppearanceSettingsView: View {
             iconManager.syncActiveIconFromSystem()
         }
         .confirmationDialog(
-            "Reset Appearance to Defaults?",
+            "Reset Appearance?",
             isPresented: $showingResetConfirmation,
             titleVisibility: .visible
         ) {
-            Button("Reset All Appearance", role: .destructive) {
+            Button("Reset to Defaults", role: .destructive) {
                 resetAllAppearance()
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This restores the Default app icon, System theme, Payables Blue accent, standard surfaces, typography, and dashboard panels.")
+            Text("Restores the default theme, accent color, background, surfaces, layout, dashboard sections, and app icon.")
         }
         .alert(
             "Could Not Change App Icon",
@@ -478,103 +519,61 @@ struct AppearanceSettingsView: View {
 
     // MARK: - 12 Native Liquid Glass App Icon Picker
 
-    private var appIconPickerContent: some View {
+    private var appIconGrid: some View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 4)
 
-        return VStack(alignment: .leading, spacing: 14) {
-            if let suggestion = recommendedAccentIcon {
-                HStack(spacing: 10) {
-                    Image(suggestion.previewAssetName)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 28, height: 28)
-                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Pair with \(appearance.accentPreset.displayName)")
-                            .font(.subheadline.weight(.semibold))
-                        Text("Switch icon to \(suggestion.displayName)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+        return LazyVGrid(columns: columns, spacing: 14) {
+            ForEach(AppIconOption.allCases) { option in
+                let isSelected = iconManager.activeIcon == option
+                Button {
+                    guard option != iconManager.activeIcon else { return }
+                    selectionHapticTrigger += 1
+                    Task {
+                        await iconManager.applyIcon(option)
                     }
-
-                    Spacer()
-
-                    Button("Apply") {
-                        selectionHapticTrigger += 1
-                        Task {
-                            await iconManager.applyIcon(suggestion)
-                        }
-                    }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                }
-                .padding(10)
-                .background(appearance.effectiveAccentColor.opacity(0.10))
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-
-            LazyVGrid(columns: columns, spacing: 14) {
-                ForEach(AppIconOption.allCases) { option in
-                    let isSelected = iconManager.activeIcon == option
-                    Button {
-                        guard option != iconManager.activeIcon else { return }
-                        selectionHapticTrigger += 1
-                        Task {
-                            await iconManager.applyIcon(option)
-                        }
-                    } label: {
-                        VStack(spacing: 6) {
-                            ZStack(alignment: .bottomTrailing) {
-                                Image(option.previewAssetName)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: 60, height: 60)
-                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            .strokeBorder(
-                                                isSelected ? appearance.effectiveAccentColor : Color.primary.opacity(0.12),
-                                                lineWidth: isSelected ? 2.5 : 0.8
-                                            )
-                                    )
-                                    .shadow(
-                                        color: isSelected ? appearance.effectiveAccentColor.opacity(0.28) : .black.opacity(0.08),
-                                        radius: isSelected ? 6 : 3,
-                                        y: 2
-                                    )
-
-                                if isSelected {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.system(size: 18, weight: .bold))
-                                        .foregroundStyle(appearance.effectiveAccentColor)
-                                        .background(
-                                            Circle()
-                                                .fill(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
-                                                .padding(1)
+                } label: {
+                    VStack(spacing: 6) {
+                        ZStack(alignment: .bottomTrailing) {
+                            Image(option.previewAssetName)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 60, height: 60)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(
+                                            isSelected ? appearance.effectiveAccentColor : Color.primary.opacity(0.12),
+                                            lineWidth: isSelected ? 2.5 : 0.8
                                         )
-                                        .offset(x: 4, y: 4)
-                                }
-                            }
+                                )
+                                .shadow(
+                                    color: isSelected ? appearance.effectiveAccentColor.opacity(0.28) : .black.opacity(0.08),
+                                    radius: isSelected ? 6 : 3,
+                                    y: 2
+                                )
 
-                            Text(option.displayName)
-                                .font(.caption2.weight(isSelected ? .semibold : .regular))
-                                .foregroundStyle(isSelected ? appearance.effectiveAccentColor : .secondary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
+                            if isSelected {
+                                selectionCheckmarkBadge(size: 18)
+                                    .offset(x: 4, y: 4)
+                            }
                         }
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
+
+                        Text(option.displayName)
+                            .font(.caption2.weight(isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? appearance.effectiveAccentColor : .secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(iconManager.isApplying)
-                    .accessibilityLabel("\(option.displayName) App Icon")
-                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .disabled(iconManager.isApplying)
+                .accessibilityLabel("\(option.displayName) App Icon")
+                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
             }
-            .padding(.vertical, 4)
         }
+        .padding(.vertical, 4)
     }
 
     // MARK: - Accent Color Controls
@@ -721,10 +720,7 @@ struct AppearanceSettingsView: View {
                     )
 
                     if isSelected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(appearance.effectiveAccentColor)
-                            .background(Circle().fill(Color.white).padding(1.5))
+                        selectionCheckmarkBadge(size: 16)
                             .padding(5)
                     }
                 }
@@ -738,6 +734,27 @@ struct AppearanceSettingsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: - Selection Badge Helper
+
+    private func selectionCheckmarkBadge(size: CGFloat) -> some View {
+        ZStack {
+            Circle()
+                .fill(appearance.effectiveAccentColor)
+                .frame(width: size, height: size)
+                .overlay(
+                    Circle()
+                        .strokeBorder(
+                            Color(nsColorOrUIColor: .secondarySystemGroupedBackground),
+                            lineWidth: 1.5
+                        )
+                )
+
+            Image(systemName: "checkmark")
+                .font(.system(size: size * 0.5, weight: .bold))
+                .foregroundStyle(appearance.effectiveAccentColor.contrastingForegroundColor)
+        }
     }
 
     // MARK: - Reset Helper

@@ -284,11 +284,11 @@ enum AppSurfaceStyle: String, CaseIterable, Identifiable {
     var description: String {
         switch self {
         case .standard:
-            return "Crisp opaque Apple grouped surfaces with maximum readability."
+            return "Opaque grouped cards and rows."
         case .translucentGlass:
-            return "Frosted Apple materials that softly blend with your Ambient Mesh backdrop."
+            return "Frosted glass cards that blend with the background."
         case .liquidGlass:
-            return "iOS 26 specular Liquid Glass on hero cards and translucent grouped surfaces."
+            return "Tinted Liquid Glass cards with translucent rows."
         }
     }
 }
