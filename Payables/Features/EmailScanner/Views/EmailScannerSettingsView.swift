@@ -35,6 +35,26 @@ struct EmailScannerSettingsView: View {
         scannerService.availabilityStatus
     }
 
+    private var aiStatusShortLabel: String {
+        switch aiStatus {
+        case .available: return "Ready"
+        case .appleIntelligenceNotEnabled: return "Off"
+        case .modelNotReady: return "Preparing"
+        case .deviceNotEligible: return "Unsupported"
+        case .unavailable: return "Unavailable"
+        }
+    }
+
+    private var aiStatusSubtitle: String? {
+        switch aiStatus {
+        case .available: return nil
+        case .appleIntelligenceNotEnabled: return "Turn on in System Settings"
+        case .modelNotReady: return "Downloading on-device models"
+        case .deviceNotEligible: return "Not supported on this device"
+        case .unavailable(let reason): return reason
+        }
+    }
+
     private var canStartAccountScan: Bool {
         aiStatus.isAvailable && !accountStore.enabledAccounts.isEmpty
     }
@@ -53,36 +73,44 @@ struct EmailScannerSettingsView: View {
 
     private var scannerForm: some View {
         Form {
-            // MARK: - 1. On-Device Apple Intelligence Status
+            // MARK: - 1. AI Engine Status
             Section {
                 NavigationLink {
                     AiEngineSettingsView()
                 } label: {
-                    HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
+                    HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                         NativeIconBadge(
                             systemName: aiStatus.isAvailable ? "apple.intelligence" : "exclamationmark.triangle.fill",
                             tint: aiStatus.isAvailable ? .purple : .orange
                         )
 
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(aiStatus.badgeTitle)
-                                .font(.body.weight(.semibold))
+                        VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
+                            Text("Apple Intelligence")
+                                .font(.body)
                                 .foregroundStyle(.primary)
-                            Text(aiStatus.detailedExplanation)
-                                .font(.footnote)
-                                .foregroundStyle(aiStatus.isAvailable ? Color.secondary : Color.orange)
-                                .fixedSize(horizontal: false, vertical: true)
+                            if let subtitle = aiStatusSubtitle {
+                                Text(subtitle)
+                                    .font(.footnote)
+                                    .foregroundStyle(.orange)
+                            }
                         }
                         .nativeSeparatorAlignedToText()
+
+                        Spacer(minLength: 8)
+
+                        Text(aiStatusShortLabel)
+                            .font(.subheadline)
+                            .foregroundStyle(aiStatus.isAvailable ? Color.secondary : Color.orange)
                     }
                 }
+                .nativeAdaptiveRowBackground()
             } header: {
-                Text("On-Device AI Engine")
+                Text("AI Engine")
             } footer: {
-                Text("AI Email Scanner strictly requires on-device Apple Intelligence (FoundationModels). Cloud AI is never used for your emails.")
+                Text("Runs on-device only. Cloud AI is never used for emails.")
             }
 
-            // MARK: - 2. Connected Email Accounts
+            // MARK: - 2. Email Accounts
             Section {
                 if accountStore.accounts.isEmpty {
                     NavigationLink {
@@ -92,10 +120,10 @@ struct EmailScannerSettingsView: View {
                             NativeIconBadge(systemName: "plus", tint: .blue, useAppAccent: true)
 
                             VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                                Text("Add Email Account")
+                                Text("Add Account")
                                     .font(.body)
                                     .foregroundStyle(.primary)
-                                Text(accountStore.hasBuiltInOutlookOAuth ? "iCloud Mail, Gmail, Outlook, or Custom IMAP" : "iCloud Mail, Gmail (IMAP), or Custom IMAP")
+                                Text(accountStore.hasBuiltInOutlookOAuth ? "iCloud, Gmail, Outlook, or IMAP" : "iCloud, Gmail, or IMAP")
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
@@ -113,7 +141,7 @@ struct EmailScannerSettingsView: View {
                         HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                             NativeIconBadge(systemName: "plus", tint: .blue, useAppAccent: true)
 
-                            Text("Add Another Email Account")
+                            Text("Add Account")
                                 .font(.body)
                                 .foregroundStyle(.primary)
                                 .nativeSeparatorAlignedToText()
@@ -121,29 +149,41 @@ struct EmailScannerSettingsView: View {
                     }
                 }
             } header: {
-                Text("Email Accounts")
+                HStack {
+                    Text("Email Accounts")
+                    Spacer()
+                    if !accountStore.accounts.isEmpty {
+                        Text("\(accountStore.enabledAccounts.count) active")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .textCase(nil)
+                    }
+                }
             } footer: {
                 if !accountStore.accounts.isEmpty {
-                    Text("Toggle accounts on or off to choose which inboxes are scanned. Credentials stay encrypted in Apple Keychain.")
+                    Text("Enabled accounts are scanned read-only. Credentials stay in Keychain.")
+                } else {
+                    Text("Read-only access. Credentials stay in Apple Keychain.")
                 }
             }
             .nativeAdaptiveRowBackground()
 
-            // MARK: - 3. Quick Paste / Import .eml / Share Extension
+            // MARK: - 3. Quick Scan
             Section {
-                HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
+                HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                     NativeIconBadge(systemName: "square.and.arrow.up.fill", tint: .purple)
 
                     VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                        Text("Share from Apple Mail (No Login)")
+                        Text("Share from Mail or Files")
                             .font(.body)
                             .foregroundStyle(.primary)
-                        Text("Open any billing email, .eml file, or PDF invoice in Mail or Files and tap Share → Scan with Payables.")
+                        Text("Share emails, .eml, or PDFs → Scan with Payables")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                     .nativeSeparatorAlignedToText()
                 }
+                .nativeAdaptiveRowBackground()
 
                 Button {
                     triggerWithDisclosure {
@@ -154,10 +194,10 @@ struct EmailScannerSettingsView: View {
                         NativeIconBadge(systemName: "doc.on.clipboard.fill", tint: .teal)
 
                         VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                            Text("Paste Receipt Email Text")
+                            Text("Paste Text")
                                 .font(.body)
                                 .foregroundStyle(.primary)
-                            Text("Scan a single copied billing email without connecting an account")
+                            Text("Scan a copied billing email")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -167,6 +207,7 @@ struct EmailScannerSettingsView: View {
                 .buttonStyle(.plain)
                 .disabled(!aiStatus.isAvailable)
                 .opacity(aiStatus.isAvailable ? 1.0 : 0.55)
+                .nativeAdaptiveRowBackground()
 
                 Button {
                     triggerWithDisclosure {
@@ -177,10 +218,10 @@ struct EmailScannerSettingsView: View {
                         NativeIconBadge(systemName: "tray.and.arrow.down.fill", tint: .indigo)
 
                         VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                            Text("Import .eml Receipt Files")
+                            Text("Import Files")
                                 .font(.body)
                                 .foregroundStyle(.primary)
-                            Text("Select saved .eml or plain-text email files from Files or Mail")
+                            Text("Select .eml or plain-text files")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -190,11 +231,14 @@ struct EmailScannerSettingsView: View {
                 .buttonStyle(.plain)
                 .disabled(!aiStatus.isAvailable)
                 .opacity(aiStatus.isAvailable ? 1.0 : 0.55)
+                .nativeAdaptiveRowBackground()
             } header: {
-                Text("Quick Single-Email Scan")
+                Text("Quick Scan")
             } footer: {
                 if !aiStatus.isAvailable {
-                    Text("Enable Apple Intelligence on a supported device to scan pasted or imported emails.")
+                    Text("Requires Apple Intelligence to scan.")
+                } else {
+                    Text("Scan without connecting an account.")
                 }
             }
 
@@ -210,59 +254,73 @@ struct EmailScannerSettingsView: View {
                     ]
                 )
                 .padding(.vertical, 2)
+                .nativeAdaptiveRowBackground()
             } header: {
                 Text("Scan Range")
             } footer: {
-                Text("How far back to search connected inboxes for subscription receipts and renewal emails.")
+                Text("How far back to search connected inboxes.")
             }
 
-            // MARK: - 5. Start Scan CTA & Privacy Summary
+            // MARK: - 5. Primary Scan CTA
             Section {
                 Button {
                     triggerWithDisclosure {
                         activeScanTarget = .connectedAccounts
                     }
                 } label: {
-                    HStack {
+                    HStack(spacing: 8) {
                         Image(systemName: "apple.intelligence")
-                        Text("Scan Emails for Subscriptions")
-                            .fontWeight(.semibold)
+                            .font(.subheadline.weight(.semibold))
+                        Text("Scan Emails")
+                            .font(.body.weight(.semibold))
                     }
+                    .foregroundStyle(canStartAccountScan ? appearance.effectiveAccentColor.contrastingForegroundColor : Color.secondary)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 12)
+                    .background(
+                        canStartAccountScan
+                            ? appearance.effectiveAccentColor
+                            : Color.secondary.opacity(0.22),
+                        in: Capsule()
+                    )
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
                 .disabled(!canStartAccountScan)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             } footer: {
                 if !aiStatus.isAvailable {
-                    Text(aiStatus.detailedExplanation)
+                    Text("Apple Intelligence is required to scan.")
                 } else if accountStore.enabledAccounts.isEmpty {
-                    Text("Connect and enable at least one email account above, or use Quick Single-Email Scan.")
+                    Text("Enable an account above, or use Quick Scan.")
                 } else {
-                    Text("Matching billing emails are filtered and PII-redacted locally before on-device Apple Intelligence runs. You review every item before anything is added.")
+                    Text("Review every detected item before anything is saved.")
                 }
             }
 
+            // MARK: - 6. Privacy
             Section {
-                HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
+                HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                     NativeIconBadge(systemName: "lock.shield.fill", tint: .green)
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Private & 100% On-Device")
-                            .font(.body.weight(.semibold))
-                        Text("Credentials are stored only in Apple Keychain. Emails are read strictly in read-only mode, redacted locally (card numbers, IBANs, OTPs), and analyzed exclusively by Apple Intelligence on this device.")
+                    VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
+                        Text("On-Device & Read-Only")
+                            .font(.body)
+                        Text("Card numbers, IBANs, and OTPs are redacted locally before scanning.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                     .nativeSeparatorAlignedToText()
                 }
+                .nativeAdaptiveRowBackground()
             } header: {
-                Text("Privacy Guarantee")
+                Text("Privacy")
             }
         }
         .nativeGroupedFormStyle()
+        .animation(.easeInOut(duration: 0.22), value: accountStore.accounts.count)
+        .animation(.easeInOut(duration: 0.22), value: accountStatusByID.keys.sorted())
+        .animation(.easeInOut(duration: 0.22), value: aiStatus)
         .navigationTitle("AI Email Scanner")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -320,7 +378,7 @@ struct EmailScannerSettingsView: View {
             }
         } message: {
             if let account = accountPendingDelete {
-                Text("Remove \(account.displayLabel) and delete its saved credentials from Apple Keychain? Already imported payables will not be deleted.")
+                Text("Deletes saved Keychain credentials for \(account.displayLabel). Imported payables are kept.")
             }
         }
         .alert("Could Not Import Email", isPresented: Binding(
@@ -383,6 +441,7 @@ struct EmailScannerSettingsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(statusColor)
                 .clipShape(Capsule())
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             Divider()
@@ -476,7 +535,7 @@ struct EmailScannerSettingsView: View {
 
         switch result {
         case .success(let count):
-            accountStatusByID[account.id] = (true, "Connected (\(count) message\(count == 1 ? "" : "s") in Inbox)")
+            accountStatusByID[account.id] = (true, "Connected · \(count) \(count == 1 ? "message" : "messages")")
         case .authenticationFailed(let msg), .connectionError(let msg):
             accountStatusByID[account.id] = (false, msg)
         }
@@ -530,14 +589,15 @@ private struct PasteReceiptEmailSheet: View {
                     TextEditor(text: $rawEmailText)
                         .frame(minHeight: 220)
                         .font(.body)
+                        .nativeAdaptiveRowBackground()
                 } header: {
-                    Text("Receipt or Subscription Email")
+                    Text("Receipt Text")
                 } footer: {
-                    Text("Paste the text of any billing receipt, invoice, or renewal email. Sensitive card numbers, IBANs, and OTPs are automatically redacted before Apple Intelligence scans it on-device.")
+                    Text("Card numbers, IBANs, and OTPs are redacted locally before scanning.")
                 }
             }
             .nativeGroupedFormStyle()
-            .navigationTitle("Paste Email Text")
+            .navigationTitle("Paste Email")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
