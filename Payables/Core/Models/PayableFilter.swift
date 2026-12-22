@@ -92,11 +92,6 @@ enum PayableFilter: Hashable, Identifiable {
 }
 
 extension Payable {
-    /// Active payables are neither paused nor finished.
-    var isActive: Bool {
-        !isPaused && !isFinished
-    }
-
     /// True if `nextDueDate` falls between today (inclusive) and today + 6 days (inclusive), matching Android.
     func isDueThisWeek(relativeTo referenceDate: Date = Date(), calendar: Calendar = .current) -> Bool {
         let startOfToday = calendar.startOfDay(for: referenceDate)

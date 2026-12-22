@@ -107,7 +107,11 @@ final class Payable {
         self.websiteURLString = websiteURLString
         self.iconName = iconName
         self.customIconFileName = customIconFileName
+        #if !os(watchOS)
         self.customIconData = customIconData ?? CustomIconsStore.shared.loadPNGData(fileName: customIconFileName)
+        #else
+        self.customIconData = customIconData
+        #endif
         self.brandColorsCSV = brandColorsCSV
         self.hexColor = hexColor
         self.priceHistoryData = priceHistoryData
@@ -585,6 +589,7 @@ final class Payable {
         billingCycle.monthlyEquivalent(for: activeAmount)
     }
 
+    #if !os(watchOS)
     /// Converts monthly equivalent into user's primary/target currency.
     func convertedMonthlyEquivalent(
         targetCurrency: String,
@@ -659,6 +664,12 @@ final class Payable {
             return nil
         }
         return "≈ \(converted.formatted(.currency(code: targetCurrency)))"
+    }
+    #endif
+
+    /// Active payables are neither paused nor finished.
+    var isActive: Bool {
+        !isPaused && !isFinished
     }
 
     var daysUntilDue: Int {
