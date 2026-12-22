@@ -14,7 +14,7 @@ import UniformTypeIdentifiers
 struct BackupRestoreSettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appAppearance) private var appearance
 
     @Query private var allPayables: [Payable]
     @Query private var allCategories: [Category]
@@ -80,19 +80,18 @@ struct BackupRestoreSettingsView: View {
     }
 
     private var exportFooterText: String {
-        let base = "PDF statements and Excel workbooks include full details, currency conversions in \(defaultCurrency.uppercased()), and category summaries. JSON backups save payables, categories, payment methods, price history, and payment statuses."
+        let currency = defaultCurrency.uppercased()
         if let lastExportDateText {
-            return "Last exported \(lastExportDateText). \(base)"
+            return "Last exported \(lastExportDateText) · Totals in \(currency)."
         }
-        return base
+        return "PDF and Excel totals convert to \(currency)."
     }
 
     private var restoreFooterText: String {
-        let base = "Merges records safely without duplicating existing categories or payment methods. Supports iOS backups, Android backups (with brand logos), and single-payable JSON exports."
         if let lastRestoreDateText {
-            return "Last restored \(lastRestoreDateText). \(base)"
+            return "Last restored \(lastRestoreDateText) · Merges without duplicating categories or methods."
         }
-        return base
+        return "Merges safely without duplicating categories or payment methods."
     }
 
     var body: some View {
@@ -102,6 +101,7 @@ struct BackupRestoreSettingsView: View {
             restoreSection
         }
         .nativeGroupedFormStyle()
+        .animation(.easeInOut(duration: 0.22), value: syncCoordinator.status)
         .navigationTitle("Backup & Restore")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -165,52 +165,64 @@ struct BackupRestoreSettingsView: View {
         }
     }
 
+    private var iCloudStatusSubtitle: String? {
+        switch syncCoordinator.status {
+        case .checking, .synced:
+            return nil
+        case .noAccount:
+            return "Sign in to iCloud in Settings"
+        case .restricted:
+            return "Restricted on this device"
+        case .temporarilyUnavailable:
+            return "Will sync when back online"
+        case .localOnly(let reason):
+            return reason
+        }
+    }
+
     private var iCloudFooterText: String {
-        var base: String
         if syncCoordinator.isCloudKitContainerActive {
-            base = "When signed into iCloud on another Apple device, SwiftData automatically syncs payables, categories, payment methods, and custom brand logos."
-        } else {
-            base = "iCloud Sync requires a signed build with iCloud enabled. You can still back up and transfer your library anytime using JSON files below."
+            if let lastRemote = syncCoordinator.lastRemoteChangeDate {
+                let formatted = lastRemote.formatted(date: .abbreviated, time: .shortened)
+                return "Last synced \(formatted) · Payables, categories, methods, and logos."
+            }
+            return "Syncs payables, categories, methods, and brand logos via iCloud."
         }
-        if let lastRemote = syncCoordinator.lastRemoteChangeDate {
-            let formatted = lastRemote.formatted(date: .abbreviated, time: .shortened)
-            return "Last synced \(formatted). \(base)"
-        }
-        return base
+        return "Stored on this device only. Use JSON below to back up or transfer."
     }
 
     private var iCloudSyncSection: some View {
         Section {
-            HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
+            HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                 NativeIconBadge(
                     systemName: syncCoordinator.status.symbolName,
                     tint: iCloudBadgeTint
                 )
 
                 VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("iCloud Sync")
-                            .font(.body)
-                            .foregroundStyle(.primary)
+                    Text("Status")
+                        .font(.body)
+                        .foregroundStyle(.primary)
 
-                        Spacer(minLength: 4)
-
-                        if syncCoordinator.isRefreshingStatus || syncCoordinator.status == .checking {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Text(syncCoordinator.status.shortLabel)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(iCloudStatusTextColor)
-                        }
+                    if let subtitle = iCloudStatusSubtitle {
+                        Text(subtitle)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-
-                    Text(syncCoordinator.status.detailMessage)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .nativeSeparatorAlignedToText()
+
+                Spacer(minLength: 8)
+
+                if syncCoordinator.isRefreshingStatus || syncCoordinator.status == .checking {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Text(syncCoordinator.status.shortLabel)
+                        .font(.subheadline)
+                        .foregroundStyle(iCloudStatusTextColor)
+                }
             }
             .padding(.vertical, 2)
 
@@ -237,23 +249,24 @@ struct BackupRestoreSettingsView: View {
             .padding(.vertical, 4)
 
             VStack(spacing: 8) {
-                LabeledContent("Payables") {
-                    Text("\(allPayables.count)")
-                        .appAmountFont(.body, weight: .semibold)
-                        .contentTransition(.numericText())
-                }
-                LabeledContent("Categories") {
-                    Text("\(allCategories.count)")
-                        .appAmountFont(.body, weight: .semibold)
-                        .contentTransition(.numericText())
-                }
-                LabeledContent("Payment Methods") {
-                    Text("\(allPaymentMethods.count)")
-                        .appAmountFont(.body, weight: .semibold)
-                        .contentTransition(.numericText())
-                }
+                libraryMetricRow(label: "Payables", count: allPayables.count)
+                libraryMetricRow(label: "Categories", count: allCategories.count)
+                libraryMetricRow(label: "Payment Methods", count: allPaymentMethods.count)
             }
             .padding(.vertical, 2)
+        }
+    }
+
+    private func libraryMetricRow(label: String, count: Int) -> some View {
+        HStack {
+            Text(label)
+                .font(.body)
+                .foregroundStyle(.primary)
+            Spacer(minLength: 8)
+            Text("\(count)")
+                .appAmountFont(.body, weight: .semibold)
+                .foregroundStyle(.secondary)
+                .contentTransition(.numericText())
         }
     }
 
@@ -292,10 +305,10 @@ struct BackupRestoreSettingsView: View {
             actionRowButton(
                 icon: PayableExportFormat.pdf.systemImage,
                 tint: PayableExportFormat.pdf.badgeTint,
-                title: PayableExportFormat.pdf.settingsTitle,
+                title: "PDF Statement",
                 subtitle: allPayables.isEmpty
-                    ? "Add payables to export a .pdf statement"
-                    : PayableExportFormat.pdf.allPayablesSubtitle,
+                    ? "No payables to export"
+                    : "Formatted financial statement",
                 badgeExtension: "pdf",
                 isLoading: activeOperation == .exporting(.pdf),
                 isDisabled: isBusy || allPayables.isEmpty
@@ -306,10 +319,10 @@ struct BackupRestoreSettingsView: View {
             actionRowButton(
                 icon: PayableExportFormat.excel.systemImage,
                 tint: PayableExportFormat.excel.badgeTint,
-                title: PayableExportFormat.excel.settingsTitle,
+                title: "Excel Workbook",
                 subtitle: allPayables.isEmpty
-                    ? "Add payables to export an .xlsx workbook"
-                    : PayableExportFormat.excel.allPayablesSubtitle,
+                    ? "No payables to export"
+                    : "Payables & category summary",
                 badgeExtension: "xlsx",
                 isLoading: activeOperation == .exporting(.excel),
                 isDisabled: isBusy || allPayables.isEmpty
@@ -321,10 +334,10 @@ struct BackupRestoreSettingsView: View {
                 icon: PayableExportFormat.json.systemImage,
                 tint: PayableExportFormat.json.badgeTint,
                 useAppAccent: true,
-                title: PayableExportFormat.json.settingsTitle,
+                title: "JSON Backup",
                 subtitle: hasAnyData
-                    ? PayableExportFormat.json.allPayablesSubtitle
-                    : "Add data to create a backup",
+                    ? "Full restorable backup"
+                    : "No data to back up",
                 badgeExtension: "json",
                 isLoading: activeOperation == .exporting(.json),
                 isDisabled: isBusy || !hasAnyData
@@ -332,7 +345,7 @@ struct BackupRestoreSettingsView: View {
                 runAllPayablesExport(format: .json)
             }
         } header: {
-            Text("Backup & Export")
+            Text("Export")
         } footer: {
             Text(exportFooterText)
         }
@@ -346,8 +359,9 @@ struct BackupRestoreSettingsView: View {
             actionRowButton(
                 icon: "square.and.arrow.down",
                 tint: .indigo,
-                title: "Restore from JSON Backup…",
-                subtitle: "Import an iOS, Android, or single-payable .json file",
+                title: "Import JSON Backup",
+                subtitle: "iOS, Android, or single-payable files",
+                badgeExtension: "json",
                 isLoading: activeOperation == .restoringJSON,
                 isDisabled: isBusy
             ) {
@@ -368,13 +382,15 @@ struct BackupRestoreSettingsView: View {
         tint: Color,
         useAppAccent: Bool = false,
         title: String,
-        subtitle: String,
+        subtitle: String? = nil,
         badgeExtension: String? = nil,
         isLoading: Bool = false,
         isDisabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let resolvedTint = useAppAccent ? appearance.effectiveAccentColor : tint
+
+        return Button(action: action) {
             HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                 NativeIconBadge(
                     systemName: icon,
@@ -386,10 +402,13 @@ struct BackupRestoreSettingsView: View {
                     Text(title)
                         .font(.body)
                         .foregroundStyle(.primary)
-                    Text(subtitle)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .nativeSeparatorAlignedToText()
 
@@ -403,10 +422,10 @@ struct BackupRestoreSettingsView: View {
                 } else if let badgeExtension {
                     Text(".\(badgeExtension)")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(tint.contrastingForegroundColor)
+                        .foregroundStyle(resolvedTint.contrastingForegroundColor)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(tint, in: Capsule())
+                        .background(resolvedTint, in: Capsule())
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -416,7 +435,7 @@ struct BackupRestoreSettingsView: View {
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.5 : 1.0)
         .accessibilityElement(children: .combine)
-        .accessibilityHint(subtitle)
+        .accessibilityHint(subtitle ?? "")
     }
 
     // MARK: - Isolated File Importer / Exporter Presenters
