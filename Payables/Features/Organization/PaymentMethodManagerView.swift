@@ -15,20 +15,6 @@ struct PaymentMethodManagerView: View {
     @State private var showingAddMethod = false
     @State private var methodToEdit: PaymentMethod? = nil
     @State private var methodPendingDelete: PaymentMethod? = nil
-    @State private var newMethodName = ""
-    @State private var lastFourDigits = ""
-    @State private var selectedIcon = "creditcard.fill"
-    @State private var selectedColorHex = "#007AFF"
-
-    private let availableIcons = [
-        "creditcard.fill", "apple.logo", "building.columns.fill",
-        "banknote.fill", "dollarsign.circle.fill", "wallet.pass.fill"
-    ]
-
-    private let availableColors = [
-        "#007AFF", "#34C759", "#FF9500", "#FF2D55", "#5856D6",
-        "#1C1C1E", "#5AC8FA", "#AF52DE"
-    ]
 
     var body: some View {
         Group {
@@ -39,7 +25,7 @@ struct PaymentMethodManagerView: View {
                 Section("Payment Methods (\(paymentMethods.count))") {
                     ForEach(paymentMethods) { method in
                         Button {
-                            prepareEdit(method)
+                            methodToEdit = method
                         } label: {
                             HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                                 NativeIconBadge(systemName: method.iconName, tint: method.color)
@@ -79,7 +65,6 @@ struct PaymentMethodManagerView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    prepareNewMethod()
                     showingAddMethod = true
                 } label: {
                     Label("Add Method", systemImage: "plus")
@@ -88,11 +73,11 @@ struct PaymentMethodManagerView: View {
             }
         }
         .sheet(isPresented: $showingAddMethod) {
-            methodEditorSheet(editingMethod: nil)
+            PaymentMethodEditorSheet(editingMethod: nil)
                 .macOSSheetFrame(minWidth: 440, idealWidth: 460, minHeight: 430, idealHeight: 470)
         }
         .sheet(item: $methodToEdit) { method in
-            methodEditorSheet(editingMethod: method)
+            PaymentMethodEditorSheet(editingMethod: method)
                 .macOSSheetFrame(minWidth: 440, idealWidth: 460, minHeight: 430, idealHeight: 470)
         }
         .alert(
@@ -130,7 +115,6 @@ struct PaymentMethodManagerView: View {
                     count: paymentMethods.count,
                     trailingActionTitle: "Add Method",
                     trailingAction: {
-                        prepareNewMethod()
                         showingAddMethod = true
                     }
                 )
@@ -182,7 +166,7 @@ struct PaymentMethodManagerView: View {
 
                                 HStack(spacing: 4) {
                                     Button {
-                                        prepareEdit(method)
+                                        methodToEdit = method
                                     } label: {
                                         Image(systemName: "pencil")
                                             .font(.caption.weight(.semibold))
@@ -208,7 +192,7 @@ struct PaymentMethodManagerView: View {
                             .desktopHoverCard(cornerRadius: NativeMetrics.cardCornerRadius)
                             .contextMenu {
                                 Button {
-                                    prepareEdit(method)
+                                    methodToEdit = method
                                 } label: {
                                     Label("Edit", systemImage: "pencil")
                                 }
@@ -231,103 +215,178 @@ struct PaymentMethodManagerView: View {
     }
     #endif
 
-    private func methodEditorSheet(editingMethod: PaymentMethod?) -> some View {
+    private func deleteMethods(at offsets: IndexSet) {
+        for index in offsets {
+            modelContext.delete(paymentMethods[index])
+        }
+        try? modelContext.save()
+    }
+}
+
+private struct PaymentMethodEditorSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+
+    let editingMethod: PaymentMethod?
+
+    @State private var methodName: String
+    @State private var lastFourDigits: String
+    @State private var selectedIcon: String
+    @State private var selectedColorHex: String
+    @State private var customColor: Color
+
+    private let availableIcons = PaymentMethodIconCatalog.allIcons
+
+    private let availableColors = [
+        "#007AFF", "#5856D6", "#AF52DE", "#FF2D55", "#FF3B30", "#FF9500",
+        "#FFCC00", "#34C759", "#00C7BE", "#30B0C7", "#5AC8FA", "#1C1C1E"
+    ]
+
+    init(editingMethod: PaymentMethod?) {
+        self.editingMethod = editingMethod
+        let initialHex = editingMethod?.hexColor ?? "#007AFF"
+        _methodName = State(initialValue: editingMethod?.name ?? "")
+        _lastFourDigits = State(initialValue: editingMethod?.lastFourDigits ?? "")
+        _selectedIcon = State(initialValue: editingMethod?.iconName ?? "creditcard.fill")
+        _selectedColorHex = State(initialValue: initialHex)
+        _customColor = State(initialValue: Color(hex: initialHex))
+    }
+
+    private var isCustomColorSelected: Bool {
+        !availableColors.contains { $0.caseInsensitiveCompare(selectedColorHex) == .orderedSame }
+    }
+
+    var body: some View {
         NavigationStack {
             Form {
                 Section("Method Details") {
-                    TextField("Method Name (e.g. Chase Sapphire, Apple Pay)", text: $newMethodName)
+                    TextField("Method Name (e.g. Chase Sapphire, Apple Pay)", text: $methodName)
                     TextField("Last 4 digits (optional)", text: $lastFourDigits)
                         #if os(iOS)
                         .keyboardType(.numberPad)
                         #endif
+                        .onChange(of: lastFourDigits) { _, newValue in
+                            let filtered = String(newValue.filter { $0.isASCII && $0.isNumber }.prefix(4))
+                            if filtered != newValue {
+                                lastFourDigits = filtered
+                            }
+                        }
                 }
 
                 Section("Icon") {
                     #if os(macOS)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 42), spacing: 10)], spacing: 10) {
-                        ForEach(availableIcons, id: \.self) { icon in
+                        ForEach(availableIcons) { option in
+                            let isSelected = selectedIcon == option.id
                             Button {
-                                selectedIcon = icon
+                                selectedIcon = option.id
                             } label: {
-                                Image(systemName: icon)
-                                    .font(.title3)
+                                NativeSymbolImage(name: option.id, size: 18, weight: .semibold)
                                     .frame(width: 40, height: 40)
-                                    .background(selectedIcon == icon ? Color(hex: selectedColorHex) : Color.secondary.opacity(0.12))
-                                    .foregroundStyle(selectedIcon == icon ? .white : .primary)
+                                    .background(isSelected ? Color(hex: selectedColorHex) : Color.secondary.opacity(0.12))
+                                    .foregroundStyle(isSelected ? Color(hex: selectedColorHex).contrastingForegroundColor : .primary)
                                     .clipShape(Circle())
                             }
                             .buttonStyle(.plain)
+                            .help(option.label)
+                            .accessibilityLabel(option.label)
                         }
                     }
                     .padding(.vertical, 4)
                     #else
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            ForEach(availableIcons, id: \.self) { icon in
-                                Button {
-                                    selectedIcon = icon
-                                } label: {
-                                    Image(systemName: icon)
-                                        .font(.title3)
-                                        .frame(width: 44, height: 44)
-                                        .background(selectedIcon == icon ? Color(hex: selectedColorHex) : Color.secondary.opacity(0.12))
-                                        .foregroundStyle(selectedIcon == icon ? .white : .primary)
-                                        .clipShape(Circle())
-                                }
-                                .buttonStyle(.plain)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 46), spacing: 12)], spacing: 12) {
+                        ForEach(availableIcons) { option in
+                            let isSelected = selectedIcon == option.id
+                            Button {
+                                selectedIcon = option.id
+                            } label: {
+                                NativeSymbolImage(name: option.id, size: 19, weight: .semibold)
+                                    .frame(width: 44, height: 44)
+                                    .background(isSelected ? Color(hex: selectedColorHex) : Color.secondary.opacity(0.12))
+                                    .foregroundStyle(isSelected ? Color(hex: selectedColorHex).contrastingForegroundColor : .primary)
+                                    .clipShape(Circle())
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(option.label)
                         }
-                        .padding(.vertical, 4)
                     }
+                    .padding(.vertical, 4)
                     #endif
                 }
 
                 Section("Color") {
-                    #if os(macOS)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 10)], spacing: 10) {
+                    let colorColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 6)
+
+                    LazyVGrid(columns: colorColumns, spacing: 12) {
                         ForEach(availableColors, id: \.self) { hex in
+                            let swatchColor = Color(hex: hex)
+                            let isSelected = selectedColorHex.caseInsensitiveCompare(hex) == .orderedSame
                             Button {
-                                selectedColorHex = hex
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    selectedColorHex = hex
+                                    customColor = swatchColor
+                                }
                             } label: {
-                                Circle()
-                                    .fill(Color(hex: hex))
-                                    .frame(width: 32, height: 32)
-                                    .overlay {
-                                        if selectedColorHex == hex {
-                                            Image(systemName: "checkmark")
-                                                .font(.caption.bold())
-                                                .foregroundStyle(.white)
-                                        }
+                                ZStack {
+                                    Circle()
+                                        .fill(swatchColor.gradient)
+                                        .frame(width: 32, height: 32)
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.75)
+                                        )
+
+                                    if isSelected {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundStyle(swatchColor.contrastingForegroundColor)
+
+                                        Circle()
+                                            .strokeBorder(swatchColor, lineWidth: 2.2)
+                                            .frame(width: 38, height: 38)
                                     }
+                                }
+                                .frame(width: 38, height: 38)
+                                .contentShape(Circle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Preset color \(hex)")
                         }
                     }
-                    .padding(.vertical, 4)
-                    #else
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            ForEach(availableColors, id: \.self) { hex in
-                                Button {
-                                    selectedColorHex = hex
-                                } label: {
-                                    Circle()
-                                        .fill(Color(hex: hex))
-                                        .frame(width: 36, height: 36)
-                                        .overlay {
-                                            if selectedColorHex == hex {
-                                                Image(systemName: "checkmark")
-                                                    .font(.caption.bold())
-                                                    .foregroundStyle(.white)
-                                            }
-                                        }
-                                }
-                                .buttonStyle(.plain)
+                    .padding(.vertical, 6)
+
+                    ColorPicker(selection: $customColor, supportsOpacity: false) {
+                        HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                            ZStack {
+                                let activeColor = Color(hex: selectedColorHex)
+                                Circle()
+                                    .fill(activeColor.gradient)
+                                    .frame(width: 28, height: 28)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.75)
+                                    )
+
+                                Image(systemName: "eyedropper.halffull")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(activeColor.contrastingForegroundColor)
+                            }
+
+                            Text("Custom")
+                                .font(.body)
+
+                            Spacer(minLength: 8)
+
+                            if isCustomColorSelected {
+                                Text(selectedColorHex.uppercased())
+                                    .font(.footnote.monospaced())
+                                    .foregroundStyle(.secondary)
                             }
                         }
-                        .padding(.vertical, 4)
                     }
-                    #endif
+                    .onChange(of: customColor) { _, newColor in
+                        selectedColorHex = newColor.toHex()
+                    }
                 }
             }
             .nativeGroupedFormStyle()
@@ -338,22 +397,20 @@ struct PaymentMethodManagerView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
-                        showingAddMethod = false
-                        methodToEdit = nil
+                        dismiss()
                     }
                     .keyboardShortcut(.cancelAction)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(editingMethod == nil ? "Add" : "Save") {
-                        let cleanDigits = lastFourDigits.trimmingCharacters(in: .whitespaces)
-                        let trimmedName = newMethodName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let cleanDigits = String(lastFourDigits.filter { $0.isASCII && $0.isNumber }.prefix(4))
+                        let trimmedName = methodName.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmedName.isEmpty else { return }
                         if let editingMethod {
                             editingMethod.name = trimmedName
                             editingMethod.lastFourDigits = cleanDigits.isEmpty ? nil : cleanDigits
                             editingMethod.iconName = selectedIcon
                             editingMethod.hexColor = selectedColorHex
-                            methodToEdit = nil
                         } else {
                             let method = PaymentMethod(
                                 name: trimmedName,
@@ -362,41 +419,14 @@ struct PaymentMethodManagerView: View {
                                 hexColor: selectedColorHex
                             )
                             modelContext.insert(method)
-                            showingAddMethod = false
                         }
                         try? modelContext.save()
-                        newMethodName = ""
-                        lastFourDigits = ""
+                        dismiss()
                     }
-                    .disabled(newMethodName.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(methodName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .keyboardShortcut(.defaultAction)
                 }
             }
         }
-        #if os(iOS)
-        .presentationDetents([.medium])
-        #endif
-    }
-
-    private func prepareNewMethod() {
-        newMethodName = ""
-        lastFourDigits = ""
-        selectedIcon = "creditcard.fill"
-        selectedColorHex = "#007AFF"
-    }
-
-    private func prepareEdit(_ method: PaymentMethod) {
-        newMethodName = method.name
-        lastFourDigits = method.lastFourDigits ?? ""
-        selectedIcon = method.iconName
-        selectedColorHex = method.hexColor
-        methodToEdit = method
-    }
-
-    private func deleteMethods(at offsets: IndexSet) {
-        for index in offsets {
-            modelContext.delete(paymentMethods[index])
-        }
-        try? modelContext.save()
     }
 }

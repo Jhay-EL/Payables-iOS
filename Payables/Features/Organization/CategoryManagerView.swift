@@ -15,20 +15,6 @@ struct CategoryManagerView: View {
     @State private var showingAddCategory = false
     @State private var categoryToEdit: Category? = nil
     @State private var categoryPendingDelete: Category? = nil
-    @State private var newCategoryName = ""
-    @State private var selectedIcon = "folder.fill"
-    @State private var selectedColorHex = "#007AFF"
-
-    private let availableIcons = [
-        "folder.fill", "sparkles", "film.fill", "bolt.fill", "house.fill",
-        "cloud.fill", "heart.fill", "car.fill", "fork.knife", "graduationcap.fill",
-        "bag.fill", "gamecontroller.fill", "airplane", "gift.fill", "briefcase.fill"
-    ]
-
-    private let availableColors = [
-        "#007AFF", "#34C759", "#FF9500", "#FF2D55", "#5856D6",
-        "#AF52DE", "#5AC8FA", "#FFCC00", "#E50914", "#1DB954"
-    ]
 
     var body: some View {
         Group {
@@ -39,7 +25,7 @@ struct CategoryManagerView: View {
                 Section("Categories (\(categories.count))") {
                     ForEach(categories) { category in
                         Button {
-                            prepareEdit(category)
+                            categoryToEdit = category
                         } label: {
                             HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                                 NativeIconBadge(systemName: category.iconName, tint: category.color)
@@ -71,7 +57,6 @@ struct CategoryManagerView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    prepareNewCategory()
                     showingAddCategory = true
                 } label: {
                     Label("Add Category", systemImage: "plus")
@@ -80,12 +65,12 @@ struct CategoryManagerView: View {
             }
         }
         .sheet(isPresented: $showingAddCategory) {
-            categoryEditorSheet(editingCategory: nil)
-                .macOSSheetFrame(minWidth: 440, idealWidth: 460, minHeight: 420, idealHeight: 460)
+            CategoryEditorSheet(editingCategory: nil)
+                .macOSSheetFrame(minWidth: 440, idealWidth: 460, minHeight: 430, idealHeight: 470)
         }
         .sheet(item: $categoryToEdit) { category in
-            categoryEditorSheet(editingCategory: category)
-                .macOSSheetFrame(minWidth: 440, idealWidth: 460, minHeight: 420, idealHeight: 460)
+            CategoryEditorSheet(editingCategory: category)
+                .macOSSheetFrame(minWidth: 440, idealWidth: 460, minHeight: 430, idealHeight: 470)
         }
         .alert(
             "Delete Category",
@@ -122,7 +107,6 @@ struct CategoryManagerView: View {
                     count: categories.count,
                     trailingActionTitle: "Add Category",
                     trailingAction: {
-                        prepareNewCategory()
                         showingAddCategory = true
                     }
                 )
@@ -167,7 +151,7 @@ struct CategoryManagerView: View {
 
                                 HStack(spacing: 4) {
                                     Button {
-                                        prepareEdit(category)
+                                        categoryToEdit = category
                                     } label: {
                                         Image(systemName: "pencil")
                                             .font(.caption.weight(.semibold))
@@ -193,7 +177,7 @@ struct CategoryManagerView: View {
                             .desktopHoverCard(cornerRadius: NativeMetrics.cardCornerRadius)
                             .contextMenu {
                                 Button {
-                                    prepareEdit(category)
+                                    categoryToEdit = category
                                 } label: {
                                     Label("Edit", systemImage: "pencil")
                                 }
@@ -216,99 +200,187 @@ struct CategoryManagerView: View {
     }
     #endif
 
-    private func categoryEditorSheet(editingCategory: Category?) -> some View {
+    private func deleteCategories(at offsets: IndexSet) {
+        for index in offsets {
+            modelContext.delete(categories[index])
+        }
+        try? modelContext.save()
+    }
+}
+
+private struct CategoryIconOption: Identifiable, Hashable {
+    let id: String
+    let label: String
+}
+
+struct CategoryEditorSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+
+    let editingCategory: Category?
+
+    @State private var categoryName: String
+    @State private var selectedIcon: String
+    @State private var selectedColorHex: String
+    @State private var customColor: Color
+
+    private let availableIcons: [CategoryIconOption] = [
+        CategoryIconOption(id: "folder.fill", label: "General"),
+        CategoryIconOption(id: "sparkles", label: "Subscriptions"),
+        CategoryIconOption(id: "film.fill", label: "Entertainment"),
+        CategoryIconOption(id: "bolt.fill", label: "Utilities"),
+        CategoryIconOption(id: "house.fill", label: "Housing"),
+        CategoryIconOption(id: "cloud.fill", label: "Cloud"),
+        CategoryIconOption(id: "heart.fill", label: "Health"),
+        CategoryIconOption(id: "car.fill", label: "Transport"),
+        CategoryIconOption(id: "fork.knife", label: "Dining"),
+        CategoryIconOption(id: "graduationcap.fill", label: "Education"),
+        CategoryIconOption(id: "bag.fill", label: "Shopping"),
+        CategoryIconOption(id: "gamecontroller.fill", label: "Gaming"),
+        CategoryIconOption(id: "airplane", label: "Travel"),
+        CategoryIconOption(id: "gift.fill", label: "Gifts"),
+        CategoryIconOption(id: "briefcase.fill", label: "Work")
+    ]
+
+    private let availableColors = [
+        "#007AFF", "#5856D6", "#AF52DE", "#FF2D55", "#FF3B30", "#FF9500",
+        "#FFCC00", "#34C759", "#00C7BE", "#30B0C7", "#5AC8FA", "#1C1C1E"
+    ]
+
+    init(editingCategory: Category?) {
+        self.editingCategory = editingCategory
+        let initialHex = editingCategory?.hexColor ?? "#007AFF"
+        _categoryName = State(initialValue: editingCategory?.name ?? "")
+        _selectedIcon = State(initialValue: editingCategory?.iconName ?? "folder.fill")
+        _selectedColorHex = State(initialValue: initialHex)
+        _customColor = State(initialValue: Color(hex: initialHex))
+    }
+
+    private var isCustomColorSelected: Bool {
+        !availableColors.contains { $0.caseInsensitiveCompare(selectedColorHex) == .orderedSame }
+    }
+
+    var body: some View {
         NavigationStack {
             Form {
                 Section("Category Name") {
-                    TextField("e.g. Subscriptions, Utilities", text: $newCategoryName)
+                    TextField("e.g. Subscriptions, Utilities", text: $categoryName)
                 }
 
                 Section("Icon") {
                     #if os(macOS)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 42), spacing: 10)], spacing: 10) {
-                        ForEach(availableIcons, id: \.self) { icon in
+                        ForEach(availableIcons) { option in
+                            let isSelected = selectedIcon == option.id
                             Button {
-                                selectedIcon = icon
+                                selectedIcon = option.id
                             } label: {
-                                Image(systemName: icon)
-                                    .font(.title3)
+                                NativeSymbolImage(name: option.id, size: 18, weight: .semibold)
                                     .frame(width: 40, height: 40)
-                                    .background(selectedIcon == icon ? Color(hex: selectedColorHex) : Color.secondary.opacity(0.12))
-                                    .foregroundStyle(selectedIcon == icon ? .white : .primary)
+                                    .background(isSelected ? Color(hex: selectedColorHex) : Color.secondary.opacity(0.12))
+                                    .foregroundStyle(isSelected ? Color(hex: selectedColorHex).contrastingForegroundColor : .primary)
                                     .clipShape(Circle())
                             }
                             .buttonStyle(.plain)
+                            .help(option.label)
+                            .accessibilityLabel(option.label)
                         }
                     }
                     .padding(.vertical, 4)
                     #else
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            ForEach(availableIcons, id: \.self) { icon in
-                                Button {
-                                    selectedIcon = icon
-                                } label: {
-                                    Image(systemName: icon)
-                                        .font(.title3)
-                                        .frame(width: 44, height: 44)
-                                        .background(selectedIcon == icon ? Color(hex: selectedColorHex) : Color.secondary.opacity(0.12))
-                                        .foregroundStyle(selectedIcon == icon ? .white : .primary)
-                                        .clipShape(Circle())
-                                }
-                                .buttonStyle(.plain)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 46), spacing: 12)], spacing: 12) {
+                        ForEach(availableIcons) { option in
+                            let isSelected = selectedIcon == option.id
+                            Button {
+                                selectedIcon = option.id
+                            } label: {
+                                NativeSymbolImage(name: option.id, size: 19, weight: .semibold)
+                                    .frame(width: 44, height: 44)
+                                    .background(isSelected ? Color(hex: selectedColorHex) : Color.secondary.opacity(0.12))
+                                    .foregroundStyle(isSelected ? Color(hex: selectedColorHex).contrastingForegroundColor : .primary)
+                                    .clipShape(Circle())
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(option.label)
                         }
-                        .padding(.vertical, 4)
                     }
+                    .padding(.vertical, 4)
                     #endif
                 }
 
                 Section("Color") {
-                    #if os(macOS)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 10)], spacing: 10) {
+                    let colorColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 6)
+
+                    LazyVGrid(columns: colorColumns, spacing: 12) {
                         ForEach(availableColors, id: \.self) { hex in
+                            let swatchColor = Color(hex: hex)
+                            let isSelected = selectedColorHex.caseInsensitiveCompare(hex) == .orderedSame
                             Button {
-                                selectedColorHex = hex
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    selectedColorHex = hex
+                                    customColor = swatchColor
+                                }
                             } label: {
-                                Circle()
-                                    .fill(Color(hex: hex))
-                                    .frame(width: 32, height: 32)
-                                    .overlay {
-                                        if selectedColorHex == hex {
-                                            Image(systemName: "checkmark")
-                                                .font(.caption.bold())
-                                                .foregroundStyle(.white)
-                                        }
+                                ZStack {
+                                    Circle()
+                                        .fill(swatchColor.gradient)
+                                        .frame(width: 32, height: 32)
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.75)
+                                        )
+
+                                    if isSelected {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundStyle(swatchColor.contrastingForegroundColor)
+
+                                        Circle()
+                                            .strokeBorder(swatchColor, lineWidth: 2.2)
+                                            .frame(width: 38, height: 38)
                                     }
+                                }
+                                .frame(width: 38, height: 38)
+                                .contentShape(Circle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Preset color \(hex)")
                         }
                     }
-                    .padding(.vertical, 4)
-                    #else
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            ForEach(availableColors, id: \.self) { hex in
-                                Button {
-                                    selectedColorHex = hex
-                                } label: {
-                                    Circle()
-                                        .fill(Color(hex: hex))
-                                        .frame(width: 36, height: 36)
-                                        .overlay {
-                                            if selectedColorHex == hex {
-                                                Image(systemName: "checkmark")
-                                                    .font(.caption.bold())
-                                                    .foregroundStyle(.white)
-                                            }
-                                        }
-                                }
-                                .buttonStyle(.plain)
+                    .padding(.vertical, 6)
+
+                    ColorPicker(selection: $customColor, supportsOpacity: false) {
+                        HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+                            ZStack {
+                                let activeColor = Color(hex: selectedColorHex)
+                                Circle()
+                                    .fill(activeColor.gradient)
+                                    .frame(width: 28, height: 28)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.75)
+                                    )
+
+                                Image(systemName: "eyedropper.halffull")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(activeColor.contrastingForegroundColor)
+                            }
+
+                            Text("Custom")
+                                .font(.body)
+
+                            Spacer(minLength: 8)
+
+                            if isCustomColorSelected {
+                                Text(selectedColorHex.uppercased())
+                                    .font(.footnote.monospaced())
+                                    .foregroundStyle(.secondary)
                             }
                         }
-                        .padding(.vertical, 4)
                     }
-                    #endif
+                    .onChange(of: customColor) { _, newColor in
+                        selectedColorHex = newColor.toHex()
+                    }
                 }
             }
             .nativeGroupedFormStyle()
@@ -319,20 +391,18 @@ struct CategoryManagerView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
-                        showingAddCategory = false
-                        categoryToEdit = nil
+                        dismiss()
                     }
                     .keyboardShortcut(.cancelAction)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(editingCategory == nil ? "Add" : "Save") {
-                        let trimmed = newCategoryName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let trimmed = categoryName.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmed.isEmpty else { return }
                         if let editingCategory {
                             editingCategory.name = trimmed
                             editingCategory.iconName = selectedIcon
                             editingCategory.hexColor = selectedColorHex
-                            categoryToEdit = nil
                         } else {
                             let category = Category(
                                 name: trimmed,
@@ -340,38 +410,14 @@ struct CategoryManagerView: View {
                                 hexColor: selectedColorHex
                             )
                             modelContext.insert(category)
-                            showingAddCategory = false
                         }
                         try? modelContext.save()
-                        newCategoryName = ""
+                        dismiss()
                     }
-                    .disabled(newCategoryName.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(categoryName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .keyboardShortcut(.defaultAction)
                 }
             }
         }
-        #if os(iOS)
-        .presentationDetents([.medium])
-        #endif
-    }
-
-    private func prepareNewCategory() {
-        newCategoryName = ""
-        selectedIcon = "folder.fill"
-        selectedColorHex = "#007AFF"
-    }
-
-    private func prepareEdit(_ category: Category) {
-        newCategoryName = category.name
-        selectedIcon = category.iconName
-        selectedColorHex = category.hexColor
-        categoryToEdit = category
-    }
-
-    private func deleteCategories(at offsets: IndexSet) {
-        for index in offsets {
-            modelContext.delete(categories[index])
-        }
-        try? modelContext.save()
     }
 }
