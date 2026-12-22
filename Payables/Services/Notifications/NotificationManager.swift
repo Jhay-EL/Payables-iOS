@@ -306,8 +306,10 @@ final class NotificationManager {
         let id = payable.id.uuidString
         let calendar = Calendar.current
 
-        // Clean up any legacy single-reminder identifier from earlier versions.
+        // Clean up any legacy single-reminder identifier from earlier versions and clear
+        // delivered banners for cycles that have already been paid or dismissed.
         center.removePendingNotificationRequests(withIdentifiers: ["\(Self.payableIdentifierPrefix)\(id)"])
+        reconcileDeliveredNotifications(with: [payable], removeMissingPayables: false)
 
         let showAmount = Self.savedShowAmount()
 
@@ -462,15 +464,75 @@ final class NotificationManager {
         content.sound = style.usesSound ? .default : nil
     }
 
-    /// Cancels advance, due-date, snooze, and legacy reminders for a specific payable.
+    /// Cancels pending and clears delivered advance, due-date, snooze, and legacy reminders for a specific payable.
     func cancelNotification(for payable: Payable) {
-        let id = payable.id.uuidString
-        center.removePendingNotificationRequests(withIdentifiers: [
-            "\(Self.payableIdentifierPrefix)\(id)",
-            "\(Self.advanceIdentifierPrefix)\(id)",
-            "\(Self.dueIdentifierPrefix)\(id)",
-            "\(Self.snoozeIdentifierPrefix)\(id)"
-        ])
+        let identifiers = WatchSyncConstants.notificationIdentifiers(for: payable.id)
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+    }
+
+    /// Clears delivered notifications for a payable ID (advance, due-date, snooze, and legacy).
+    func clearDeliveredNotifications(for payableID: UUID) {
+        let identifiers = WatchSyncConstants.notificationIdentifiers(for: payableID)
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+    }
+
+    /// Removes delivered notifications from Notification Center whose bills have been paid,
+    /// paused, finished, deleted, or dismissed on another device (Apple Watch, iPhone, iPad, Mac, Vision Pro).
+    func reconcileDeliveredNotifications(
+        with payables: [Payable],
+        removeMissingPayables: Bool = true
+    ) {
+        struct PayableNotificationState: Sendable {
+            let isActive: Bool
+            let paidThroughDate: Date?
+            let notificationDismissedAt: Date?
+        }
+
+        var stateByID: [UUID: PayableNotificationState] = [:]
+        stateByID.reserveCapacity(payables.count)
+        for payable in payables {
+            stateByID[payable.id] = PayableNotificationState(
+                isActive: payable.isActive,
+                paidThroughDate: payable.paidThroughDate,
+                notificationDismissedAt: payable.notificationDismissedAt
+            )
+        }
+
+        let centerRef = center
+        let payablePrefix = Self.payableIdentifierPrefix
+        let snapshotStates = stateByID
+
+        Task {
+            let delivered = await centerRef.deliveredNotifications()
+            var idsToRemove: [String] = []
+            let calendar = Calendar.current
+
+            for notification in delivered {
+                let identifier = notification.request.identifier
+                guard identifier.hasPrefix(payablePrefix) else { continue }
+                let userInfoID = notification.request.content.userInfo["payableId"] as? String
+                guard let uuidString = userInfoID, let uuid = UUID(uuidString: uuidString) else { continue }
+
+                if let state = snapshotStates[uuid] {
+                    if WatchSummaryCalculator.shouldClearDeliveredNotification(
+                        deliveredDate: notification.date,
+                        isActive: state.isActive,
+                        paidThroughDate: state.paidThroughDate,
+                        notificationDismissedAt: state.notificationDismissedAt,
+                        calendar: calendar
+                    ) {
+                        idsToRemove.append(identifier)
+                    }
+                } else if removeMissingPayables {
+                    idsToRemove.append(identifier)
+                }
+            }
+
+            if !idsToRemove.isEmpty {
+                centerRef.removeDeliveredNotifications(withIdentifiers: idsToRemove)
+            }
+        }
     }
 
     /// Reschedules all Advance Reminder and Due Date notifications chronologically
@@ -573,6 +635,8 @@ final class NotificationManager {
         let payablePrefix = Self.payableIdentifierPrefix
         let snoozePrefix = Self.snoozeIdentifierPrefix
 
+        reconcileDeliveredNotifications(with: payables, removeMissingPayables: true)
+
         Task {
             let pending = await center.pendingNotificationRequests()
             let existingPayableIDs = pending
@@ -644,12 +708,35 @@ final class NotificationManager {
                 pendingNavigationTarget = .aiAdvisor
             }
 
+        case UNNotificationDismissActionIdentifier:
+            if let payableIDString, let uuid = UUID(uuidString: payableIDString) {
+                await performDismissNotificationAction(payableID: uuid)
+            }
+
         default:
             break
         }
     }
 
+    private func performDismissNotificationAction(payableID: UUID) async {
+        clearDeliveredNotifications(for: payableID)
+        guard let container = modelContainer else { return }
+        let context = container.mainContext
+        let descriptor = FetchDescriptor<Payable>(
+            predicate: #Predicate<Payable> { $0.id == payableID }
+        )
+        guard let payable = (try? context.fetch(descriptor))?.first else { return }
+
+        payable.markNotificationDismissed()
+        try? context.save()
+
+        #if os(iOS)
+        WatchSyncCoordinator.shared.syncNow(modelContext: context, force: true)
+        #endif
+    }
+
     private func performMarkAsPaidAction(payableID: UUID) async {
+        clearDeliveredNotifications(for: payableID)
         guard let container = modelContainer else { return }
         let context = container.mainContext
         let descriptor = FetchDescriptor<Payable>(
@@ -669,6 +756,9 @@ final class NotificationManager {
         }
 
         WidgetSyncCoordinator.shared.syncNow(modelContext: context)
+        #if os(iOS)
+        WatchSyncCoordinator.shared.syncNow(modelContext: context, force: true)
+        #endif
         CalendarSyncManager.shared.scheduleSyncIfEnabled()
         AiSummaryNotificationService.shared.scheduleRefreshIfEnabled()
     }

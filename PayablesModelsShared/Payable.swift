@@ -47,6 +47,7 @@ final class Payable {
     var hexColor: String = "#007AFF"
     var priceHistoryData: Data? = nil
     var paymentStatusOverridesData: Data? = nil
+    var notificationDismissedAt: Date? = nil
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
 
@@ -792,5 +793,13 @@ final class Payable {
             finishedAt = currentDate
         }
         updatedAt = currentDate
+    }
+
+    public func markNotificationDismissed(at date: Date = Date()) {
+        if let existing = notificationDismissedAt, existing >= date {
+            return
+        }
+        notificationDismissedAt = date
+        updatedAt = date
     }
 }

@@ -35,6 +35,9 @@ struct SettingsView: View {
     @State private var biometricAuthManager = BiometricAuthManager.shared
     @State private var advisorService = AiSavingsAdvisorService.shared
     @State private var emailAccountStore = EmailAccountStore.shared
+    #if os(iOS)
+    @State private var watchSyncCoordinator = WatchSyncCoordinator.shared
+    #endif
 
     @AppStorage("defaultCurrency") private var defaultCurrency = "USD"
     @AppStorage("reminderDaysBefore") private var reminderDaysBefore = 1
@@ -57,6 +60,9 @@ struct SettingsView: View {
         macOSSettingsLayout
             .onAppear {
                 biometricAuthManager.updateBiometryType()
+                #if os(iOS)
+                watchSyncCoordinator.refreshSessionState()
+                #endif
             }
         #else
         iOSSettingsLayout
@@ -283,6 +289,23 @@ struct SettingsView: View {
                         tint: .pink,
                         title: "Siri & Shortcuts"
                     )
+
+                    #if os(iOS)
+                    if watchSyncCoordinator.isPaired {
+                        Button {
+                            watchSyncCoordinator.syncNow(force: true)
+                        } label: {
+                            SettingsMenuRow(
+                                icon: "applewatch",
+                                tint: .cyan,
+                                title: "Apple Watch",
+                                value: watchSyncCoordinator.statusSummary
+                            )
+                        }
+                        .tint(.primary)
+                        .appRowDensity()
+                    }
+                    #endif
                 }
                 .nativeAdaptiveRowBackground()
 
@@ -304,6 +327,9 @@ struct SettingsView: View {
             }
             .onAppear {
                 biometricAuthManager.updateBiometryType()
+                #if os(iOS)
+                watchSyncCoordinator.refreshSessionState()
+                #endif
             }
         }
     }

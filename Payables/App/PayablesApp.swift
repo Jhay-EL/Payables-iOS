@@ -14,6 +14,7 @@ import Security
 
 @main
 struct PayablesApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var appearance = AppAppearanceManager.shared
     @State private var iconManager = AppIconManager.shared
     @AppStorage("defaultCurrency") private var defaultCurrency = CurrencyOption.detectedRegionalCurrencyCode()
@@ -117,6 +118,9 @@ struct PayablesApp: App {
                     DataSeedHelper.seedDefaultCategoriesIfNeeded(modelContext: sharedModelContainer.mainContext)
                     CloudKitSyncCoordinator.shared.startObserving(container: sharedModelContainer)
                     WidgetSyncCoordinator.shared.start(container: sharedModelContainer)
+                    #if os(iOS)
+                    WatchSyncCoordinator.shared.start(container: sharedModelContainer)
+                    #endif
                     CalendarSyncManager.shared.startObserving(container: sharedModelContainer)
                     AiSummaryNotificationService.shared.startObserving(container: sharedModelContainer)
                     AiSummaryNotificationService.shared.scheduleBackgroundRefreshIfNeeded()
@@ -132,6 +136,9 @@ struct PayablesApp: App {
                     Task {
                         await exchangeService.handleDefaultCurrencyChanged(to: newCurrency, hasForeignPayables: hasForeign)
                         WidgetSyncCoordinator.shared.scheduleSync(delayMilliseconds: 150)
+                        #if os(iOS)
+                        WatchSyncCoordinator.shared.scheduleSync(delayMilliseconds: 150)
+                        #endif
                     }
                 }
                 .onChange(of: appearance.themeMode) { _, _ in
@@ -139,9 +146,22 @@ struct PayablesApp: App {
                 }
                 .onChange(of: appearance.activeAccentLabel) { _, _ in
                     WidgetSyncCoordinator.shared.reloadWidgetTimelines()
+                    #if os(iOS)
+                    WatchSyncCoordinator.shared.scheduleSync(delayMilliseconds: 150)
+                    #endif
                 }
                 .onChange(of: exchangeService.rateTable) { _, _ in
                     WidgetSyncCoordinator.shared.scheduleSync(delayMilliseconds: 150)
+                    #if os(iOS)
+                    WatchSyncCoordinator.shared.scheduleSync(delayMilliseconds: 150)
+                    #endif
+                }
+                .onChange(of: scenePhase) { _, newPhase in
+                    #if os(iOS)
+                    if newPhase == .active {
+                        WatchSyncCoordinator.shared.handleAppBecameActive()
+                    }
+                    #endif
                 }
         }
         .modelContainer(sharedModelContainer)

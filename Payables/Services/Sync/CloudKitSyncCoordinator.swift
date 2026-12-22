@@ -11,10 +11,10 @@
 
 import Foundation
 import Observation
+import OSLog
 import SwiftData
 import CoreData
 import CloudKit
-import OSLog
 
 @Observable
 @MainActor
@@ -213,12 +213,18 @@ final class CloudKitSyncCoordinator {
 
         // 3. Refresh local side-effects that depend on SwiftData contents
         WidgetSyncCoordinator.shared.syncNow(modelContext: modelContext)
+        #if os(iOS)
+        WatchSyncCoordinator.shared.scheduleSync(delayMilliseconds: 150, force: true)
+        #endif
         CalendarSyncManager.shared.scheduleSyncIfEnabled()
         AiSummaryNotificationService.shared.scheduleRefreshIfEnabled()
 
-        if NotificationManager.savedNotificationsEnabled(),
-           let payables = try? modelContext.fetch(FetchDescriptor<Payable>()) {
-            NotificationManager.shared.rescheduleAll(payables: payables)
+        if let payables = try? modelContext.fetch(FetchDescriptor<Payable>()) {
+            if NotificationManager.savedNotificationsEnabled() {
+                NotificationManager.shared.rescheduleAll(payables: payables)
+            } else {
+                NotificationManager.shared.reconcileDeliveredNotifications(with: payables)
+            }
         }
     }
 
