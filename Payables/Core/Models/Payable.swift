@@ -116,7 +116,13 @@ final class Payable {
         self.paymentMethod = paymentMethod
         self.createdAt = createdAt
         self.updatedAt = updatedAt
-        self.nextDueDate = isRecurring ? billingCycle.calculateNextDueDate(from: startDate) : startDate
+        self.nextDueDate = Self.resolveDisplayDueDate(
+            startDate: startDate,
+            cycle: billingCycle,
+            isRecurring: isRecurring,
+            endDate: isRecurring ? endDate : nil,
+            paidThroughDate: paidThroughDate
+        )
     }
 
     // MARK: - Computed Properties
@@ -742,7 +748,14 @@ final class Payable {
         if isPaused {
             isPaused = false
             pausedAt = nil
-            nextDueDate = billingCycle.calculateNextDueDate(from: nextDueDate, relativeTo: currentDate)
+            nextDueDate = Self.resolveDisplayDueDate(
+                startDate: isRecurring ? nextDueDate : startDate,
+                cycle: billingCycle,
+                isRecurring: isRecurring,
+                endDate: endDate,
+                today: currentDate,
+                paidThroughDate: paidThroughDate
+            )
         } else {
             isPaused = true
             pausedAt = currentDate
@@ -755,7 +768,14 @@ final class Payable {
             isFinished = false
             finishedAt = nil
             paidThroughDate = nil
-            nextDueDate = billingCycle.calculateNextDueDate(from: startDate, relativeTo: currentDate)
+            nextDueDate = Self.resolveDisplayDueDate(
+                startDate: startDate,
+                cycle: billingCycle,
+                isRecurring: isRecurring,
+                endDate: endDate,
+                today: currentDate,
+                paidThroughDate: nil
+            )
         } else {
             isFinished = true
             finishedAt = currentDate

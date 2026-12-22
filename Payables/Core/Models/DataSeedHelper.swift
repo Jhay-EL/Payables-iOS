@@ -35,28 +35,31 @@ struct DataSeedHelper {
     static let defaultPaymentMethodIDs: Set<UUID> = Set(defaultPaymentMethods.map(\.id))
 
     static func seedDefaultCategoriesIfNeeded(modelContext: ModelContext) {
-        // Self-heal any duplicate categories or payment methods from earlier restores or CloudKit sync
+        // Self-heal any duplicate categories, payment methods, or payables from earlier restores or CloudKit sync
         BackupManager.deduplicateCategories(in: modelContext)
         BackupManager.deduplicatePaymentMethods(in: modelContext)
+        BackupManager.deduplicatePayables(in: modelContext)
+
+        var didInsert = false
 
         var descriptor = FetchDescriptor<Category>()
         descriptor.fetchLimit = 1
-
         let existingCategoriesCount = (try? modelContext.fetchCount(descriptor)) ?? 0
-        guard existingCategoriesCount == 0 else { return }
-
-        for item in defaultCategories {
-            let category = Category(
-                id: item.id,
-                name: item.name,
-                iconName: item.icon,
-                hexColor: item.color,
-                isDefault: true
-            )
-            modelContext.insert(category)
+        if existingCategoriesCount == 0 {
+            for item in defaultCategories {
+                let category = Category(
+                    id: item.id,
+                    name: item.name,
+                    iconName: item.icon,
+                    hexColor: item.color,
+                    isDefault: true
+                )
+                modelContext.insert(category)
+            }
+            didInsert = true
         }
 
-        // Seed default payment methods if empty
+        // Seed default payment methods independently if empty
         var methodDescriptor = FetchDescriptor<PaymentMethod>()
         methodDescriptor.fetchLimit = 1
         let existingMethodsCount = (try? modelContext.fetchCount(methodDescriptor)) ?? 0
@@ -72,9 +75,12 @@ struct DataSeedHelper {
                 )
                 modelContext.insert(pm)
             }
+            didInsert = true
         }
 
-        try? modelContext.save()
+        if didInsert {
+            try? modelContext.save()
+        }
     }
 
     /// Seeds realistic sample payables for SwiftUI previews or testing.

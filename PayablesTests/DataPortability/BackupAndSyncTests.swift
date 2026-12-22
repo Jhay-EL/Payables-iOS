@@ -471,4 +471,188 @@ struct BackupAndSyncTests {
         #expect(coordinator.status.shortLabel == "Local Only")
     }
 
+    @Test @MainActor func deduplicateCategoriesMergesRenamedCanonicalUUIDConflict() throws {
+        let schema = Schema([Payable.self, Payables.Category.self, PaymentMethod.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = container.mainContext
+
+        // Device A renamed Entertainment -> Streaming (keeping its canonical UUID);
+        // Device B seeded default Entertainment with the same canonical UUID.
+        let canonicalID = DataSeedHelper.defaultCategories[1].id
+        let renamedCat = Payables.Category(id: canonicalID, name: "Streaming", iconName: "tv.fill", hexColor: "#FF2D55", isDefault: false)
+        let freshlySeeded = Payables.Category(id: canonicalID, name: "Entertainment", iconName: "film.fill", hexColor: "#FF2D55", isDefault: true)
+        context.insert(renamedCat)
+        context.insert(freshlySeeded)
+
+        let p1 = Payable(title: "Netflix", amount: 15.99, category: freshlySeeded)
+        context.insert(p1)
+        try context.save()
+
+        let removed = BackupManager.deduplicateCategories(in: context)
+        #expect(removed == 1)
+
+        let remaining = try context.fetch(FetchDescriptor<Payables.Category>())
+        #expect(remaining.count == 1)
+        #expect(remaining.first?.name == "Streaming")
+        let payables = try context.fetch(FetchDescriptor<Payable>())
+        #expect(payables.first?.category?.persistentModelID == remaining.first?.persistentModelID)
+    }
+
+    @Test @MainActor func deduplicatePayablesMergesIdenticalUUIDAndPreservesBlobs() throws {
+        let schema = Schema([Payable.self, Payables.Category.self, PaymentMethod.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = container.mainContext
+
+        let sharedID = UUID()
+        let olderDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let newerDate = Date(timeIntervalSince1970: 1_700_010_000)
+        let sampleIconBytes = Data([0x89, 0x50, 0x4E, 0x47])
+
+        let older = Payable(
+            id: sharedID,
+            title: "Spotify Old",
+            amount: 9.99,
+            customIconFileName: "spotify.png",
+            customIconData: sampleIconBytes,
+            createdAt: olderDate,
+            updatedAt: olderDate
+        )
+        let newer = Payable(
+            id: sharedID,
+            title: "Spotify New",
+            amount: 11.99,
+            createdAt: olderDate,
+            updatedAt: newerDate
+        )
+        context.insert(older)
+        context.insert(newer)
+        try context.save()
+
+        let removed = BackupManager.deduplicatePayables(in: context)
+        #expect(removed == 1)
+
+        let remaining = try context.fetch(FetchDescriptor<Payable>())
+        #expect(remaining.count == 1)
+        #expect(remaining.first?.title == "Spotify New")
+        #expect(remaining.first?.amount == Decimal(string: "11.99"))
+        #expect(remaining.first?.customIconData == sampleIconBytes)
+        #expect(remaining.first?.customIconFileName == "spotify.png")
+    }
+
+    @Test @MainActor func intentDataStoreFetchByIDsHandlesDuplicatePayableUUIDsSafely() throws {
+        let schema = Schema([Payable.self, Payables.Category.self, PaymentMethod.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = container.mainContext
+
+        let suiteName = "BackupAndSyncIntentDupTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let dupID = UUID()
+        let t1 = Date(timeIntervalSince1970: 1_700_000_000)
+        let t2 = Date(timeIntervalSince1970: 1_700_050_000)
+        context.insert(Payable(id: dupID, title: "Old Copy", amount: 5.00, createdAt: t1, updatedAt: t1))
+        context.insert(Payable(id: dupID, title: "Latest Copy", amount: 7.50, createdAt: t1, updatedAt: t2))
+        try context.save()
+
+        let store = PayablesIntentDataStore(modelContainer: container, defaults: defaults, performSideEffects: false)
+        let results = try store.fetchPayables(ids: [dupID])
+        #expect(results.count == 1)
+        #expect(results.first?.title == "Latest Copy")
+    }
+
+    @Test @MainActor func iosBackupEmbedsCustomIconsAndPreservesExistingIconData() throws {
+        let schema = Schema([Payable.self, Payables.Category.self, PaymentMethod.self])
+        let sourceContainer = try ModelContainer(
+            for: schema,
+            configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)]
+        )
+        let targetContainer = try ModelContainer(
+            for: schema,
+            configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)]
+        )
+
+        let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+        let pngData = try #require(Data(base64Encoded: pngBase64))
+        let testFileName = "test_ios_backup_icon_998.png"
+        let savedName = try #require(
+            CustomIconsStore.shared.saveRestoredImageData(
+                pngData,
+                preferredFileName: testFileName,
+                brandName: "IconTest",
+                brandColorHexes: ["#007AFF"]
+            )
+        )
+        defer {
+            CustomIconsStore.shared.deleteIcons(fileNames: [savedName])
+        }
+
+        let payID = UUID()
+        let payable = Payable(
+            id: payID,
+            title: "IconTest",
+            amount: 12.99,
+            customIconFileName: savedName,
+            customIconData: pngData
+        )
+        sourceContainer.mainContext.insert(payable)
+        try sourceContainer.mainContext.save()
+
+        // Export backup and verify iconFiles is populated
+        let payload = try BackupManager.createBackup(modelContext: sourceContainer.mainContext)
+        #expect(payload.iconFiles?[savedName] != nil)
+
+        // Encode to JSON, delete local disk icon to simulate restoring on a fresh device
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let jsonData = try encoder.encode(payload)
+        CustomIconsStore.shared.deleteIcons(fileNames: [savedName])
+        #expect(CustomIconsStore.shared.loadImage(fileName: savedName) == nil)
+
+        // Restore into clean target container
+        let restoreResult = try BackupManager.restoreFromJSONData(jsonData, modelContext: targetContainer.mainContext)
+        #expect(restoreResult.sourceFormat == .ios)
+        #expect(restoreResult.restoredIconsCount == 1)
+        #expect(CustomIconsStore.shared.loadImage(fileName: savedName) != nil)
+
+        let restoredPayables = try targetContainer.mainContext.fetch(FetchDescriptor<Payable>())
+        #expect(restoredPayables.first?.customIconData != nil)
+
+        // Now simulate restoring an older backup (iconFiles == nil) when local file is absent:
+        // existing.customIconData must be preserved rather than wiped to nil.
+        CustomIconsStore.shared.deleteIcons(fileNames: [savedName])
+        let legacyPayload = BackupPayload(
+            version: payload.version,
+            appName: payload.appName,
+            exportedAt: payload.exportedAt,
+            categories: payload.categories,
+            paymentMethods: payload.paymentMethods,
+            payables: payload.payables,
+            iconFiles: nil
+        )
+        try BackupManager.restoreBackup(legacyPayload, modelContext: targetContainer.mainContext)
+        let afterLegacyRestore = try targetContainer.mainContext.fetch(FetchDescriptor<Payable>())
+        #expect(afterLegacyRestore.first?.customIconData != nil)
+    }
+
+    @Test @MainActor func seedDefaultPaymentMethodsRunsWhenCategoriesAlreadyExist() throws {
+        let schema = Schema([Payable.self, Payables.Category.self, PaymentMethod.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = container.mainContext
+
+        context.insert(Payables.Category(name: "Custom Only"))
+        try context.save()
+
+        DataSeedHelper.seedDefaultCategoriesIfNeeded(modelContext: context)
+
+        let categories = try context.fetch(FetchDescriptor<Payables.Category>())
+        let methods = try context.fetch(FetchDescriptor<PaymentMethod>())
+        #expect(categories.count == 1)
+        #expect(methods.count == DataSeedHelper.defaultPaymentMethods.count)
+    }
+
 }

@@ -73,22 +73,34 @@ public struct BackupManager {
             )
         }
 
+        var iconFiles: [String: String] = [:]
+        for payable in payables {
+            guard let fileName = payable.customIconFileName, !fileName.isEmpty, iconFiles[fileName] == nil else {
+                continue
+            }
+            if let pngData = payable.customIconData ?? CustomIconsStore.shared.loadPNGData(fileName: fileName),
+               !pngData.isEmpty {
+                iconFiles[fileName] = pngData.base64EncodedString()
+            }
+        }
+
         return BackupPayload(
             version: 1,
             appName: "Payables Apple",
             exportedAt: Date(),
             categories: categoryDTOs,
             paymentMethods: methodDTOs,
-            payables: payableDTOs
+            payables: payableDTOs,
+            iconFiles: iconFiles.isEmpty ? nil : iconFiles
         )
     }
 
-    /// Merges any duplicate categories sharing the same case-insensitive name, preserving all payable links.
-    /// Uses `persistentModelID` so even identical-UUID records created concurrently on separate CloudKit
-    /// devices converge cleanly onto a single canonical keeper.
+    /// Merges any duplicate categories sharing the same `id: UUID` or case-insensitive name,
+    /// preserving all payable links. Uses `persistentModelID` so even identical-UUID records
+    /// created concurrently on separate CloudKit devices (including renamed defaults) converge cleanly.
     @discardableResult
     public static func deduplicateCategories(in modelContext: ModelContext) -> Int {
-        let allCategories = (try? modelContext.fetch(FetchDescriptor<Category>())) ?? []
+        var allCategories = (try? modelContext.fetch(FetchDescriptor<Category>())) ?? []
         guard allCategories.count > 1 else { return 0 }
 
         let allPayables = (try? modelContext.fetch(FetchDescriptor<Payable>())) ?? []
@@ -99,19 +111,15 @@ public struct BackupManager {
             }
         }
 
-        let grouped = Dictionary(grouping: allCategories) {
-            $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        }
-
-        var removedCount = 0
-        for (key, group) in grouped where !key.isEmpty && group.count > 1 {
+        func sortCategoryGroup(_ group: [Category], preferCustomizedFirst: Bool) -> [Category] {
             // Deterministic keeper order so multiple CloudKit devices converge on the exact same record:
-            // 1. Most payables attached
-            // 2. Canonical default UUID (if seeded via DataSeedHelper)
-            // 3. Non-default (user-customized) over default
-            // 4. Earliest createdAt
-            // 5. Lowest UUID string
-            let sorted = group.sorted { lhs, rhs in
+            // When merging identical UUIDs (Pass 1), prefer user-customized (!isDefault) over auto-seeded default
+            // so a renamed category on Device A is never overwritten by a fresh seed on Device B.
+            group.sorted { lhs, rhs in
+                if preferCustomizedFirst && lhs.isDefault != rhs.isDefault {
+                    return !lhs.isDefault
+                }
+
                 let lhsCount = payableCountByModelID[lhs.persistentModelID, default: 0]
                 let rhsCount = payableCountByModelID[rhs.persistentModelID, default: 0]
                 if lhsCount != rhsCount { return lhsCount > rhsCount }
@@ -124,19 +132,44 @@ public struct BackupManager {
                 if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
                 return lhs.id.uuidString < rhs.id.uuidString
             }
+        }
 
-            guard let keeper = sorted.first else { continue }
+        var removedCount = 0
+        var deletedModelIDs: Set<PersistentIdentifier> = []
+
+        func mergeGroup(_ group: [Category], preferCustomizedFirst: Bool) {
+            let liveGroup = group.filter { !deletedModelIDs.contains($0.persistentModelID) }
+            guard liveGroup.count > 1 else { return }
+            let sorted = sortCategoryGroup(liveGroup, preferCustomizedFirst: preferCustomizedFirst)
+            guard let keeper = sorted.first else { return }
             let duplicates = sorted.dropFirst()
             let duplicateModelIDs = Set(duplicates.map(\.persistentModelID))
 
             for payable in allPayables where payable.category.map({ duplicateModelIDs.contains($0.persistentModelID) }) == true {
                 payable.category = keeper
+                payableCountByModelID[keeper.persistentModelID, default: 0] += 1
             }
 
             for dup in duplicates {
+                deletedModelIDs.insert(dup.persistentModelID)
                 modelContext.delete(dup)
                 removedCount += 1
             }
+        }
+
+        // Pass 1: Merge duplicate UUIDs (handles CloudKit conflict where a default was renamed on one device)
+        let byUUID = Dictionary(grouping: allCategories, by: \.id)
+        for (_, group) in byUUID where group.count > 1 {
+            mergeGroup(group, preferCustomizedFirst: true)
+        }
+
+        // Pass 2: Merge duplicate case-insensitive names
+        allCategories.removeAll { deletedModelIDs.contains($0.persistentModelID) }
+        let byLowerName = Dictionary(grouping: allCategories) {
+            $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        for (key, group) in byLowerName where !key.isEmpty && group.count > 1 {
+            mergeGroup(group, preferCustomizedFirst: false)
         }
 
         if removedCount > 0 {
@@ -145,12 +178,12 @@ public struct BackupManager {
         return removedCount
     }
 
-    /// Merges any duplicate payment methods sharing the same case-insensitive name, preserving all payable links.
-    /// Uses `persistentModelID` so even identical-UUID records created concurrently on separate CloudKit
-    /// devices converge cleanly onto a single canonical keeper.
+    /// Merges any duplicate payment methods sharing the same `id: UUID` or case-insensitive name,
+    /// preserving all payable links. Uses `persistentModelID` so even identical-UUID records
+    /// created concurrently on separate CloudKit devices converge cleanly.
     @discardableResult
     public static func deduplicatePaymentMethods(in modelContext: ModelContext) -> Int {
-        let allMethods = (try? modelContext.fetch(FetchDescriptor<PaymentMethod>())) ?? []
+        var allMethods = (try? modelContext.fetch(FetchDescriptor<PaymentMethod>())) ?? []
         guard allMethods.count > 1 else { return 0 }
 
         let allPayables = (try? modelContext.fetch(FetchDescriptor<Payable>())) ?? []
@@ -161,13 +194,12 @@ public struct BackupManager {
             }
         }
 
-        let grouped = Dictionary(grouping: allMethods) {
-            $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        }
+        func sortMethodGroup(_ group: [PaymentMethod], preferCustomizedFirst: Bool) -> [PaymentMethod] {
+            group.sorted { lhs, rhs in
+                if preferCustomizedFirst && lhs.isDefault != rhs.isDefault {
+                    return !lhs.isDefault
+                }
 
-        var removedCount = 0
-        for (key, group) in grouped where !key.isEmpty && group.count > 1 {
-            let sorted = group.sorted { lhs, rhs in
                 let lhsCount = payableCountByModelID[lhs.persistentModelID, default: 0]
                 let rhsCount = payableCountByModelID[rhs.persistentModelID, default: 0]
                 if lhsCount != rhsCount { return lhsCount > rhsCount }
@@ -180,16 +212,89 @@ public struct BackupManager {
                 if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
                 return lhs.id.uuidString < rhs.id.uuidString
             }
+        }
 
-            guard let keeper = sorted.first else { continue }
+        var removedCount = 0
+        var deletedModelIDs: Set<PersistentIdentifier> = []
+
+        func mergeGroup(_ group: [PaymentMethod], preferCustomizedFirst: Bool) {
+            let liveGroup = group.filter { !deletedModelIDs.contains($0.persistentModelID) }
+            guard liveGroup.count > 1 else { return }
+            let sorted = sortMethodGroup(liveGroup, preferCustomizedFirst: preferCustomizedFirst)
+            guard let keeper = sorted.first else { return }
             let duplicates = sorted.dropFirst()
             let duplicateModelIDs = Set(duplicates.map(\.persistentModelID))
 
             for payable in allPayables where payable.paymentMethod.map({ duplicateModelIDs.contains($0.persistentModelID) }) == true {
                 payable.paymentMethod = keeper
+                payableCountByModelID[keeper.persistentModelID, default: 0] += 1
             }
 
             for dup in duplicates {
+                deletedModelIDs.insert(dup.persistentModelID)
+                modelContext.delete(dup)
+                removedCount += 1
+            }
+        }
+
+        // Pass 1: Merge duplicate UUIDs
+        let byUUID = Dictionary(grouping: allMethods, by: \.id)
+        for (_, group) in byUUID where group.count > 1 {
+            mergeGroup(group, preferCustomizedFirst: true)
+        }
+
+        // Pass 2: Merge duplicate case-insensitive names
+        allMethods.removeAll { deletedModelIDs.contains($0.persistentModelID) }
+        let byLowerName = Dictionary(grouping: allMethods) {
+            $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        for (key, group) in byLowerName where !key.isEmpty && group.count > 1 {
+            mergeGroup(group, preferCustomizedFirst: false)
+        }
+
+        if removedCount > 0 {
+            try? modelContext.save()
+        }
+        return removedCount
+    }
+
+    /// Merges any duplicate `Payable` records sharing the exact same `id: UUID`
+    /// (which can happen in CloudKit sync because `@Attribute(.unique)` is disallowed).
+    /// Keeps the most recently updated record and backfills any missing binary/history blobs.
+    @discardableResult
+    public static func deduplicatePayables(in modelContext: ModelContext) -> Int {
+        let allPayables = (try? modelContext.fetch(FetchDescriptor<Payable>())) ?? []
+        guard allPayables.count > 1 else { return 0 }
+
+        let grouped = Dictionary(grouping: allPayables, by: \.id)
+        var removedCount = 0
+
+        for (_, group) in grouped where group.count > 1 {
+            let sorted = group.sorted { lhs, rhs in
+                if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+                return String(describing: lhs.persistentModelID) < String(describing: rhs.persistentModelID)
+            }
+            guard let keeper = sorted.first else { continue }
+            for dup in sorted.dropFirst() {
+                if keeper.customIconData == nil, let dupIconData = dup.customIconData {
+                    keeper.customIconData = dupIconData
+                    if keeper.customIconFileName == nil {
+                        keeper.customIconFileName = dup.customIconFileName
+                    }
+                }
+                if keeper.priceHistoryData == nil, let dupHistory = dup.priceHistoryData {
+                    keeper.priceHistoryData = dupHistory
+                }
+                if keeper.paymentStatusOverridesData == nil, let dupOverrides = dup.paymentStatusOverridesData {
+                    keeper.paymentStatusOverridesData = dupOverrides
+                }
+                if keeper.category == nil, let dupCat = dup.category {
+                    keeper.category = dupCat
+                }
+                if keeper.paymentMethod == nil, let dupMethod = dup.paymentMethod {
+                    keeper.paymentMethod = dupMethod
+                }
                 modelContext.delete(dup)
                 removedCount += 1
             }
@@ -201,11 +306,49 @@ public struct BackupManager {
         return removedCount
     }
 
-    /// Restores database models from a BackupPayload.
-    public static func restoreBackup(_ payload: BackupPayload, modelContext: ModelContext) throws {
-        // Clean up any pre-existing duplicate categories or payment methods first
+    /// Restores database models (and any embedded custom brand icons) from a `BackupPayload`.
+    /// Returns the number of custom brand icon files restored to disk.
+    @discardableResult
+    public static func restoreBackup(_ payload: BackupPayload, modelContext: ModelContext) throws -> Int {
+        // Clean up any pre-existing duplicate categories, payment methods, or payables first
         deduplicateCategories(in: modelContext)
         deduplicatePaymentMethods(in: modelContext)
+        deduplicatePayables(in: modelContext)
+
+        // Restore any embedded Base64 custom icons first so payables can link & hydrate them
+        var iconMetaByFileName: [String: (brandName: String, brandColors: [String])] = [:]
+        for payDTO in payload.payables {
+            guard let fileName = payDTO.customIconFileName, !fileName.isEmpty else { continue }
+            if iconMetaByFileName[fileName] == nil {
+                let colors = (payDTO.brandColorsCSV ?? "")
+                    .split(separator: ",")
+                    .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                iconMetaByFileName[fileName] = (payDTO.title, colors)
+            }
+        }
+
+        var restoredIconMap: [String: String] = [:]
+        var restoredIconsCount = 0
+        if let iconFiles = payload.iconFiles {
+            for (rawFileName, base64String) in iconFiles {
+                guard let imageData = Data(base64Encoded: base64String, options: .ignoreUnknownCharacters),
+                      !imageData.isEmpty else {
+                    continue
+                }
+                let meta = iconMetaByFileName[rawFileName]
+                let brandName = (meta?.brandName.isEmpty == false) ? (meta?.brandName ?? "Custom Icon") : "Custom Icon"
+                if let savedName = CustomIconsStore.shared.saveRestoredImageData(
+                    imageData,
+                    preferredFileName: rawFileName,
+                    brandName: brandName,
+                    brandColorHexes: meta?.brandColors ?? []
+                ) {
+                    restoredIconMap[rawFileName] = savedName
+                    restoredIconsCount += 1
+                }
+            }
+        }
 
         // Build maps of existing categories by both ID and case-insensitive name to prevent duplicates
         var categoryMap: [UUID: Category] = [:]
@@ -307,7 +450,11 @@ public struct BackupManager {
                 return try? JSONEncoder().encode(overrides)
             }()
 
+            let resolvedIconFileName = payDTO.customIconFileName.flatMap { restoredIconMap[$0] ?? $0 }
+
             if let existing = payableMap[payDTO.id] {
+                let previousFileName = existing.customIconFileName
+                let previousIconData = existing.customIconData
                 existing.title = payDTO.title
                 existing.planDetails = payDTO.planDetails ?? ""
                 existing.amount = payDTO.amount
@@ -325,8 +472,10 @@ public struct BackupManager {
                 existing.notes = payDTO.notes
                 existing.websiteURLString = payDTO.websiteURLString
                 existing.iconName = payDTO.iconName
-                existing.customIconFileName = payDTO.customIconFileName
-                existing.customIconData = CustomIconsStore.shared.loadPNGData(fileName: payDTO.customIconFileName)
+                existing.customIconFileName = resolvedIconFileName
+                // Preserve existing CloudKit-synced icon bytes if the filename is unchanged and disk file is absent
+                existing.customIconData = CustomIconsStore.shared.loadPNGData(fileName: resolvedIconFileName)
+                    ?? (previousFileName == resolvedIconFileName ? previousIconData : nil)
                 existing.brandColorsCSV = payDTO.brandColorsCSV
                 existing.hexColor = payDTO.hexColor
                 existing.priceHistoryData = encodedHistoryData
@@ -352,7 +501,7 @@ public struct BackupManager {
                     notes: payDTO.notes,
                     websiteURLString: payDTO.websiteURLString,
                     iconName: payDTO.iconName,
-                    customIconFileName: payDTO.customIconFileName,
+                    customIconFileName: resolvedIconFileName,
                     brandColorsCSV: payDTO.brandColorsCSV,
                     hexColor: payDTO.hexColor,
                     priceHistoryData: encodedHistoryData,
@@ -371,6 +520,7 @@ public struct BackupManager {
         }
 
         try modelContext.save()
+        return restoredIconsCount
     }
 
     // MARK: - Unified iOS & Android JSON Restore
@@ -387,13 +537,13 @@ public struct BackupManager {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             let payload = try decoder.decode(BackupPayload.self, from: data)
-            try restoreBackup(payload, modelContext: modelContext)
+            let restoredIconsCount = try restoreBackup(payload, modelContext: modelContext)
             return BackupRestoreResult(
                 sourceFormat: .ios,
                 payablesCount: payload.payables.count,
                 categoriesCount: payload.categories.count,
                 paymentMethodsCount: payload.paymentMethods.count,
-                restoredIconsCount: 0
+                restoredIconsCount: restoredIconsCount
             )
         }
 
@@ -485,7 +635,7 @@ public struct BackupManager {
             guard let date = parseISODay(item.effectiveDateIso) else { return nil }
             return PayablePriceHistoryEntry(
                 effectiveDate: date,
-                amount: Decimal(string: String(format: "%.2f", item.amount)) ?? Decimal(item.amount),
+                amount: Decimal(string: "\(item.amount)") ?? Decimal(item.amount),
                 currencyCode: item.currency
             )
         }
@@ -504,12 +654,14 @@ public struct BackupManager {
         let encodedOverrides: Data? = overrides.isEmpty ? nil : (try? JSONEncoder().encode(overrides))
 
         let brandCSV = p.brandColors.isEmpty ? nil : p.brandColors.joined(separator: ",")
-        let configuredDecimal = Decimal(string: String(format: "%.2f", p.configuredAmount)) ?? Decimal(p.configuredAmount)
+        let configuredDecimal = Decimal(string: "\(p.configuredAmount)") ?? Decimal(p.configuredAmount)
         let isPaused = (p.status == "Paused")
         let isFinished = (p.status == "Finished")
 
         let existingPayables = (try? modelContext.fetch(FetchDescriptor<Payable>())) ?? []
         if let existing = existingPayables.first(where: { $0.id == payableID }) {
+            let previousFileName = existing.customIconFileName
+            let previousIconData = existing.customIconData
             existing.title = p.title
             existing.planDetails = p.description
             existing.amount = configuredDecimal
@@ -528,6 +680,8 @@ public struct BackupManager {
             existing.websiteURLString = p.website
             existing.iconName = p.iconName
             existing.customIconFileName = p.customIconFileName
+            existing.customIconData = CustomIconsStore.shared.loadPNGData(fileName: p.customIconFileName)
+                ?? (previousFileName == p.customIconFileName ? previousIconData : nil)
             existing.brandColorsCSV = brandCSV
             existing.hexColor = p.backgroundColorHex
             existing.priceHistoryData = encodedHistory

@@ -687,21 +687,35 @@ struct EraseDataSettingsView: View {
                     }
                     resultMessage = "Finished payables have been removed."
                 case .paymentMethods:
-                    try modelContext.delete(model: PaymentMethod.self)
+                    for item in allPaymentMethods {
+                        modelContext.delete(item)
+                    }
                     resultMessage = "All payment methods have been removed."
                 case .categories:
-                    try modelContext.delete(model: Category.self)
+                    for item in allCategories {
+                        modelContext.delete(item)
+                    }
                     resultMessage = "All categories have been removed."
                 case .emailScannerAccounts:
                     emailAccountStore.eraseAll()
                     SharedEmailHandoffStore.clearAll()
                     resultMessage = "All connected email scanner accounts and credentials have been removed."
                 case .everything:
-                    try modelContext.delete(model: Payable.self)
-                    try modelContext.delete(model: PaymentMethod.self)
-                    try modelContext.delete(model: Category.self)
+                    NotificationManager.shared.cancelAllNotifications()
+                    for item in allPayables {
+                        modelContext.delete(item)
+                    }
+                    for item in allPaymentMethods {
+                        modelContext.delete(item)
+                    }
+                    for item in allCategories {
+                        modelContext.delete(item)
+                    }
                     emailAccountStore.eraseAll()
                     SharedEmailHandoffStore.clearAll()
+                    PriceIncreaseTrackerService.shared.clearAllAlerts()
+                    let iconFiles = Set(CustomIconsStore.shared.listIcons().map(\.fileName))
+                    CustomIconsStore.shared.deleteIcons(fileNames: iconFiles)
                     UserDefaults.standard.removeObject(forKey: "payables_ai_advisor_cached_report_v1")
                     resultMessage = "All app data has been erased."
                 }

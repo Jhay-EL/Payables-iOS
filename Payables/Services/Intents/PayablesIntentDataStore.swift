@@ -273,7 +273,9 @@ public final class PayablesIntentDataStore {
         guard !ids.isEmpty else { return [] }
         let context = try requireContext()
         let all = (try? context.fetch(FetchDescriptor<Payable>())) ?? []
-        let byId = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+        let byId = Dictionary(all.map { ($0.id, $0) }) { lhs, rhs in
+            lhs.updatedAt >= rhs.updatedAt ? lhs : rhs
+        }
         return ids.compactMap { id in
             byId[id].map { Self.makeSnapshot(from: $0, now: now, calendar: calendar) }
         }

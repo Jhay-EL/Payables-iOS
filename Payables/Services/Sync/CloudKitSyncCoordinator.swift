@@ -195,9 +195,10 @@ final class CloudKitSyncCoordinator {
         lastRemoteChangeDate = now
         UserDefaults.standard.set(now.timeIntervalSince1970, forKey: lastRemoteSyncKey)
 
-        // 1. Deterministically merge any duplicate categories/payment methods created on separate devices
+        // 1. Deterministically merge any duplicate categories/payment methods/payables created on separate devices
         BackupManager.deduplicateCategories(in: modelContext)
         BackupManager.deduplicatePaymentMethods(in: modelContext)
+        BackupManager.deduplicatePayables(in: modelContext)
 
         // 2. Hydrate synced brand logo assets to local disk (and backfill any missing blobs)
         syncCustomIconsWithDisk(in: modelContext)

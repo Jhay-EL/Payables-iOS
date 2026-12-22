@@ -163,6 +163,27 @@ public nonisolated struct BackupPayload: Codable, Sendable {
     public let categories: [CategoryDTO]
     public let paymentMethods: [PaymentMethodDTO]
     public let payables: [PayableDTO]
+    /// Optional map of `customIconFileName -> Base64-encoded PNG` so custom brand logos
+    /// survive full JSON backup/restore onto fresh devices (omitted when empty).
+    public let iconFiles: [String: String]?
+
+    public init(
+        version: Int,
+        appName: String,
+        exportedAt: Date,
+        categories: [CategoryDTO],
+        paymentMethods: [PaymentMethodDTO],
+        payables: [PayableDTO],
+        iconFiles: [String: String]? = nil
+    ) {
+        self.version = version
+        self.appName = appName
+        self.exportedAt = exportedAt
+        self.categories = categories
+        self.paymentMethods = paymentMethods
+        self.payables = payables
+        self.iconFiles = iconFiles
+    }
 }
 
 // MARK: - Backup Document for SwiftUI fileExporter / fileImporter
