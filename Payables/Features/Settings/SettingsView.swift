@@ -10,6 +10,24 @@
 import SwiftUI
 import SwiftData
 
+enum SettingsRoute: String, Hashable, Identifiable {
+    case notifications
+    case appearance
+    case widgets
+    case security
+    case currency
+    case language
+    case backupRestore
+    case categories
+    case paymentMethods
+    case aiEngine
+    case emailScanner
+    case integrations
+    case about
+
+    var id: String { rawValue }
+}
+
 struct SettingsView: View {
     @Environment(\.appAppearance) private var appearance
 
@@ -23,26 +41,15 @@ struct SettingsView: View {
     @AppStorage("notificationsEnabled") private var notificationsEnabled = true
     @AppStorage("biometricLockEnabled") private var biometricLockEnabled = false
 
-    #if os(macOS)
-    @State private var selectedSettingsPane: SettingsPane = .notifications
+    var externalNavigationPath: Binding<NavigationPath>? = nil
+    @State private var internalNavigationPath = NavigationPath()
 
-    private enum SettingsPane: String, Hashable, Identifiable {
-        case notifications
-        case appearance
-        case widgets
-        case security
-        case currency
-        case language
-        case backupRestore
-        case categories
-        case paymentMethods
-        case aiEngine
-        case emailScanner
-        case integrations
-        case about
-
-        var id: String { rawValue }
+    private var activeNavigationPath: Binding<NavigationPath> {
+        externalNavigationPath ?? $internalNavigationPath
     }
+
+    #if os(macOS)
+    @State private var selectedSettingsPane: SettingsRoute = .notifications
     #endif
 
     var body: some View {
@@ -103,7 +110,7 @@ struct SettingsView: View {
     }
 
     private func macSettingsRow(
-        _ pane: SettingsPane,
+        _ pane: SettingsRoute,
         icon: String,
         tint: Color,
         title: String,
@@ -137,7 +144,13 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var macOSSettingsDetailPane: some View {
-        switch selectedSettingsPane {
+        destinationView(for: selectedSettingsPane)
+    }
+    #endif
+
+    @ViewBuilder
+    private func destinationView(for route: SettingsRoute) -> some View {
+        switch route {
         case .notifications:
             NotificationSettingsView()
         case .appearance:
@@ -166,156 +179,143 @@ struct SettingsView: View {
             AboutSettingsView()
         }
     }
-    #endif
 
     private var iOSSettingsLayout: some View {
-        NavigationStack {
+        NavigationStack(path: activeNavigationPath) {
             List {
                 // MARK: - General
                 Section("General") {
                     settingsLink(
+                        route: .notifications,
                         icon: "bell.fill",
                         tint: .red,
                         title: "Notifications",
                         value: notificationsEnabled ? "On" : "Off"
-                    ) {
-                        NotificationSettingsView()
-                    }
+                    )
 
                     settingsLink(
+                        route: .appearance,
                         icon: "paintbrush.fill",
                         tint: appearance.effectiveAccentColor,
                         title: "Appearance",
                         value: appearance.settingsSummaryLabel
-                    ) {
-                        AppearanceSettingsView()
-                    }
+                    )
 
                     settingsLink(
+                        route: .widgets,
                         icon: "rectangle.3.group.fill",
                         tint: .indigo,
                         title: "Widgets"
-                    ) {
-                        WidgetSettingsView()
-                    }
+                    )
 
                     settingsLink(
+                        route: .security,
                         icon: "lock.shield.fill",
                         tint: .blue,
                         title: "Security",
                         value: biometricLockEnabled ? biometricAuthManager.biometryName : "Off"
-                    ) {
-                        SecuritySettingsView()
-                    }
+                    )
 
                     settingsLink(
+                        route: .currency,
                         icon: "dollarsign.circle.fill",
                         tint: .green,
                         title: "Currency",
                         value: defaultCurrency
-                    ) {
-                        CurrencySettingsView()
-                    }
+                    )
 
                     settingsLink(
+                        route: .language,
                         icon: "globe",
                         tint: .teal,
                         title: "Language",
                         value: LanguageSettingsView.currentLanguageDisplayName
-                    ) {
-                        LanguageSettingsView()
-                    }
+                    )
                 }
                 .nativeAdaptiveRowBackground()
 
                 // MARK: - Data Management
                 Section("Data Management") {
                     settingsLink(
+                        route: .backupRestore,
                         icon: "arrow.clockwise.icloud.fill",
                         tint: .blue,
                         title: "Backup & Restore"
-                    ) {
-                        BackupRestoreSettingsView()
-                    }
+                    )
 
                     settingsLink(
+                        route: .categories,
                         icon: "folder.fill",
                         tint: .orange,
                         title: "Categories"
-                    ) {
-                        CategoryManagerView()
-                    }
+                    )
 
                     settingsLink(
+                        route: .paymentMethods,
                         icon: "creditcard.fill",
                         tint: .mint,
                         title: "Payment Methods"
-                    ) {
-                        PaymentMethodManagerView()
-                    }
+                    )
                 }
                 .nativeAdaptiveRowBackground()
 
                 // MARK: - AI & Integrations
                 Section("AI & Integrations") {
                     settingsLink(
+                        route: .aiEngine,
                         icon: advisorService.isAppleIntelligenceAvailable ? "apple.intelligence" : "cpu.fill",
                         tint: .purple,
                         title: "AI Engine",
                         value: advisorService.isAppleIntelligenceAvailable ? "Apple Intelligence" : "On-Device"
-                    ) {
-                        AiEngineSettingsView()
-                    }
+                    )
 
                     settingsLink(
+                        route: .emailScanner,
                         icon: "envelope.badge.shield.half.filled.fill",
                         tint: .blue,
                         title: "AI Email Scanner",
                         value: emailAccountStore.accounts.isEmpty ? "Off" : "\(emailAccountStore.enabledAccounts.count) Active"
-                    ) {
-                        EmailScannerSettingsView()
-                    }
+                    )
 
                     settingsLink(
+                        route: .integrations,
                         icon: "siri",
                         tint: .pink,
                         title: "Siri & Shortcuts"
-                    ) {
-                        IntegrationsSettingsView()
-                    }
+                    )
                 }
                 .nativeAdaptiveRowBackground()
 
                 // MARK: - Support & Info
                 Section("Support & Info") {
                     settingsLink(
+                        route: .about,
                         icon: "info.circle.fill",
                         tint: .gray,
                         title: "About Payables"
-                    ) {
-                        AboutSettingsView()
-                    }
+                    )
                 }
                 .nativeAdaptiveRowBackground()
             }
             .nativeGroupedListStyle()
             .navigationTitle("Settings")
+            .navigationDestination(for: SettingsRoute.self) { route in
+                destinationView(for: route)
+            }
             .onAppear {
                 biometricAuthManager.updateBiometryType()
             }
         }
     }
 
-    private func settingsLink<Destination: View>(
+    private func settingsLink(
+        route: SettingsRoute,
         icon: String,
         tint: Color,
         title: String,
-        value: String? = nil,
-        @ViewBuilder destination: () -> Destination
+        value: String? = nil
     ) -> some View {
-        NavigationLink {
-            destination()
-        } label: {
+        NavigationLink(value: route) {
             SettingsMenuRow(
                 icon: icon,
                 tint: tint,

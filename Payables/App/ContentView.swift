@@ -26,6 +26,9 @@ struct ContentView: View {
 
     @State private var selectedTab: TabItem = Self.initialTab()
     @State private var compactPayablesFilter: PayableFilter = .all
+    @State private var dashboardNavigationPath = NavigationPath()
+    @State private var payablesNavigationPath = NavigationPath()
+    @State private var settingsNavigationPath = NavigationPath()
     @State private var dashboardResetTrigger: Int = 0
     @State private var sidebarSelection: SidebarItem? = Self.initialSidebarItem()
     @State private var splitDestination: SplitDetailDestination = Self.initialSplitDestination()
@@ -337,6 +340,7 @@ struct ContentView: View {
                 splitDestination = .payables(.all)
             } else {
                 compactPayablesFilter = .all
+                resetNavigationPathWithoutAnimation(&payablesNavigationPath)
                 selectedTab = .payables
             }
             #endif
@@ -350,6 +354,7 @@ struct ContentView: View {
                 splitDestination = .payables(.thisWeek)
             } else {
                 compactPayablesFilter = .thisWeek
+                resetNavigationPathWithoutAnimation(&payablesNavigationPath)
                 selectedTab = .payables
             }
             #endif
@@ -363,6 +368,7 @@ struct ContentView: View {
                 splitDestination = .payables(.thisMonth)
             } else {
                 compactPayablesFilter = .thisMonth
+                resetNavigationPathWithoutAnimation(&payablesNavigationPath)
                 selectedTab = .payables
             }
             #endif
@@ -476,40 +482,98 @@ struct ContentView: View {
 
     // MARK: - iPhone Compact Layout (TabView)
 
-    private func navigateBackToDashboard() {
-        dashboardResetTrigger += 1
-        withAnimation {
-            selectedTab = .dashboard
+    private func resetNavigationPathWithoutAnimation(_ path: inout NavigationPath) {
+        guard !path.isEmpty else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            path = NavigationPath()
         }
+    }
+
+    private func navigateBackToDashboard() {
+        resetNavigationPathWithoutAnimation(&dashboardNavigationPath)
+        dashboardResetTrigger += 1
+        selectedTab = .dashboard
+    }
+
+    private func navigateToManageCategories() {
+        var newPath = NavigationPath()
+        newPath.append(SettingsRoute.categories)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            settingsNavigationPath = newPath
+        }
+        selectedTab = .settings
+    }
+
+    private var compactTabSelection: Binding<TabItem> {
+        Binding(
+            get: { selectedTab },
+            set: { newTab in
+                let isReselecting = (newTab == selectedTab)
+                switch newTab {
+                case .dashboard:
+                    if isReselecting {
+                        if !dashboardNavigationPath.isEmpty {
+                            dashboardNavigationPath = NavigationPath()
+                        }
+                    } else {
+                        resetNavigationPathWithoutAnimation(&dashboardNavigationPath)
+                    }
+                    dashboardResetTrigger += 1
+
+                case .payables:
+                    if compactPayablesFilter != .all {
+                        compactPayablesFilter = .all
+                    }
+                    if isReselecting && !payablesNavigationPath.isEmpty {
+                        payablesNavigationPath = NavigationPath()
+                    }
+
+                case .insights:
+                    break
+
+                case .settings:
+                    if isReselecting && !settingsNavigationPath.isEmpty {
+                        settingsNavigationPath = NavigationPath()
+                    }
+                }
+
+                if !isReselecting {
+                    selectedTab = newTab
+                }
+            }
+        )
     }
 
     @ViewBuilder
     private var iOSCompactLayout: some View {
-        TabView(selection: $selectedTab) {
-            DashboardView(resetNavigationTrigger: dashboardResetTrigger)
-                .tabItem {
-                    Label("Dashboard", systemImage: "square.grid.2x2.fill")
-                }
-                .tag(TabItem.dashboard)
+        TabView(selection: compactTabSelection) {
+            Tab("Dashboard", systemImage: "square.grid.2x2.fill", value: TabItem.dashboard) {
+                DashboardView(
+                    onManageCategories: navigateToManageCategories,
+                    resetNavigationTrigger: dashboardResetTrigger,
+                    navigationPath: $dashboardNavigationPath
+                )
+            }
 
-            PayablesListView(filter: compactPayablesFilter, onBack: navigateBackToDashboard)
-                .id(compactPayablesFilter.id)
-                .tabItem {
-                    Label("Payables", systemImage: "list.bullet.rectangle.portrait.fill")
-                }
-                .tag(TabItem.payables)
+            Tab("Payables", systemImage: "list.bullet.rectangle.portrait.fill", value: TabItem.payables) {
+                PayablesListView(
+                    filter: compactPayablesFilter,
+                    onBack: navigateBackToDashboard,
+                    externalNavigationPath: $payablesNavigationPath
+                )
+            }
 
-            InsightsView(onBack: navigateBackToDashboard)
-                .tabItem {
-                    Label("Insights", systemImage: "chart.pie.fill")
-                }
-                .tag(TabItem.insights)
+            Tab("Insights", systemImage: "chart.pie.fill", value: TabItem.insights) {
+                InsightsView(onBack: navigateBackToDashboard)
+            }
 
-            SettingsView()
-                .tabItem {
-                    Label("Settings", systemImage: "gearshape.fill")
-                }
-                .tag(TabItem.settings)
+            Tab("Settings", systemImage: "gearshape.fill", value: TabItem.settings) {
+                SettingsView(externalNavigationPath: $settingsNavigationPath)
+            }
         }
     }
 

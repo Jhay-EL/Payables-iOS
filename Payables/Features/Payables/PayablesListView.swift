@@ -23,7 +23,9 @@ struct PayablesListView: View {
     var filter: PayableFilter = .all
     var embedInNavigationStack: Bool = true
     var onBack: (() -> Void)? = nil
+    var externalNavigationPath: Binding<NavigationPath>? = nil
 
+    @State private var internalNavigationPath = NavigationPath()
     @State private var searchText: String = ""
     @State private var selectedBillingCycle: BillingCycle? = nil
     @State private var selectedPaymentMethodIDs: Set<UUID> = []
@@ -214,17 +216,26 @@ struct PayablesListView: View {
     }
     #endif
 
+    private var activeNavigationPath: Binding<NavigationPath> {
+        externalNavigationPath ?? $internalNavigationPath
+    }
+
     // MARK: - Body
 
     var body: some View {
         Group {
             if embedInNavigationStack {
-                NavigationStack {
+                NavigationStack(path: activeNavigationPath) {
                     listContent
                 }
             } else {
                 listContent
             }
+        }
+        .onChange(of: filter) { _, _ in
+            searchText = ""
+            selectedBillingCycle = nil
+            selectedPaymentMethodIDs.removeAll()
         }
         .task(id: "\(defaultCurrency)-\(allPayables.contains { $0.currencyCode.uppercased() != defaultCurrency.uppercased() })") {
             let hasForeign = allPayables.contains { $0.currencyCode.uppercased() != defaultCurrency.uppercased() }
@@ -307,6 +318,9 @@ struct PayablesListView: View {
         }
         .adaptiveSearchable(text: $searchText, prompt: "Search payables")
         .navigationTitle(effectiveNavigationTitle)
+        .navigationDestination(for: Payable.self) { payable in
+            PayableDetailView(payable: payable)
+        }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -466,9 +480,7 @@ struct PayablesListView: View {
             } else {
                 Section("\(displayedPayables.count) \(displayedPayables.count == 1 ? "Payable" : "Payables")") {
                     ForEach(displayedPayables) { payable in
-                        NavigationLink {
-                            PayableDetailView(payable: payable)
-                        } label: {
+                        NavigationLink(value: payable) {
                             NativePayableRow(
                                 payable: payable,
                                 defaultCurrency: defaultCurrency,

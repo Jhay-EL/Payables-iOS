@@ -6,6 +6,15 @@
 import SwiftUI
 import SwiftData
 
+enum DashboardRoute: Hashable {
+    case payables(PayableFilter)
+    case payableDetail(Payable)
+    case insights
+    case aiAdvisor
+    case priceTracker
+    case categoryManager
+}
+
 struct DashboardView: View {
     @Environment(\.modelContext) var modelContext
     @Environment(\.appAppearance) var appearance
@@ -29,23 +38,27 @@ struct DashboardView: View {
     var onOpenPriceTracker: (() -> Void)? = nil
     var onManageCategories: (() -> Void)? = nil
     var resetNavigationTrigger: Int = 0
+    var externalNavigationPath: Binding<NavigationPath>? = nil
 
     @State var priceTrackerService = PriceIncreaseTrackerService.shared
     @State var exchangeService = CurrencyExchangeService.shared
-    @State var navigationFilter: PayableFilter?
+    @State var internalNavigationPath = NavigationPath()
     @State var selectedPayableForDetail: Payable?
     @State var payableToEdit: Payable?
-    @State var showingInsightsPush = false
-    @State var showingAiAdvisorPush = false
-    @State var showingPriceTrackerPush = false
     @State var showingAddPayableSheet = false
     @State var showingAddCategorySheet = false
     @State var showingEmailScannerSheet = false
-    @State var showingCategoryManager = false
     #if os(macOS)
     @State var macContainerWidth: CGFloat = 920
     #endif
 
+    var activeNavigationPath: Binding<NavigationPath> {
+        externalNavigationPath ?? $internalNavigationPath
+    }
+
+    func pushRoute(_ route: DashboardRoute) {
+        activeNavigationPath.wrappedValue.append(route)
+    }
 
     init(
         selectedFilter: PayableFilter? = nil,
@@ -54,7 +67,8 @@ struct DashboardView: View {
         onOpenAiAdvisor: (() -> Void)? = nil,
         onOpenPriceTracker: (() -> Void)? = nil,
         onManageCategories: (() -> Void)? = nil,
-        resetNavigationTrigger: Int = 0
+        resetNavigationTrigger: Int = 0,
+        navigationPath: Binding<NavigationPath>? = nil
     ) {
         self.selectedFilter = selectedFilter
         self.onSelectFilter = onSelectFilter
@@ -63,6 +77,7 @@ struct DashboardView: View {
         self.onOpenPriceTracker = onOpenPriceTracker
         self.onManageCategories = onManageCategories
         self.resetNavigationTrigger = resetNavigationTrigger
+        self.externalNavigationPath = navigationPath
     }
 
     // MARK: - Derived Data (Matching Android Dashboard Logic)
@@ -108,7 +123,7 @@ struct DashboardView: View {
         if let onSelectFilter {
             onSelectFilter(filter)
         } else {
-            navigationFilter = filter
+            pushRoute(.payables(filter))
         }
     }
 
@@ -119,25 +134,23 @@ struct DashboardView: View {
             if onSelectFilter != nil {
                 dashboardScrollContent
             } else {
-                NavigationStack {
+                NavigationStack(path: activeNavigationPath) {
                     dashboardScrollContent
-                        .navigationDestination(item: $navigationFilter) { filter in
-                            PayablesListView(filter: filter, embedInNavigationStack: false)
-                        }
-                        .navigationDestination(item: $selectedPayableForDetail) { payable in
-                            PayableDetailView(payable: payable)
-                        }
-                        .navigationDestination(isPresented: $showingInsightsPush) {
-                            InsightsView(embedInNavigationStack: false)
-                        }
-                        .navigationDestination(isPresented: $showingAiAdvisorPush) {
-                            AiAdvisorView(embedInNavigationStack: false)
-                        }
-                        .navigationDestination(isPresented: $showingPriceTrackerPush) {
-                            PriceIncreaseTrackerView(embedInNavigationStack: false)
-                        }
-                        .navigationDestination(isPresented: $showingCategoryManager) {
-                            CategoryManagerView()
+                        .navigationDestination(for: DashboardRoute.self) { route in
+                            switch route {
+                            case .payables(let filter):
+                                PayablesListView(filter: filter, embedInNavigationStack: false)
+                            case .payableDetail(let payable):
+                                PayableDetailView(payable: payable)
+                            case .insights:
+                                InsightsView(embedInNavigationStack: false)
+                            case .aiAdvisor:
+                                AiAdvisorView(embedInNavigationStack: false)
+                            case .priceTracker:
+                                PriceIncreaseTrackerView(embedInNavigationStack: false)
+                            case .categoryManager:
+                                CategoryManagerView()
+                            }
                         }
                 }
             }
@@ -178,12 +191,10 @@ struct DashboardView: View {
             .macOSSheetFrame(minWidth: 620, idealWidth: 680, minHeight: 540, idealHeight: 620)
         }
         .onChange(of: resetNavigationTrigger) { _, _ in
-            navigationFilter = nil
+            if !activeNavigationPath.wrappedValue.isEmpty {
+                activeNavigationPath.wrappedValue = NavigationPath()
+            }
             selectedPayableForDetail = nil
-            showingInsightsPush = false
-            showingAiAdvisorPush = false
-            showingPriceTrackerPush = false
-            showingCategoryManager = false
         }
     }
 
@@ -338,7 +349,7 @@ struct DashboardView: View {
                         if let onOpenInsights {
                             onOpenInsights()
                         } else {
-                            showingInsightsPush = true
+                            pushRoute(.insights)
                         }
                     }
 
@@ -514,7 +525,7 @@ struct DashboardView: View {
                     if let onManageCategories {
                         onManageCategories()
                     } else {
-                        showingCategoryManager = true
+                        pushRoute(.categoryManager)
                     }
                 }
             )
@@ -595,7 +606,7 @@ struct DashboardView: View {
                     if let onOpenInsights {
                         onOpenInsights()
                     } else {
-                        showingInsightsPush = true
+                        pushRoute(.insights)
                     }
                 }
 
@@ -612,7 +623,7 @@ struct DashboardView: View {
                     if let onOpenAiAdvisor {
                         onOpenAiAdvisor()
                     } else {
-                        showingAiAdvisorPush = true
+                        pushRoute(.aiAdvisor)
                     }
                 }
 
@@ -629,7 +640,7 @@ struct DashboardView: View {
                     if let onOpenPriceTracker {
                         onOpenPriceTracker()
                     } else {
-                        showingPriceTrackerPush = true
+                        pushRoute(.priceTracker)
                     }
                 }
             }

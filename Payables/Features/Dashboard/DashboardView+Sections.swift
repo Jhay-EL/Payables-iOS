@@ -63,7 +63,11 @@ extension DashboardView {
                                 defaultCurrency: defaultCurrency,
                                 rateTable: exchangeService.rateTable
                             ) {
-                                selectedPayableForDetail = payable
+                                if onSelectFilter != nil {
+                                    selectedPayableForDetail = payable
+                                } else {
+                                    pushRoute(.payableDetail(payable))
+                                }
                             }
                             .frame(width: 218, height: 138)
                         }
@@ -130,9 +134,15 @@ extension DashboardView {
             HStack {
                 Text("Categories")
                 Spacer()
-                if onSelectFilter == nil {
+                if let onManageCategories {
                     Button("Manage") {
-                        showingCategoryManager = true
+                        onManageCategories()
+                    }
+                    .font(.subheadline)
+                    .textCase(nil)
+                } else if onSelectFilter == nil {
+                    Button("Manage") {
+                        pushRoute(.categoryManager)
                     }
                     .font(.subheadline)
                     .textCase(nil)
@@ -152,7 +162,7 @@ extension DashboardView {
                 subtitle: insightsSubtitle,
                 iconName: "chart.bar.xaxis",
                 tint: appearance.effectiveAccentColor,
-                destination: { InsightsView(embedInNavigationStack: false) },
+                route: .insights,
                 splitAction: onOpenInsights
             )
 
@@ -164,7 +174,7 @@ extension DashboardView {
                     : "Spot overlaps, simulate cuts & ask AI",
                 iconName: "sparkles",
                 tint: .purple,
-                destination: { AiAdvisorView(embedInNavigationStack: false) },
+                route: .aiAdvisor,
                 splitAction: onOpenAiAdvisor
             )
 
@@ -178,7 +188,7 @@ extension DashboardView {
                 tint: alertCount > 0 ? .red : .teal,
                 badgeCount: alertCount > 0 ? alertCount : nil,
                 badgeTint: .red,
-                destination: { PriceIncreaseTrackerView(embedInNavigationStack: false) },
+                route: .priceTracker,
                 splitAction: onOpenPriceTracker
             )
         }
@@ -276,9 +286,7 @@ extension DashboardView {
             .appRowDensity()
             .nativeAdaptiveRowBackground(highlight: isSelected ? tint.opacity(0.12) : nil)
         } else {
-            NavigationLink {
-                PayablesListView(filter: filter, embedInNavigationStack: false)
-            } label: {
+            NavigationLink(value: DashboardRoute.payables(filter)) {
                 HStack(spacing: NativeMetrics.iconToLabelSpacing) {
                     NativeIconBadge(systemName: iconName, tint: tint)
 
@@ -300,7 +308,7 @@ extension DashboardView {
     }
 
     @ViewBuilder
-    func featureRow<Destination: View>(
+    func featureRow(
         title: String,
         subtitle: String,
         subtitleColor: Color = .secondary,
@@ -308,7 +316,7 @@ extension DashboardView {
         tint: Color,
         badgeCount: Int? = nil,
         badgeTint: Color = .red,
-        @ViewBuilder destination: () -> Destination,
+        route: DashboardRoute,
         splitAction: (() -> Void)?
     ) -> some View {
         let rowContent = HStack(alignment: .center, spacing: NativeMetrics.featureRowIconToLabelSpacing) {
@@ -360,9 +368,7 @@ extension DashboardView {
             .buttonStyle(.plain)
             .appRowDensity(extraVerticalPadding: 4)
         } else {
-            NavigationLink {
-                destination()
-            } label: {
+            NavigationLink(value: route) {
                 rowContent
             }
             .appRowDensity(extraVerticalPadding: 4)
