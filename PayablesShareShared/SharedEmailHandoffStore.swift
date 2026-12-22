@@ -57,33 +57,42 @@ public nonisolated enum SharedEmailHandoffStore {
         }
     }
 
-    /// Appends shared payloads to the pending App Group handoff queue.
+    /// Appends shared payloads to the pending App Group handoff queue using `NSFileCoordinator`
+    /// so writes from the Share Extension never race with reads/clears in the main app.
     public static func enqueue(_ items: [SharedEmailPayload], directory: URL? = nil) {
         let nonEmpty = items.filter { !$0.rawContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard !nonEmpty.isEmpty else { return }
 
         let targetDir = directory ?? defaultDirectoryURL()
-        var existing = loadPending(directory: targetDir)
-        existing.append(contentsOf: nonEmpty)
-        // Keep queue bounded to the 25 most recent shared items
-        if existing.count > 25 {
-            existing = Array(existing.suffix(25))
-        }
+        let url = fileURL(in: targetDir)
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        var coordinationError: NSError?
+        coordinator.coordinate(writingItemAt: url, options: .forMerging, error: &coordinationError) { coordinatedURL in
+            var existing = readItemsLocked(from: coordinatedURL)
+            existing.append(contentsOf: nonEmpty)
+            // Keep queue bounded to the 25 most recent shared items
+            if existing.count > 25 {
+                existing = Array(existing.suffix(25))
+            }
 
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        guard let data = try? encoder.encode(existing) else { return }
-        try? data.write(to: fileURL(in: targetDir), options: .atomic)
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            guard let data = try? encoder.encode(existing) else { return }
+            try? data.write(to: coordinatedURL, options: .atomic)
+        }
     }
 
     /// Reads currently queued shared payloads without deleting them.
     public static func loadPending(directory: URL? = nil) -> [SharedEmailPayload] {
         let targetDir = directory ?? defaultDirectoryURL()
         let url = fileURL(in: targetDir)
-        guard let data = try? Data(contentsOf: url) else { return [] }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([SharedEmailPayload].self, from: data)) ?? []
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        var coordinationError: NSError?
+        var result: [SharedEmailPayload] = []
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinatedURL in
+            result = readItemsLocked(from: coordinatedURL)
+        }
+        return result
     }
 
     /// Returns true if there is at least one queued shared email waiting to be scanned.
@@ -91,17 +100,35 @@ public nonisolated enum SharedEmailHandoffStore {
         !loadPending(directory: directory).isEmpty
     }
 
-    /// Atomically loads and clears all pending shared payloads.
+    /// Atomically loads and clears all pending shared payloads under a coordinated write lock.
     public static func consumePending(directory: URL? = nil) -> [SharedEmailPayload] {
         let targetDir = directory ?? defaultDirectoryURL()
-        let items = loadPending(directory: targetDir)
-        clearAll(directory: targetDir)
+        let url = fileURL(in: targetDir)
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        var coordinationError: NSError?
+        var items: [SharedEmailPayload] = []
+        coordinator.coordinate(writingItemAt: url, options: .forDeleting, error: &coordinationError) { coordinatedURL in
+            items = readItemsLocked(from: coordinatedURL)
+            try? FileManager.default.removeItem(at: coordinatedURL)
+        }
         return items
     }
 
     /// Deletes any queued shared payloads.
     public static func clearAll(directory: URL? = nil) {
         let targetDir = directory ?? defaultDirectoryURL()
-        try? FileManager.default.removeItem(at: fileURL(in: targetDir))
+        let url = fileURL(in: targetDir)
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        var coordinationError: NSError?
+        coordinator.coordinate(writingItemAt: url, options: .forDeleting, error: &coordinationError) { coordinatedURL in
+            try? FileManager.default.removeItem(at: coordinatedURL)
+        }
+    }
+
+    private static func readItemsLocked(from url: URL) -> [SharedEmailPayload] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode([SharedEmailPayload].self, from: data)) ?? []
     }
 }
