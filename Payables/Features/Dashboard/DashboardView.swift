@@ -18,6 +18,10 @@ enum DashboardRoute: Hashable {
 struct DashboardView: View {
     @Environment(\.modelContext) var modelContext
     @Environment(\.appAppearance) var appearance
+    #if os(iOS)
+    @Environment(\.hasVerticalSideBar) var hasVerticalSideBar
+    @Environment(\.isDuoLockedLeftPane) var isDuoLockedLeftPane
+    #endif
 
     @AppStorage("defaultCurrency") var defaultCurrency = "USD"
     @AppStorage("reminderDaysBefore") var reminderDaysBefore = 1
@@ -37,6 +41,7 @@ struct DashboardView: View {
     var onOpenAiAdvisor: (() -> Void)? = nil
     var onOpenPriceTracker: (() -> Void)? = nil
     var onManageCategories: (() -> Void)? = nil
+    var showAddToolbarButton: Bool = true
     var resetNavigationTrigger: Int = 0
     var externalNavigationPath: Binding<NavigationPath>? = nil
 
@@ -67,6 +72,7 @@ struct DashboardView: View {
         onOpenAiAdvisor: (() -> Void)? = nil,
         onOpenPriceTracker: (() -> Void)? = nil,
         onManageCategories: (() -> Void)? = nil,
+        showAddToolbarButton: Bool = true,
         resetNavigationTrigger: Int = 0,
         navigationPath: Binding<NavigationPath>? = nil
     ) {
@@ -76,6 +82,7 @@ struct DashboardView: View {
         self.onOpenAiAdvisor = onOpenAiAdvisor
         self.onOpenPriceTracker = onOpenPriceTracker
         self.onManageCategories = onManageCategories
+        self.showAddToolbarButton = showAddToolbarButton
         self.resetNavigationTrigger = resetNavigationTrigger
         self.externalNavigationPath = navigationPath
     }
@@ -143,11 +150,35 @@ struct DashboardView: View {
                             case .payableDetail(let payable):
                                 PayableDetailView(payable: payable)
                             case .insights:
+                                #if os(iOS)
+                                InsightsView(
+                                    embedInNavigationStack: false,
+                                    onAddPayable: hasVerticalSideBar ? { showingAddPayableSheet = true } : nil,
+                                    onAddCategory: hasVerticalSideBar ? { showingAddCategorySheet = true } : nil
+                                )
+                                #else
                                 InsightsView(embedInNavigationStack: false)
+                                #endif
                             case .aiAdvisor:
+                                #if os(iOS)
+                                AiAdvisorView(
+                                    embedInNavigationStack: false,
+                                    onAddPayable: hasVerticalSideBar ? { showingAddPayableSheet = true } : nil,
+                                    onAddCategory: hasVerticalSideBar ? { showingAddCategorySheet = true } : nil
+                                )
+                                #else
                                 AiAdvisorView(embedInNavigationStack: false)
+                                #endif
                             case .priceTracker:
+                                #if os(iOS)
+                                PriceIncreaseTrackerView(
+                                    embedInNavigationStack: false,
+                                    onAddPayable: hasVerticalSideBar ? { showingAddPayableSheet = true } : nil,
+                                    onAddCategory: hasVerticalSideBar ? { showingAddCategorySheet = true } : nil
+                                )
+                                #else
                                 PriceIncreaseTrackerView(embedInNavigationStack: false)
+                                #endif
                             case .categoryManager:
                                 CategoryManagerView()
                             }
@@ -241,22 +272,14 @@ struct DashboardView: View {
                 .help("New Payable (⌘N)")
             }
             #else
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button {
-                        showingAddPayableSheet = true
-                    } label: {
-                        Label("Add Payable", systemImage: "plus.circle")
-                    }
-
-                    Button {
-                        showingAddCategorySheet = true
-                    } label: {
-                        Label("Add Category", systemImage: "folder.badge.plus")
-                    }
-                } label: {
-                    Label("Add", systemImage: "plus")
+            if showAddToolbarButton {
+                ToolbarItem(placement: .primaryAction) {
+                    SideBarAddControl(
+                        onAddPayable: { showingAddPayableSheet = true },
+                        onAddCategory: { showingAddCategorySheet = true }
+                    )
                 }
+                .preferVerticalBarAxis()
             }
             #endif
         }
@@ -280,6 +303,20 @@ struct DashboardView: View {
 
     var iOSDashboardListContent: some View {
         List {
+            #if os(iOS)
+            if isDuoLockedLeftPane {
+                Section {
+                    Text("Payables")
+                        .font(.largeTitle.bold())
+                        .foregroundStyle(.primary)
+                        .listRowInsets(EdgeInsets(top: 28, leading: 20, bottom: 0, trailing: 20))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+                .listSectionMargins(.horizontal, 0)
+            }
+            #endif
+
             // 1. Overview Section (All, This Week, This Month)
             overviewSection
 

@@ -71,6 +71,7 @@ struct PaymentMethodManagerView: View {
                 }
                 .help("Add Payment Method")
             }
+            .preferVerticalBarAxis()
         }
         .sheet(isPresented: $showingAddMethod) {
             PaymentMethodEditorSheet(editingMethod: nil)

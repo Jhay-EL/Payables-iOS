@@ -23,6 +23,7 @@ struct PayablesListView: View {
     var filter: PayableFilter = .all
     var embedInNavigationStack: Bool = true
     var onBack: (() -> Void)? = nil
+    var onAddCategory: (() -> Void)? = nil
     var externalNavigationPath: Binding<NavigationPath>? = nil
 
     @State private var internalNavigationPath = NavigationPath()
@@ -402,16 +403,18 @@ struct PayablesListView: View {
                 }
             }
 
+            if onAddCategory != nil || (!filter.isPausedList && !filter.isFinishedList) {
+                ToolbarItem(placement: .primaryAction) {
+                    SideBarAddControl(
+                        onAddPayable: { showingAddSheet = true },
+                        onAddCategory: onAddCategory
+                    )
+                }
+                .preferVerticalBarAxis()
+            }
+
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    if !filter.isPausedList && !filter.isFinishedList {
-                        Button {
-                            showingAddSheet = true
-                        } label: {
-                            Label("Add Payable", systemImage: "plus")
-                        }
-                    }
-
                     Button {
                         showingFilterSheet = true
                     } label: {
@@ -447,6 +450,7 @@ struct PayablesListView: View {
                 }
                 .accessibilityLabel("Payables Options")
             }
+            .preferVerticalBarAxis()
             #endif
         }
     }

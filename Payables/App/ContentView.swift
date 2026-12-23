@@ -12,6 +12,7 @@ import CoreSpotlight
 struct ContentView: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.hasVerticalSideBar) private var hasVerticalSideBar
     #endif
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var modelContext
@@ -29,11 +30,13 @@ struct ContentView: View {
     @State private var dashboardNavigationPath = NavigationPath()
     @State private var payablesNavigationPath = NavigationPath()
     @State private var settingsNavigationPath = NavigationPath()
+    @State private var selectedSettingsRoute: SettingsRoute = .notifications
     @State private var dashboardResetTrigger: Int = 0
     @State private var sidebarSelection: SidebarItem? = Self.initialSidebarItem()
     @State private var splitDestination: SplitDetailDestination = Self.initialSplitDestination()
     @State private var deepLinkedPayable: Payable? = nil
     @State private var showingDeepLinkAddPayable = false
+    @State private var showingDuoAddCategorySheet = false
     @State private var showingNotificationAiAdvisor = false
     @State private var pendingDeepLink: WidgetDeepLink? = nil
     @State private var sharedEmailScanTarget: EmailScanLaunchTarget? = nil
@@ -259,6 +262,10 @@ struct ContentView: View {
             }
             .macOSSheetFrame(minWidth: 560, idealWidth: 590, minHeight: 600, idealHeight: 690)
         }
+        .sheet(isPresented: $showingDuoAddCategorySheet) {
+            QuickAddCategorySheet()
+                .macOSSheetFrame(minWidth: 440, idealWidth: 460, minHeight: 420, idealHeight: 460)
+        }
         #if os(macOS)
         .sheet(isPresented: $showingGlobalNewPayableSheet) {
             NavigationStack {
@@ -297,6 +304,9 @@ struct ContentView: View {
             sidebarSelection = .aiAdvisor
             #elseif os(iOS)
             if horizontalSizeClass == .regular {
+                if hasVerticalSideBar {
+                    selectedTab = .dashboard
+                }
                 splitDestination = .aiAdvisor
             } else {
                 showingNotificationAiAdvisor = true
@@ -337,6 +347,9 @@ struct ContentView: View {
             sidebarSelection = .allPayables
             #else
             if horizontalSizeClass == .regular {
+                if hasVerticalSideBar {
+                    selectedTab = .dashboard
+                }
                 splitDestination = .payables(.all)
             } else {
                 compactPayablesFilter = .all
@@ -351,6 +364,9 @@ struct ContentView: View {
             sidebarSelection = .thisWeek
             #else
             if horizontalSizeClass == .regular {
+                if hasVerticalSideBar {
+                    selectedTab = .dashboard
+                }
                 splitDestination = .payables(.thisWeek)
             } else {
                 compactPayablesFilter = .thisWeek
@@ -365,6 +381,9 @@ struct ContentView: View {
             sidebarSelection = .thisMonth
             #else
             if horizontalSizeClass == .regular {
+                if hasVerticalSideBar {
+                    selectedTab = .dashboard
+                }
                 splitDestination = .payables(.thisMonth)
             } else {
                 compactPayablesFilter = .thisMonth
@@ -472,7 +491,9 @@ struct ContentView: View {
         #if os(macOS)
         macOSLayout
         #else
-        if horizontalSizeClass == .regular {
+        if hasVerticalSideBar {
+            iPhoneDuoTabLayout
+        } else if horizontalSizeClass == .regular {
             padOSLayout
         } else {
             iOSCompactLayout
@@ -498,6 +519,18 @@ struct ContentView: View {
     }
 
     private func navigateToManageCategories() {
+        selectedSettingsRoute = .categories
+        #if os(iOS)
+        if horizontalSizeClass != .regular {
+            var newPath = NavigationPath()
+            newPath.append(SettingsRoute.categories)
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                settingsNavigationPath = newPath
+            }
+        }
+        #else
         var newPath = NavigationPath()
         newPath.append(SettingsRoute.categories)
         var transaction = Transaction()
@@ -505,6 +538,7 @@ struct ContentView: View {
         withTransaction(transaction) {
             settingsNavigationPath = newPath
         }
+        #endif
         selectedTab = .settings
     }
 
@@ -572,16 +606,114 @@ struct ContentView: View {
             }
 
             Tab("Settings", systemImage: "gearshape.fill", value: TabItem.settings) {
-                SettingsView(externalNavigationPath: $settingsNavigationPath)
+                SettingsView(
+                    externalNavigationPath: $settingsNavigationPath,
+                    externalSelectedRoute: $selectedSettingsRoute
+                )
             }
         }
     }
 
-    // MARK: - iPadOS & Foldable Unfolded Layout (Dual-Pane Dashboard + Payables)
+    // MARK: - iPhone Duo Vertical Side Bar Layout (Folded & Unfolded)
+
+    #if os(iOS)
+    @ViewBuilder
+    private var iPhoneDuoTabLayout: some View {
+        TabView(selection: compactTabSelection) {
+            Tab("Dashboard", systemImage: "square.grid.2x2.fill", value: TabItem.dashboard) {
+                if horizontalSizeClass == .regular {
+                    duoDashboardSplitLayout
+                } else {
+                    DashboardView(
+                        onManageCategories: navigateToManageCategories,
+                        resetNavigationTrigger: dashboardResetTrigger,
+                        navigationPath: $dashboardNavigationPath
+                    )
+                }
+            }
+
+            Tab("Payables", systemImage: "list.bullet.rectangle.portrait.fill", value: TabItem.payables) {
+                PayablesListView(
+                    filter: compactPayablesFilter,
+                    externalNavigationPath: $payablesNavigationPath
+                )
+            }
+
+            Tab("Insights", systemImage: "chart.pie.fill", value: TabItem.insights) {
+                InsightsView(
+                    onAddPayable: { showingDeepLinkAddPayable = true },
+                    onAddCategory: { showingDuoAddCategorySheet = true }
+                )
+            }
+
+            Tab("Settings", systemImage: "gearshape.fill", value: TabItem.settings) {
+                SettingsView(
+                    externalNavigationPath: $settingsNavigationPath,
+                    externalSelectedRoute: $selectedSettingsRoute
+                )
+            }
+        }
+        .tabViewStyle(.tabBarOnly)
+        .configureVerticalSideBarNavigation()
+    }
+
+    @ViewBuilder
+    private var duoDashboardSplitLayout: some View {
+        LockedDualPaneView {
+            DashboardView(
+                selectedFilter: {
+                    if case .payables(let filter) = splitDestination { return filter }
+                    return nil
+                }(),
+                onSelectFilter: { filter in
+                    splitDestination = .payables(filter)
+                },
+                onOpenInsights: {
+                    splitDestination = .insights
+                },
+                onOpenAiAdvisor: {
+                    splitDestination = .aiAdvisor
+                },
+                onOpenPriceTracker: {
+                    splitDestination = .priceTracker
+                },
+                onManageCategories: navigateToManageCategories,
+                showAddToolbarButton: false
+            )
+        } detail: {
+            switch splitDestination {
+            case .payables(let filter):
+                PayablesListView(
+                    filter: filter,
+                    onAddCategory: { showingDuoAddCategorySheet = true }
+                )
+                .id(filter.id)
+            case .insights:
+                InsightsView(
+                    onAddPayable: { showingDeepLinkAddPayable = true },
+                    onAddCategory: { showingDuoAddCategorySheet = true }
+                )
+            case .aiAdvisor:
+                AiAdvisorView(
+                    onAddPayable: { showingDeepLinkAddPayable = true },
+                    onAddCategory: { showingDuoAddCategorySheet = true }
+                )
+            case .priceTracker:
+                PriceIncreaseTrackerView(
+                    onAddPayable: { showingDeepLinkAddPayable = true },
+                    onAddCategory: { showingDuoAddCategorySheet = true }
+                )
+            }
+        }
+    }
+    #endif
+
+    // MARK: - iPadOS Layout (Dual-Pane Dashboard + Payables)
 
     @ViewBuilder
     private var padOSLayout: some View {
-        NavigationSplitView {
+        #if os(iOS)
+        LockedDualPaneView {
             DashboardView(
                 selectedFilter: {
                     if case .payables(let filter) = splitDestination { return filter }
@@ -600,7 +732,6 @@ struct ContentView: View {
                     splitDestination = .priceTracker
                 }
             )
-            .navigationSplitViewColumnWidth(min: 320, ideal: 360, max: 420)
         } detail: {
             switch splitDestination {
             case .payables(let filter):
@@ -614,6 +745,9 @@ struct ContentView: View {
                 PriceIncreaseTrackerView()
             }
         }
+        #else
+        EmptyView()
+        #endif
     }
 
     // MARK: - macOS Layout (Desktop Multi-column)

@@ -63,6 +63,7 @@ struct CategoryManagerView: View {
                 }
                 .help("New Category (⇧⌘N)")
             }
+            .preferVerticalBarAxis()
         }
         .sheet(isPresented: $showingAddCategory) {
             CategoryEditorSheet(editingCategory: nil)
