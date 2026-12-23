@@ -67,9 +67,10 @@ struct CustomIconsPickerView: View {
         initialQuery: String = "",
         onSelect: @escaping (_ fileName: String, _ brandColorHexes: [String]) -> Void
     ) {
-        self.initialQuery = initialQuery
+        let trimmedInitial = initialQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.initialQuery = trimmedInitial
         self.onSelect = onSelect
-        self._searchQuery = State(initialValue: "")
+        self._searchQuery = State(initialValue: trimmedInitial)
         self._savedIcons = State(initialValue: CustomIconsStore.shared.listIcons())
         self._catalogMatches = State(initialValue: [])
     }
@@ -278,8 +279,15 @@ struct CustomIconsPickerView: View {
             }
             .onAppear {
                 hasConfiguredApiKey = BrandfetchKeyStore.isConfigured
-                if activeProvider == .theSVG && catalogMatches.isEmpty {
-                    scheduleOfflineCatalogSearch(debounced: false)
+                if activeProvider == .theSVG {
+                    if catalogMatches.isEmpty {
+                        scheduleOfflineCatalogSearch(debounced: false)
+                    }
+                } else if activeProvider == .brandfetch,
+                          hasConfiguredApiKey,
+                          !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                          brandfetchResults.isEmpty {
+                    Task { await performBrandfetchSearch() }
                 }
             }
             .onDisappear {
