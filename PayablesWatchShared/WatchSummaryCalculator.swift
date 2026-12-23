@@ -30,8 +30,10 @@ public nonisolated struct WatchOverviewMetrics: Equatable, Sendable {
     public let dueThisMonthCount: Int
     public let monthlyTotal: Decimal
     public let dueThisWeekTotal: Decimal
+    public let dueThisMonthTotal: Decimal
     public let formattedMonthlyTotal: String
     public let formattedDueThisWeekTotal: String
+    public let formattedDueThisMonthTotal: String
     public let nextDueItem: WatchPayableRecord?
     public let nextDueDaysUntil: Int?
     public let nextDueFormattedAmount: String
@@ -48,8 +50,10 @@ public nonisolated struct WatchOverviewMetrics: Equatable, Sendable {
         dueThisMonthCount: Int,
         monthlyTotal: Decimal,
         dueThisWeekTotal: Decimal,
+        dueThisMonthTotal: Decimal = 0,
         formattedMonthlyTotal: String,
         formattedDueThisWeekTotal: String,
+        formattedDueThisMonthTotal: String = "",
         nextDueItem: WatchPayableRecord?,
         nextDueDaysUntil: Int?,
         nextDueFormattedAmount: String,
@@ -65,8 +69,10 @@ public nonisolated struct WatchOverviewMetrics: Equatable, Sendable {
         self.dueThisMonthCount = dueThisMonthCount
         self.monthlyTotal = monthlyTotal
         self.dueThisWeekTotal = dueThisWeekTotal
+        self.dueThisMonthTotal = dueThisMonthTotal
         self.formattedMonthlyTotal = formattedMonthlyTotal
         self.formattedDueThisWeekTotal = formattedDueThisWeekTotal
+        self.formattedDueThisMonthTotal = formattedDueThisMonthTotal
         self.nextDueItem = nextDueItem
         self.nextDueDaysUntil = nextDueDaysUntil
         self.nextDueFormattedAmount = nextDueFormattedAmount
@@ -75,6 +81,9 @@ public nonisolated struct WatchOverviewMetrics: Equatable, Sendable {
 }
 
 public nonisolated enum WatchSummaryCalculator {
+    /// Placeholder displayed when Wrist Privacy hides amounts on Watch or Complications.
+    public static let maskedAmountPlaceholder = "••••"
+
     /// Baseline offline reference rates matching `CurrencyConverter.standardRatesToUSD` (value of 1 unit in USD).
     public static let standardRatesToUSD: [String: Double] = [
         "USD": 1.0,
@@ -328,23 +337,37 @@ public nonisolated enum WatchSummaryCalculator {
         }
     }
 
-    /// Items surfaced in the Watch dashboard "Up Next" section: overdue + due this month
-    /// (matching iPhone Dashboard's Upcoming Payments order), falling back to the next 5 active bills.
+    /// Items surfaced in the Watch dashboard "Up Next" section, filtered by the user's
+    /// configured `WatchUpNextWindow` (overdue bills always surface first).
     public static func upNextItems(
         from records: [WatchPayableRecord],
+        window: WatchUpNextWindow = .thisMonth,
         today: Date = Date(),
         calendar: Calendar = .current,
         limit: Int = 6
     ) -> [WatchPayableRecord] {
         let activeSorted = sortByDueDate(records.filter { $0.isActive }, calendar: calendar)
-        let upcoming = activeSorted.filter {
-            isOverdue($0, today: today, calendar: calendar) ||
-            isDueThisMonth($0, today: today, calendar: calendar)
-        }
-        if !upcoming.isEmpty {
+        switch window {
+        case .thisWeek:
+            let upcoming = activeSorted.filter {
+                isOverdue($0, today: today, calendar: calendar) ||
+                isDueThisWeek($0, today: today, calendar: calendar)
+            }
             return Array(upcoming.prefix(limit))
+
+        case .thisMonth:
+            let upcoming = activeSorted.filter {
+                isOverdue($0, today: today, calendar: calendar) ||
+                isDueThisMonth($0, today: today, calendar: calendar)
+            }
+            if !upcoming.isEmpty {
+                return Array(upcoming.prefix(limit))
+            }
+            return Array(activeSorted.prefix(min(limit, 5)))
+
+        case .allActive:
+            return Array(activeSorted.prefix(limit))
         }
-        return Array(activeSorted.prefix(min(limit, 5)))
     }
 
     /// Returns `true` when an active recurring bill has already been marked paid for its current cycle,
@@ -412,6 +435,19 @@ public nonisolated enum WatchSummaryCalculator {
             }
         }
 
+        var dueThisMonthTotal: Decimal = 0
+        for item in dueThisMonthItems {
+            let resolved = activePrice(for: item, asOf: today, calendar: calendar)
+            if let converted = convertAmountIfAvailable(
+                resolved.amount,
+                from: resolved.currencyCode,
+                to: snapshot.defaultCurrency,
+                ratesPerUSD: snapshot.liveRatesPerUSD
+            ) {
+                dueThisMonthTotal += converted
+            }
+        }
+
         let nextItem = activeSorted.first
         let nextDays = nextItem.map { daysUntilDue(for: $0, today: today, calendar: calendar) }
         let nextFormattedAmount: String
@@ -428,18 +464,13 @@ public nonisolated enum WatchSummaryCalculator {
             nextFormattedAmount = formatCurrency(0, currencyCode: snapshot.defaultCurrency, locale: locale)
         }
 
-        let relevanceScore: Float
-        if !overdueItems.isEmpty {
-            relevanceScore = 100
-        } else if !dueTodayItems.isEmpty {
-            relevanceScore = 85
-        } else if let nextDays, nextDays == 1 {
-            relevanceScore = 70
-        } else if !dueThisWeekItems.isEmpty {
-            relevanceScore = 45
-        } else {
-            relevanceScore = 10
-        }
+        let relevanceScore = smartStackRelevanceScore(
+            overdueCount: overdueItems.count,
+            dueTodayCount: dueTodayItems.count,
+            nextDueDaysUntil: nextDays,
+            dueThisWeekCount: dueThisWeekItems.count,
+            boostEnabled: snapshot.preferences.smartStackUrgentBoost
+        )
 
         return WatchOverviewMetrics(
             defaultCurrency: snapshot.defaultCurrency,
@@ -452,13 +483,36 @@ public nonisolated enum WatchSummaryCalculator {
             dueThisMonthCount: dueThisMonthItems.count,
             monthlyTotal: monthlyTotal,
             dueThisWeekTotal: dueThisWeekTotal,
+            dueThisMonthTotal: dueThisMonthTotal,
             formattedMonthlyTotal: formatCurrency(monthlyTotal, currencyCode: snapshot.defaultCurrency, locale: locale),
             formattedDueThisWeekTotal: formatCurrency(dueThisWeekTotal, currencyCode: snapshot.defaultCurrency, locale: locale),
+            formattedDueThisMonthTotal: formatCurrency(dueThisMonthTotal, currencyCode: snapshot.defaultCurrency, locale: locale),
             nextDueItem: nextItem,
             nextDueDaysUntil: nextDays,
             nextDueFormattedAmount: nextFormattedAmount,
             smartStackRelevanceScore: relevanceScore
         )
+    }
+
+    public static func smartStackRelevanceScore(
+        overdueCount: Int,
+        dueTodayCount: Int,
+        nextDueDaysUntil: Int?,
+        dueThisWeekCount: Int,
+        boostEnabled: Bool
+    ) -> Float {
+        guard boostEnabled else { return 10 }
+        if overdueCount > 0 {
+            return 100
+        } else if dueTodayCount > 0 {
+            return 85
+        } else if let nextDueDaysUntil, nextDueDaysUntil == 1 {
+            return 70
+        } else if dueThisWeekCount > 0 {
+            return 45
+        } else {
+            return 10
+        }
     }
 
     public static func totalConvertedAmount(
@@ -543,6 +597,9 @@ public nonisolated enum WatchSummaryCalculator {
         switch command.action {
         case .markAsPaid:
             guard item.isActive else { return snapshot }
+            guard !isPaidForCurrentCycle(item, today: command.createdAt, calendar: calendar) else {
+                return snapshot
+            }
             if !item.isRecurring {
                 item.paidThroughDate = item.startDate
                 item.isFinished = true
@@ -559,6 +616,7 @@ public nonisolated enum WatchSummaryCalculator {
             item.updatedAt = command.createdAt
 
         case .togglePause:
+            guard !item.isFinished else { return snapshot }
             if item.isPaused {
                 item.isPaused = false
                 item.nextDueDate = resolveDisplayDueDate(
@@ -645,20 +703,30 @@ public nonisolated enum WatchSummaryCalculator {
 
     /// Merges an optional WatchConnectivity snapshot (from iPhone) with live records fetched directly
     /// from the Watch's SwiftData + Private CloudKit store, preserving iPhone preferences (currency, FX rates,
-    /// accent color) while always preferring the freshest payable records.
+    /// accent color, custom icon keys & light-backing hints) while merging per-record by `updatedAt` so
+    /// concurrent edits across iPhone and Watch never clobber each other.
+    ///
+    /// Returns both `baseSnapshot` (pre-pending-command authoritative state, safe to persist to disk) and
+    /// `effectiveSnapshot` (post-reconciliation state with `remainingCommands` applied once for display).
     public static func mergeDualChannelSnapshot(
         watchConnectivitySnapshot: WatchSnapshot?,
         cloudRecords: [WatchPayableRecord],
         cloudUpdatedAt: Date?,
         fallbackCurrency: String = "USD",
+        fallbackPreferences: WatchPreferences = .default,
         pendingCommands: [WatchMutationCommand],
         calendar: Calendar = .current
-    ) -> (effectiveSnapshot: WatchSnapshot?, remainingCommands: [WatchMutationCommand], source: SyncSource) {
+    ) -> (
+        baseSnapshot: WatchSnapshot?,
+        effectiveSnapshot: WatchSnapshot?,
+        remainingCommands: [WatchMutationCommand],
+        source: SyncSource
+    ) {
         let hasWC = watchConnectivitySnapshot != nil
         let hasCloud = !cloudRecords.isEmpty
 
         if !hasWC && !hasCloud {
-            return (nil, pendingCommands, .none)
+            return (nil, nil, pendingCommands, .none)
         }
 
         if let wc = watchConnectivitySnapshot, !hasCloud {
@@ -667,7 +735,7 @@ public nonisolated enum WatchSummaryCalculator {
                 pendingCommands: pendingCommands,
                 calendar: calendar
             )
-            return (reconciled.effectiveSnapshot, reconciled.remainingCommands, .iPhone)
+            return (wc, reconciled.effectiveSnapshot, reconciled.remainingCommands, .iPhone)
         }
 
         if !hasWC && hasCloud {
@@ -680,25 +748,59 @@ public nonisolated enum WatchSummaryCalculator {
                 liveRatesPerUSD: [:],
                 accentColorHex: nil,
                 payables: cloudRecords,
-                acknowledgedCommandIDs: []
+                acknowledgedCommandIDs: [],
+                preferences: fallbackPreferences
             )
             let reconciled = reconcile(
                 authoritativeSnapshot: cloudSnapshot,
                 pendingCommands: pendingCommands,
                 calendar: calendar
             )
-            return (reconciled.effectiveSnapshot, reconciled.remainingCommands, .iCloud)
+            return (cloudSnapshot, reconciled.effectiveSnapshot, reconciled.remainingCommands, .iCloud)
         }
 
-        // Both channels have data: preserve iPhone prefs/FX/accent and pick fresher payable set
+        // Both channels have data: preserve iPhone prefs/FX/accent/icon metadata and merge records per-ID by updatedAt.
         let wc = watchConnectivitySnapshot!
         let wcLatest = max(wc.generatedAt, wc.payables.map(\.updatedAt).max() ?? .distantPast)
         let ckLatest = max(cloudUpdatedAt ?? .distantPast, cloudRecords.map(\.updatedAt).max() ?? .distantPast)
 
+        let wcByID = Dictionary(uniqueKeysWithValues: wc.payables.map { ($0.id, $0) })
+        let ckByID = Dictionary(uniqueKeysWithValues: cloudRecords.map { ($0.id, $0) })
+
+        func mergeIconMetadata(into cloudRecord: WatchPayableRecord, from phoneRecord: WatchPayableRecord?) -> WatchPayableRecord {
+            guard let phoneRecord else { return cloudRecord }
+            var copy = cloudRecord
+            if copy.customIconKey == nil || copy.customIconKey?.isEmpty == true {
+                copy.customIconKey = phoneRecord.customIconKey
+                copy.iconNeedsLightBacking = phoneRecord.iconNeedsLightBacking
+            } else if copy.customIconKey == phoneRecord.customIconKey && !copy.iconNeedsLightBacking {
+                copy.iconNeedsLightBacking = phoneRecord.iconNeedsLightBacking
+            }
+            return copy
+        }
+
         var merged = wc
-        if ckLatest >= wcLatest {
-            merged.payables = cloudRecords
+        if ckLatest > wcLatest {
+            // CloudKit has newer overall membership (e.g. standalone Watch/iPad/Mac add/delete)
+            merged.payables = cloudRecords.map { ckRecord in
+                if let wcRecord = wcByID[ckRecord.id], wcRecord.updatedAt > ckRecord.updatedAt {
+                    return wcRecord
+                }
+                return mergeIconMetadata(into: ckRecord, from: wcByID[ckRecord.id])
+            }
             merged.generatedAt = ckLatest
+        } else {
+            // WatchConnectivity snapshot is equal or fresher (authoritative membership for deletions),
+            // while still preserving any individual record that was mutated more recently via Watch CloudKit.
+            merged.payables = wc.payables.map { wcRecord in
+                if let ckRecord = ckByID[wcRecord.id], ckRecord.updatedAt > wcRecord.updatedAt {
+                    return mergeIconMetadata(into: ckRecord, from: wcRecord)
+                }
+                return wcRecord
+            }
+            if let newestRecordDate = merged.payables.map(\.updatedAt).max(), newestRecordDate > merged.generatedAt {
+                merged.generatedAt = newestRecordDate
+            }
         }
 
         let reconciled = reconcile(
@@ -706,7 +808,7 @@ public nonisolated enum WatchSummaryCalculator {
             pendingCommands: pendingCommands,
             calendar: calendar
         )
-        return (reconciled.effectiveSnapshot, reconciled.remainingCommands, .iCloudAndiPhone)
+        return (merged, reconciled.effectiveSnapshot, reconciled.remainingCommands, .iCloudAndiPhone)
     }
 
     private static func dominantCurrency(from records: [WatchPayableRecord]) -> String? {
