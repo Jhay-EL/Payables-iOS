@@ -47,15 +47,26 @@ final class WatchConnectivityManager {
         pendingCommands.count
     }
 
+    var preferences: WatchPreferences {
+        effectiveSnapshot?.preferences ?? cachedPreferences
+    }
+
     private let cloudSync = WatchCloudSyncManager.shared
     private let delegateBridge: WatchAppSessionDelegateBridge
     private var activeSyncRequestToken: UUID?
+    private var cachedPreferences: WatchPreferences = WatchPreferencesStore.load()
+    #if targetEnvironment(simulator)
+    private var simulatorPushListener: WatchSimulatorWatchServer?
+    #endif
 
     private init() {
         self.delegateBridge = WatchAppSessionDelegateBridge()
 
         // Hydrate cached App Group snapshot & queued commands immediately for instant launch.
         self.authoritativeSnapshot = WatchSharedStore.loadSnapshot()
+        if let loadedPrefs = self.authoritativeSnapshot?.preferences {
+            self.cachedPreferences = loadedPrefs
+        }
         self.pendingCommands = WatchSharedStore.loadPendingCommands()
 
         self.cloudSync.onRecordsChanged = { [weak self] _, _ in
@@ -92,6 +103,10 @@ final class WatchConnectivityManager {
                 self?.applyIncomingIconPayloads([key: data])
             }
         }
+
+        #if targetEnvironment(simulator)
+        ensureSimulatorPushListenerStarted()
+        #endif
 
         activateSession()
     }
@@ -131,6 +146,7 @@ final class WatchConnectivityManager {
         }
 
         #if targetEnvironment(simulator)
+        ensureSimulatorPushListenerStarted()
         requestSnapshotViaSimulatorBridge(userInitiated: false)
         #endif
 
@@ -163,6 +179,7 @@ final class WatchConnectivityManager {
             cloudRecords: cloudSync.cloudRecords,
             cloudUpdatedAt: cloudSync.lastCloudUpdateAt,
             fallbackCurrency: fallbackCurrency,
+            fallbackPreferences: cachedPreferences,
             pendingCommands: pendingCommands
         )
 
@@ -175,22 +192,29 @@ final class WatchConnectivityManager {
             syncStatusMessage = nil
             WatchNotificationManager.shared.reconcileDeliveredNotifications(with: snapshot)
             if persistToWidgets {
-                let activeKeys = Set(snapshot.payables.compactMap(\.customIconKey))
-                if !activeKeys.isEmpty {
+                if snapshot.preferences.showCustomIcons && merged.source != .iCloud {
+                    let activeKeys = Set(snapshot.payables.compactMap(\.customIconKey))
                     WatchSharedStore.pruneUnusedIcons(keepingKeys: activeKeys)
                 }
-                WatchSharedStore.saveSnapshot(snapshot)
+                // Persist the pre-reconciliation base snapshot alongside pending commands so
+                // widgets (`loadReconciledSnapshot`) and Watch relaunches never double-apply queued mutations.
+                WatchSharedStore.saveSnapshot(merged.baseSnapshot ?? snapshot)
                 WatchSharedStore.savePendingCommands(merged.remainingCommands)
                 reloadWatchWidgets()
             }
         }
     }
 
+    private func playHaptic(_ type: WKHapticType) {
+        guard preferences.hapticsEnabled else { return }
+        WKInterfaceDevice.current().play(type)
+    }
+
     // MARK: - Sync & Snapshot Reconciliation
 
     func requestSyncFromPhone(userInitiated: Bool = true) {
         if userInitiated {
-            WKInterfaceDevice.current().play(.click)
+            playHaptic(.click)
         }
 
         // Always refresh direct iCloud / CloudKit store alongside WatchConnectivity
@@ -198,7 +222,7 @@ final class WatchConnectivityManager {
             guard let self else { return }
             await self.cloudSync.refreshNow()
             if userInitiated && self.hasData && self.syncSource == .iCloud {
-                WKInterfaceDevice.current().play(.success)
+                self.playHaptic(.success)
             }
         }
 
@@ -272,7 +296,7 @@ final class WatchConnectivityManager {
                         if let data = reply[WatchSyncConstants.snapshotPayloadKey] as? Data {
                             self.applyIncomingSnapshotData(data)
                             if userInitiated {
-                                WKInterfaceDevice.current().play(.success)
+                                self.playHaptic(.success)
                             }
                         } else if userInitiated && !self.hasData {
                             self.syncStatusMessage = self.noDataGuidanceMessage()
@@ -348,6 +372,8 @@ final class WatchConnectivityManager {
 
     private func applyIncomingSnapshotData(_ data: Data) {
         guard let decoded = WatchSharedStore.decodeSnapshot(from: data) else { return }
+        cachedPreferences = decoded.preferences
+        WatchPreferencesStore.save(decoded.preferences)
         authoritativeSnapshot = decoded
         rebuildMergedSnapshot(persistToWidgets: true)
     }
@@ -380,7 +406,7 @@ final class WatchConnectivityManager {
         // iPad, Mac, and Vision Pro with zero risk of double-applying the action.
         if cloudSync.applyMutationIfAvailable(action, for: payableID, at: now) {
             if action != .dismissNotification {
-                WKInterfaceDevice.current().play(.success)
+                playHaptic(.success)
             }
             rebuildMergedSnapshot(persistToWidgets: true)
             return
@@ -399,7 +425,7 @@ final class WatchConnectivityManager {
 
         rebuildMergedSnapshot(persistToWidgets: true)
         if action != .dismissNotification {
-            WKInterfaceDevice.current().play(.success)
+            playHaptic(.success)
         }
         deliverCommand(command)
     }
@@ -459,6 +485,27 @@ final class WatchConnectivityManager {
     }
 
     #if targetEnvironment(simulator)
+    private func ensureSimulatorPushListenerStarted() {
+        guard simulatorPushListener == nil else { return }
+        let server = WatchSimulatorWatchServer { [weak self] envelope, respond in
+            Task { @MainActor [weak self] in
+                guard let self else {
+                    respond(WatchSimulatorEnvelope(pong: true))
+                    return
+                }
+                if let icons = envelope.iconPayloads {
+                    self.applyIncomingIconPayloads(icons)
+                }
+                if let data = envelope.snapshotData {
+                    self.applyIncomingSnapshotData(data)
+                }
+                respond(WatchSimulatorEnvelope(pong: true))
+            }
+        }
+        server.start()
+        simulatorPushListener = server
+    }
+
     private func requestSnapshotViaSimulatorBridge(
         userInitiated: Bool,
         requestToken: UUID? = nil
@@ -475,7 +522,7 @@ final class WatchConnectivityManager {
                     }
                     self.applyIncomingSnapshotData(data)
                     if userInitiated {
-                        WKInterfaceDevice.current().play(.success)
+                        self.playHaptic(.success)
                     }
                 }
             }

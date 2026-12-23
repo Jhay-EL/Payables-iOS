@@ -148,7 +148,9 @@ final class WatchNotificationManager {
 
         case UNNotificationDismissActionIdentifier:
             clearNotifications(for: uuid, includePending: false)
-            WatchConnectivityManager.shared.performMutation(.dismissNotification, for: uuid)
+            if WatchConnectivityManager.shared.preferences.syncNotificationDismissals {
+                WatchConnectivityManager.shared.performMutation(.dismissNotification, for: uuid)
+            }
 
         case UNNotificationDefaultActionIdentifier:
             pendingPayableID = uuid

@@ -234,8 +234,14 @@ final class WatchCloudSyncManager {
         switch action {
         case .markAsPaid:
             guard payable.isActive else { return true }
+            let snapshotRecord = Self.makeWatchRecords(from: [payable]).first
+            if let snapshotRecord,
+               WatchSummaryCalculator.isPaidForCurrentCycle(snapshotRecord, today: date) {
+                return true
+            }
             payable.markAsPaid(currentDate: date)
         case .togglePause:
+            guard !payable.isFinished else { return true }
             payable.togglePause(currentDate: date)
         case .toggleFinished:
             payable.toggleFinished(currentDate: date)
@@ -279,6 +285,9 @@ final class WatchCloudSyncManager {
                     WatchSharedStore.saveIconData(rawIconData, forKey: safeKey, downsampleIfNeeded: true)
                 }
                 customIconKey = safeKey
+            } else if let fileName = payable.customIconFileName, !fileName.isEmpty {
+                let safeKey = WatchSharedStore.sanitizedIconKey(fileName)
+                customIconKey = WatchSharedStore.hasIcon(forKey: safeKey) ? safeKey : nil
             } else {
                 customIconKey = nil
             }
