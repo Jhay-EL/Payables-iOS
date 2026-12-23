@@ -106,6 +106,7 @@ struct PayablesApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .observeVerticalSideBar()
                 .preferredColorScheme(preferredColorScheme)
                 .tint(appearance.effectiveAccentColor)
                 .environment(\.appAppearance, appearance)
