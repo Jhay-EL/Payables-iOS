@@ -55,31 +55,17 @@ extension DashboardView {
                 .appRowDensity()
                 .nativeAdaptiveRowBackground()
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 12) {
-                        ForEach(upcomingPayments) { payable in
-                            UpcomingPaymentCardView(
-                                payable: payable,
-                                defaultCurrency: defaultCurrency,
-                                rateTable: exchangeService.rateTable
-                            ) {
-                                if onSelectFilter != nil {
-                                    selectedPayableForDetail = payable
-                                } else {
-                                    pushRoute(.payableDetail(payable))
-                                }
-                            }
-                            .frame(width: 218, height: 138)
-                        }
+                PaginatedUpcomingPaymentsCarousel(
+                    payables: upcomingPayments,
+                    defaultCurrency: defaultCurrency,
+                    rateTable: exchangeService.rateTable
+                ) { payable in
+                    if onSelectFilter != nil {
+                        selectedPayableForDetail = payable
+                    } else {
+                        pushRoute(.payableDetail(payable))
                     }
-                    .scrollTargetLayout()
-                    .padding(.vertical, 2)
                 }
-                #if os(iOS) || os(visionOS)
-                .contentMargins(.horizontal, 16, for: .scrollContent)
-                #endif
-                .scrollTargetBehavior(.viewAligned)
-                .scrollClipDisabled()
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -93,13 +79,7 @@ extension DashboardView {
                         .monospacedDigit()
                 }
             }
-            #if os(iOS) || os(visionOS)
-            .padding(.horizontal, isEmpty ? 0 : NativeMetrics.listRowHorizontalInset)
-            #endif
         }
-        #if os(iOS) || os(visionOS)
-        .listSectionMargins(.horizontal, isEmpty ? nil : 0)
-        #endif
     }
 
     // MARK: - 3. Categories Section
@@ -373,5 +353,148 @@ extension DashboardView {
             }
             .appRowDensity(extraVerticalPadding: 4)
         }
+    }
+}
+
+/// Displays Upcoming Payments in paginated 2-card pairs aligned flush to the leading and
+/// trailing edges of grouped dashboard cards, with subtle page dots when > 2 items exist.
+private struct PaginatedUpcomingPaymentsCarousel: View {
+    private struct Page: Identifiable {
+        let index: Int
+        let first: Payable
+        let second: Payable?
+
+        var id: Int { index }
+    }
+
+    private let cardSpacing: CGFloat = 12
+    private let cardHeight: CGFloat = 138
+
+    let payables: [Payable]
+    let defaultCurrency: String
+    let rateTable: CachedExchangeRateTable?
+    let onSelect: (Payable) -> Void
+
+    @State private var sectionWidth: CGFloat = 0
+    @State private var visiblePage: Int = 0
+
+    private var pages: [Page] {
+        stride(from: 0, to: payables.count, by: 2).enumerated().map { pageIndex, startIndex in
+            let first = payables[startIndex]
+            let second = (startIndex + 1 < payables.count) ? payables[startIndex + 1] : nil
+            return Page(index: pageIndex, first: first, second: second)
+        }
+    }
+
+    var body: some View {
+        let currentPages = pages
+        let halfGap = cardSpacing / 2
+        let pageWidth = sectionWidth + cardSpacing
+
+        ScrollViewReader { scrollProxy in
+            VStack(spacing: 0) {
+                Color.clear
+                    .frame(height: cardHeight + 4)
+                    .frame(maxWidth: .infinity)
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        proxy.size.width
+                    } action: { newWidth in
+                        guard newWidth > 1, abs(newWidth - sectionWidth) > 0.5 else { return }
+                        let clampedPage = min(visiblePage, max(0, currentPages.count - 1))
+                        sectionWidth = newWidth
+                        if clampedPage > 0 {
+                            scrollProxy.scrollTo(clampedPage, anchor: .leading)
+                        }
+                    }
+                    .overlay {
+                        if sectionWidth > 0 {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                LazyHStack(spacing: 0) {
+                                    ForEach(currentPages) { page in
+                                        HStack(spacing: cardSpacing) {
+                                            cardView(for: page.first)
+
+                                            if let second = page.second {
+                                                cardView(for: second)
+                                            } else {
+                                                Color.clear
+                                                    .frame(maxWidth: .infinity)
+                                                    .frame(height: cardHeight)
+                                                    .allowsHitTesting(false)
+                                                    .accessibilityHidden(true)
+                                            }
+                                        }
+                                        .padding(.horizontal, halfGap)
+                                        .frame(width: pageWidth)
+                                        .id(page.index)
+                                    }
+                                }
+                                .scrollTargetLayout()
+                                .padding(.vertical, 2)
+                            }
+                            .frame(width: pageWidth, height: cardHeight + 4)
+                            .scrollTargetBehavior(.paging)
+                            .scrollDisabled(currentPages.count <= 1)
+                            .onScrollGeometryChange(for: Int.self) { geometry in
+                                let width = geometry.containerSize.width
+                                guard width > 1 else { return 0 }
+                                let offsetX = geometry.contentOffset.x + geometry.contentInsets.leading
+                                let rawPage = Int((offsetX / width).rounded())
+                                return min(max(0, rawPage), max(0, currentPages.count - 1))
+                            } action: { _, newPage in
+                                guard newPage != visiblePage else { return }
+                                withAnimation(.snappy(duration: 0.22)) {
+                                    visiblePage = newPage
+                                }
+                            }
+                            .onChange(of: currentPages.count) { _, newCount in
+                                let maxIndex = max(0, newCount - 1)
+                                if visiblePage > maxIndex {
+                                    visiblePage = maxIndex
+                                    scrollProxy.scrollTo(maxIndex, anchor: .leading)
+                                }
+                            }
+                        }
+                    }
+
+                if currentPages.count > 1 {
+                    HStack(spacing: 7) {
+                        ForEach(currentPages) { page in
+                            let isCurrent = visiblePage == page.index
+                            Button {
+                                withAnimation(.snappy(duration: 0.3)) {
+                                    scrollProxy.scrollTo(page.index, anchor: .leading)
+                                }
+                            } label: {
+                                Circle()
+                                    .fill(isCurrent ? Color.primary.opacity(0.75) : Color.primary.opacity(0.22))
+                                    .frame(width: 6, height: 6)
+                                    .scaleEffect(isCurrent ? 1.15 : 1.0)
+                                    .padding(.vertical, 4)
+                                    .padding(.horizontal, 1)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Page \(page.index + 1) of \(currentPages.count)")
+                            .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                        }
+                    }
+                    .padding(.top, 4)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    private func cardView(for payable: Payable) -> some View {
+        UpcomingPaymentCardView(
+            payable: payable,
+            defaultCurrency: defaultCurrency,
+            rateTable: rateTable
+        ) {
+            onSelect(payable)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: cardHeight)
     }
 }

@@ -31,9 +31,41 @@ struct UpcomingPaymentCardView: View {
         return payable.formattedAmount
     }
 
+    private var cardHorizontalPadding: CGFloat {
+        #if os(iOS) || os(visionOS)
+        14
+        #else
+        NativeMetrics.listRowHorizontalInset
+        #endif
+    }
+
+    private var cardVerticalPadding: CGFloat {
+        #if os(iOS) || os(visionOS)
+        14
+        #else
+        16
+        #endif
+    }
+
+    private var headerSpacing: CGFloat {
+        #if os(iOS) || os(visionOS)
+        10
+        #else
+        NativeMetrics.iconToLabelSpacing
+        #endif
+    }
+
+    private var badgeCornerRadius: CGFloat {
+        #if os(iOS) || os(visionOS)
+        12
+        #else
+        10
+        #endif
+    }
+
     @ViewBuilder
     private var dateBadge: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: badgeCornerRadius, style: .continuous)
 
         switch appearance.badgeStyle {
         case .gradient:
@@ -83,7 +115,7 @@ struct UpcomingPaymentCardView: View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 0) {
                 // Top Row: Date Badge + Title & Relative Due Date
-                HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
+                HStack(alignment: .top, spacing: headerSpacing) {
                     dateBadge
 
                     VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
@@ -96,6 +128,8 @@ struct UpcomingPaymentCardView: View {
                         Text(payable.relativeDueDateString)
                             .font(.footnote)
                             .foregroundStyle(payable.isOverdue ? .red : .secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
 
                     Spacer(minLength: 0)
@@ -104,20 +138,25 @@ struct UpcomingPaymentCardView: View {
                 Spacer(minLength: 8)
 
                 // Bottom Row: Billing Cycle + Converted Price
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(payable.billingCycle.displayName)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
 
-                    Spacer()
+                    Spacer(minLength: 0)
 
                     Text(displayPrice)
                         .appAmountFont(.headline, weight: .semibold)
                         .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .layoutPriority(1)
                 }
             }
-            .padding(.horizontal, NativeMetrics.listRowHorizontalInset)
-            .padding(.vertical, 16)
+            .padding(.horizontal, cardHorizontalPadding)
+            .padding(.vertical, cardVerticalPadding)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius, interactive: true)
         }
