@@ -18,6 +18,7 @@ public nonisolated enum WatchSyncConstants {
 
     public static let snapshotFileName = "watch_snapshot_v1.json"
     public static let pendingCommandsFileName = "watch_pending_commands_v1.json"
+    public static let preferencesDefaultsKey = "payablesWatchPreferencesV1"
 
     // WatchConnectivity payload dictionary keys
     public static let snapshotPayloadKey = "payablesWatchSnapshotV1"
@@ -238,6 +239,160 @@ public nonisolated struct WatchPayableRecord: Codable, Identifiable, Hashable, S
     }
 }
 
+// MARK: - Apple Watch Preferences (Configured on iPhone, Synced to Watch)
+
+public nonisolated enum WatchUpNextWindow: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case thisWeek = "thisWeek"
+    case thisMonth = "thisMonth"
+    case allActive = "allActive"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .thisWeek: return "This Week"
+        case .thisMonth: return "This Month"
+        case .allActive: return "All Active"
+        }
+    }
+}
+
+public nonisolated enum WatchSummaryMetric: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case monthlyTotal = "monthlyTotal"
+    case thisWeekDue = "thisWeekDue"
+    case thisMonthDue = "thisMonthDue"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .monthlyTotal: return "Monthly Total"
+        case .thisWeekDue: return "This Week"
+        case .thisMonthDue: return "This Month"
+        }
+    }
+
+    public var watchHeroTitle: String {
+        switch self {
+        case .monthlyTotal: return "Monthly"
+        case .thisWeekDue: return "This Week"
+        case .thisMonthDue: return "This Month"
+        }
+    }
+}
+
+public nonisolated enum WatchPrivacyMode: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case off = "off"
+    case complicationsOnly = "complicationsOnly"
+    case everywhere = "everywhere"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .off: return "Off"
+        case .complicationsOnly: return "Complications"
+        case .everywhere: return "Everywhere"
+        }
+    }
+
+    public var masksComplications: Bool {
+        self != .off
+    }
+
+    public var masksWatchApp: Bool {
+        self == .everywhere
+    }
+}
+
+public nonisolated enum WatchComplicationMode: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case nextDue = "nextDue"
+    case weeklyTotal = "weeklyTotal"
+    case monthlyTotal = "monthlyTotal"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .nextDue: return "Next Due"
+        case .weeklyTotal: return "Weekly Total"
+        case .monthlyTotal: return "Monthly Total"
+        }
+    }
+}
+
+public nonisolated struct WatchPreferences: Codable, Equatable, Hashable, Sendable {
+    public static let allowedUpNextLimits: [Int] = [3, 5, 6, 8, 10]
+
+    public var summaryMetric: WatchSummaryMetric
+    public var upNextWindow: WatchUpNextWindow
+    public var upNextLimit: Int
+    public var showCustomIcons: Bool
+    public var showConvertedAmounts: Bool
+    public var privacyMode: WatchPrivacyMode
+    public var swipeToMarkPaidEnabled: Bool
+    public var confirmMarkPaid: Bool
+    public var showSecondaryActions: Bool
+    public var hapticsEnabled: Bool
+    public var complicationMode: WatchComplicationMode
+    public var smartStackUrgentBoost: Bool
+    public var syncNotificationDismissals: Bool
+
+    public static let `default` = WatchPreferences()
+
+    public init(
+        summaryMetric: WatchSummaryMetric = .monthlyTotal,
+        upNextWindow: WatchUpNextWindow = .thisMonth,
+        upNextLimit: Int = 6,
+        showCustomIcons: Bool = true,
+        showConvertedAmounts: Bool = true,
+        privacyMode: WatchPrivacyMode = .off,
+        swipeToMarkPaidEnabled: Bool = true,
+        confirmMarkPaid: Bool = true,
+        showSecondaryActions: Bool = true,
+        hapticsEnabled: Bool = true,
+        complicationMode: WatchComplicationMode = .nextDue,
+        smartStackUrgentBoost: Bool = true,
+        syncNotificationDismissals: Bool = true
+    ) {
+        self.summaryMetric = summaryMetric
+        self.upNextWindow = upNextWindow
+        self.upNextLimit = Self.clampUpNextLimit(upNextLimit)
+        self.showCustomIcons = showCustomIcons
+        self.showConvertedAmounts = showConvertedAmounts
+        self.privacyMode = privacyMode
+        self.swipeToMarkPaidEnabled = swipeToMarkPaidEnabled
+        self.confirmMarkPaid = confirmMarkPaid
+        self.showSecondaryActions = showSecondaryActions
+        self.hapticsEnabled = hapticsEnabled
+        self.complicationMode = complicationMode
+        self.smartStackUrgentBoost = smartStackUrgentBoost
+        self.syncNotificationDismissals = syncNotificationDismissals
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.summaryMetric = (try? container.decodeIfPresent(WatchSummaryMetric.self, forKey: .summaryMetric)) ?? .monthlyTotal
+        self.upNextWindow = (try? container.decodeIfPresent(WatchUpNextWindow.self, forKey: .upNextWindow)) ?? .thisMonth
+        let decodedLimit = (try? container.decodeIfPresent(Int.self, forKey: .upNextLimit)) ?? 6
+        self.upNextLimit = Self.clampUpNextLimit(decodedLimit)
+        self.showCustomIcons = (try? container.decodeIfPresent(Bool.self, forKey: .showCustomIcons)) ?? true
+        self.showConvertedAmounts = (try? container.decodeIfPresent(Bool.self, forKey: .showConvertedAmounts)) ?? true
+        self.privacyMode = (try? container.decodeIfPresent(WatchPrivacyMode.self, forKey: .privacyMode)) ?? .off
+        self.swipeToMarkPaidEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .swipeToMarkPaidEnabled)) ?? true
+        self.confirmMarkPaid = (try? container.decodeIfPresent(Bool.self, forKey: .confirmMarkPaid)) ?? true
+        self.showSecondaryActions = (try? container.decodeIfPresent(Bool.self, forKey: .showSecondaryActions)) ?? true
+        self.hapticsEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .hapticsEnabled)) ?? true
+        self.complicationMode = (try? container.decodeIfPresent(WatchComplicationMode.self, forKey: .complicationMode)) ?? .nextDue
+        self.smartStackUrgentBoost = (try? container.decodeIfPresent(Bool.self, forKey: .smartStackUrgentBoost)) ?? true
+        self.syncNotificationDismissals = (try? container.decodeIfPresent(Bool.self, forKey: .syncNotificationDismissals)) ?? true
+    }
+
+    private static func clampUpNextLimit(_ value: Int) -> Int {
+        min(max(value, 1), 20)
+    }
+}
+
 // MARK: - Snapshot
 
 public nonisolated struct WatchSnapshot: Codable, Equatable, Sendable {
@@ -248,6 +403,7 @@ public nonisolated struct WatchSnapshot: Codable, Equatable, Sendable {
     public var accentColorHex: String?
     public var payables: [WatchPayableRecord]
     public var acknowledgedCommandIDs: [UUID]
+    public var preferences: WatchPreferences
 
     public init(
         schemaVersion: Int = 1,
@@ -256,7 +412,8 @@ public nonisolated struct WatchSnapshot: Codable, Equatable, Sendable {
         liveRatesPerUSD: [String: Double] = [:],
         accentColorHex: String? = nil,
         payables: [WatchPayableRecord] = [],
-        acknowledgedCommandIDs: [UUID] = []
+        acknowledgedCommandIDs: [UUID] = [],
+        preferences: WatchPreferences = .default
     ) {
         self.schemaVersion = schemaVersion
         self.generatedAt = generatedAt
@@ -265,6 +422,19 @@ public nonisolated struct WatchSnapshot: Codable, Equatable, Sendable {
         self.accentColorHex = accentColorHex
         self.payables = payables
         self.acknowledgedCommandIDs = acknowledgedCommandIDs
+        self.preferences = preferences
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = (try? container.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? 1
+        self.generatedAt = (try? container.decodeIfPresent(Date.self, forKey: .generatedAt)) ?? Date()
+        self.defaultCurrency = (try? container.decodeIfPresent(String.self, forKey: .defaultCurrency)) ?? "USD"
+        self.liveRatesPerUSD = (try? container.decodeIfPresent([String: Double].self, forKey: .liveRatesPerUSD)) ?? [:]
+        self.accentColorHex = try container.decodeIfPresent(String.self, forKey: .accentColorHex)
+        self.payables = (try? container.decodeIfPresent([WatchPayableRecord].self, forKey: .payables)) ?? []
+        self.acknowledgedCommandIDs = (try? container.decodeIfPresent([UUID].self, forKey: .acknowledgedCommandIDs)) ?? []
+        self.preferences = (try? container.decodeIfPresent(WatchPreferences.self, forKey: .preferences)) ?? .default
     }
 
     public static func sample(referenceDate: Date = Date(), currency: String = "USD") -> WatchSnapshot {

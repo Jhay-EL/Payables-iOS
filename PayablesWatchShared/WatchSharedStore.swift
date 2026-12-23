@@ -43,13 +43,15 @@ public nonisolated enum WatchSharedStore {
     }
 
     public static func snapshotFileURL(directory: URL? = nil) -> URL {
-        (directory ?? containerDirectoryURL())
-            .appendingPathComponent(WatchSyncConstants.snapshotFileName)
+        let dir = directory ?? containerDirectoryURL()
+        ensureDirectoryExists(dir)
+        return dir.appendingPathComponent(WatchSyncConstants.snapshotFileName)
     }
 
     public static func pendingCommandsFileURL(directory: URL? = nil) -> URL {
-        (directory ?? containerDirectoryURL())
-            .appendingPathComponent(WatchSyncConstants.pendingCommandsFileName)
+        let dir = directory ?? containerDirectoryURL()
+        ensureDirectoryExists(dir)
+        return dir.appendingPathComponent(WatchSyncConstants.pendingCommandsFileName)
     }
 
     // MARK: - Encoding / Decoding Helpers
@@ -231,6 +233,28 @@ public nonisolated enum WatchSharedStore {
                 #endif
             }
         }
+    }
+}
+
+// MARK: - Watch Preferences Persistence
+
+public nonisolated enum WatchPreferencesStore {
+    public static func load(defaults: UserDefaults = .standard) -> WatchPreferences {
+        guard let data = defaults.data(forKey: WatchSyncConstants.preferencesDefaultsKey) else {
+            return .default
+        }
+        return (try? JSONDecoder().decode(WatchPreferences.self, from: data)) ?? .default
+    }
+
+    public static func save(_ preferences: WatchPreferences, defaults: UserDefaults = .standard) {
+        guard let data = try? JSONEncoder().encode(preferences) else { return }
+        defaults.set(data, forKey: WatchSyncConstants.preferencesDefaultsKey)
+    }
+
+    @discardableResult
+    public static func reset(defaults: UserDefaults = .standard) -> WatchPreferences {
+        defaults.removeObject(forKey: WatchSyncConstants.preferencesDefaultsKey)
+        return .default
     }
 }
 
