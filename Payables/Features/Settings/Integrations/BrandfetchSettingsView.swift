@@ -112,6 +112,7 @@ struct BrandfetchSettingsView: View {
             } footer: {
                 Text("Payables includes an offline brand logo collection powered by theSVG with no API key required. Email Scanner also matches the offline catalog first and falls back to Brandfetch if configured.")
             }
+            .nativeAdaptiveRowBackground()
 
             // MARK: - Offline theSVG Brand Catalog & Updater
             Section {
@@ -232,6 +233,7 @@ struct BrandfetchSettingsView: View {
             } footer: {
                 Text("All bundled logos work 100% offline. Checking for updates fetches only newly added brands from thesvg.org and stores them locally on your device.")
             }
+            .nativeAdaptiveRowBackground()
 
             // MARK: - Brandfetch Configuration (Secondary Provider)
             Section {
@@ -327,6 +329,7 @@ struct BrandfetchSettingsView: View {
             } footer: {
                 Text("Optional fallback for niche or regional brands not yet in the offline theSVG catalog. Your key is stored securely in your device's Keychain.")
             }
+            .nativeAdaptiveRowBackground()
 
             // MARK: - Brandfetch API Quota
             if hasEffectiveKey {
@@ -380,6 +383,7 @@ struct BrandfetchSettingsView: View {
                 } header: {
                     Text("Brandfetch Usage & Quota")
                 }
+                .nativeAdaptiveRowBackground()
             }
         }
         .nativeGroupedFormStyle()

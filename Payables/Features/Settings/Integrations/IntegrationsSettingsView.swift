@@ -101,6 +101,7 @@ struct IntegrationsSettingsView: View {
                     PayablesShortcutsProvider.updateAppShortcutParameters()
                 }
             }
+            .nativeAdaptiveRowBackground()
 
             // 2. Unified Apple Shortcuts & Siri Showcase Card (iOS)
             #if os(iOS)
@@ -137,6 +138,7 @@ struct IntegrationsSettingsView: View {
             } footer: {
                 Text("You can also search any active payable by name directly from Spotlight.")
             }
+            .nativeAdaptiveRowBackground()
 
             // 4. Privacy & Lock Screen Protection
             Section {
@@ -160,6 +162,7 @@ struct IntegrationsSettingsView: View {
             } header: {
                 Text("Privacy")
             }
+            .nativeAdaptiveRowBackground()
         }
         .nativeGroupedFormStyle()
         .navigationTitle("Siri & Shortcuts")

@@ -55,6 +55,7 @@ struct SecuritySettingsView: View {
             } footer: {
                 Text("Protect your subscriptions, bills, and financial commitments using \(biometricAuthManager.biometryName) or your device passcode.")
             }
+            .nativeAdaptiveRowBackground()
 
             if biometricLockEnabled {
                 Section {
@@ -69,6 +70,7 @@ struct SecuritySettingsView: View {
                 } footer: {
                     Text("Controls how soon Payables locks after you leave the app.")
                 }
+                .nativeAdaptiveRowBackground()
             }
 
             Section {
@@ -88,6 +90,7 @@ struct SecuritySettingsView: View {
             } header: {
                 Text("Privacy")
             }
+            .nativeAdaptiveRowBackground()
         }
         .nativeGroupedFormStyle()
         .navigationTitle("Security")

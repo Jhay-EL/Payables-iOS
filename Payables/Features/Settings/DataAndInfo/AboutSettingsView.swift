@@ -149,6 +149,7 @@ struct AboutSettingsView: View {
             Section {
                 aboutHeroCard
             }
+            .nativeAdaptiveRowBackground()
 
             Section("Key Features") {
                 ForEach(keyFeatures) { feature in
@@ -160,6 +161,7 @@ struct AboutSettingsView: View {
                     )
                 }
             }
+            .nativeAdaptiveRowBackground()
 
             Section("App Info") {
                 LabeledContent("Version", value: appVersion)
@@ -167,6 +169,7 @@ struct AboutSettingsView: View {
                 LabeledContent("Platforms", value: "iOS, iPadOS, macOS")
                 LabeledContent("Data Engine", value: "SwiftData + CloudKit")
             }
+            .nativeAdaptiveRowBackground()
 
             Section("Support & Legal") {
                 Button {
@@ -232,6 +235,7 @@ struct AboutSettingsView: View {
                 }
                 .buttonStyle(.plain)
             }
+            .nativeAdaptiveRowBackground()
 
             Section {
                 NavigationLink {
@@ -254,6 +258,7 @@ struct AboutSettingsView: View {
             } header: {
                 Text("Danger Zone")
             }
+            .nativeAdaptiveRowBackground()
         }
         .nativeGroupedFormStyle()
         .navigationTitle("About Payables")
@@ -583,6 +588,7 @@ struct EraseDataSettingsView: View {
             } header: {
                 Text("Subscriptions & Bills")
             }
+            .nativeAdaptiveRowBackground()
 
             Section("Resources & Metadata") {
                 eraseButton(
@@ -609,6 +615,7 @@ struct EraseDataSettingsView: View {
                     pendingTarget = .emailScannerAccounts
                 }
             }
+            .nativeAdaptiveRowBackground()
 
             Section {
                 Button(role: .destructive) {
@@ -631,6 +638,7 @@ struct EraseDataSettingsView: View {
             } footer: {
                 Text("Deleted items cannot be recovered unless you have a JSON backup.")
             }
+            .nativeAdaptiveRowBackground()
         }
         .nativeGroupedFormStyle()
         .navigationTitle("Erase Data")

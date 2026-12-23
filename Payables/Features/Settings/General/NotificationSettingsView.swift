@@ -129,15 +129,21 @@ struct NotificationSettingsView: View {
     var body: some View {
         Form {
             pushNotificationsSection
+                .nativeAdaptiveRowBackground()
 
             if notificationsEnabled {
                 advanceReminderSection
+                    .nativeAdaptiveRowBackground()
                 dueDateNotificationSection
+                    .nativeAdaptiveRowBackground()
             }
 
             aiSummariesSection
+                .nativeAdaptiveRowBackground()
             priceIncreaseAlertsSection
+                .nativeAdaptiveRowBackground()
             appleCalendarSection
+                .nativeAdaptiveRowBackground()
         }
         .nativeGroupedFormStyle()
         .animation(.easeInOut(duration: 0.25), value: notificationManager.isAuthorized)

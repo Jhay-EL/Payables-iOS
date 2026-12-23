@@ -32,6 +32,7 @@ struct LanguageSettingsView: View {
             } footer: {
                 Text("Payables follows your Apple device language and region settings for dates, numbers, and currency formatting.")
             }
+            .nativeAdaptiveRowBackground()
 
             Section {
                 Button {
@@ -50,6 +51,7 @@ struct LanguageSettingsView: View {
                 Text("You can configure per-app languages in System Settings → General → Language & Region.")
                 #endif
             }
+            .nativeAdaptiveRowBackground()
         }
         .nativeGroupedFormStyle()
         .navigationTitle("Language")
