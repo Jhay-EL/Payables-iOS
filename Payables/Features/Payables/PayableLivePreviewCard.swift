@@ -20,6 +20,8 @@ struct PayableLivePreviewCard: View {
     let billingCycleLabel: String
     let backgroundColor: Color
     var scheduledPriceNote: String? = nil
+    var isSearchingBrandIcon: Bool = false
+    var onIconTap: (() -> Void)? = nil
 
     private var hasDifferentCurrency: Bool {
         currencyCode.uppercased() != defaultCurrency.uppercased()
@@ -46,14 +48,61 @@ struct PayableLivePreviewCard: View {
         amount.formatted(.currency(code: currencyCode))
     }
 
-    var body: some View {
-        HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+    @ViewBuilder
+    private var previewIconView: some View {
+        let badge = ZStack {
             NativePayableIconBadge(
                 iconName: iconName,
                 customIconFileName: customIconFileName,
                 tint: backgroundColor
             )
+            .opacity(isSearchingBrandIcon ? 0.55 : 1.0)
             .animation(.easeInOut(duration: 0.2), value: backgroundColor)
+            .animation(.easeInOut(duration: 0.2), value: isSearchingBrandIcon)
+
+            if isSearchingBrandIcon {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(.white)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if onIconTap != nil && !isSearchingBrandIcon && customIconFileName == nil {
+                Image(systemName: "plus")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(Color.accentColor.contrastingForegroundColor)
+                    .frame(width: 15, height: 15)
+                    .background(Color.accentColor, in: Circle())
+                    .overlay(
+                        Circle()
+                            .strokeBorder(Color(nsColorOrUIColor: .secondarySystemGroupedBackground), lineWidth: 1.5)
+                    )
+                    .offset(x: 4, y: 4)
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
+
+        if let onIconTap {
+            Button {
+                onIconTap()
+            } label: {
+                badge
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(customIconFileName != nil ? "Change Brand Icon" : "Choose Custom Icon")
+            .accessibilityHint("Opens Custom Icons to select or import an icon")
+            #if os(macOS)
+            .help("Choose Custom Icon")
+            #endif
+        } else {
+            badge
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: NativeMetrics.iconToLabelSpacing) {
+            previewIconView
 
             VStack(alignment: .leading, spacing: NativeMetrics.labelVerticalSpacing) {
                 Text(title)

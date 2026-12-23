@@ -72,6 +72,20 @@ struct AddEditPayableSheet: View {
     @State var websiteURLString: String = ""
     @State var notes: String = ""
 
+    // Auto Brand Logo Resolution (Apple Intelligence + Configured Provider)
+    enum AutoBrandMatchStatus: Equatable {
+        case idle
+        case searching
+        case matched(providerName: String, usedAI: Bool)
+        case notFound
+    }
+
+    @State var autoBrandLookupTask: Task<Void, Never>? = nil
+    @State var autoBrandMatchStatus: AutoBrandMatchStatus = .idle
+    @State var hasManuallyCustomizedIcon: Bool = false
+    @State var hasManuallyCustomizedColor: Bool = false
+    @State var lastAutoAppliedIconFileName: String? = nil
+
     // Price change effective date (when editing recurring payable with past payments)
     @State var userSelectedPriceChangeMode: PriceChangeEffectiveMode? = nil
     @State var customEffectiveDate: Date = Date()
@@ -349,7 +363,12 @@ struct AddEditPayableSheet: View {
                     customIconFileName: customIconFileName,
                     billingCycleLabel: isRecurring ? billingCycle.displayName : "One-time",
                     backgroundColor: Color(hex: selectedColorHex),
-                    scheduledPriceNote: previewPrice.scheduledNote
+                    scheduledPriceNote: previewPrice.scheduledNote,
+                    isSearchingBrandIcon: autoBrandMatchStatus == .searching,
+                    onIconTap: {
+                        focusedField = nil
+                        showingCustomIconsSheet = true
+                    }
                 )
             } header: {
                 Text("Preview")
@@ -367,8 +386,9 @@ struct AddEditPayableSheet: View {
                     .onSubmit {
                         focusedField = .amount
                     }
-                    .onChange(of: title) { _, _ in
+                    .onChange(of: title) { _, newValue in
                         if titleError != nil { titleError = nil }
+                        scheduleAutoBrandLogoLookup(for: newValue)
                     }
 
                 HStack(spacing: 8) {
@@ -686,6 +706,11 @@ struct AddEditPayableSheet: View {
 
                     if customIconFileName != nil {
                         Button(role: .destructive) {
+                            autoBrandLookupTask?.cancel()
+                            autoBrandLookupTask = nil
+                            hasManuallyCustomizedIcon = true
+                            lastAutoAppliedIconFileName = nil
+                            autoBrandMatchStatus = .idle
                             withAnimation(.easeInOut(duration: 0.18)) {
                                 customIconFileName = nil
                                 brandColorHexes = []
@@ -712,6 +737,7 @@ struct AddEditPayableSheet: View {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 10)], spacing: 10) {
                             ForEach(brandColorHexes, id: \.self) { hex in
                                 Button {
+                                    hasManuallyCustomizedColor = true
                                     withAnimation(.easeInOut(duration: 0.18)) {
                                         selectedColorHex = hex
                                         customColor = Color(hex: hex)
@@ -741,6 +767,7 @@ struct AddEditPayableSheet: View {
                             HStack(spacing: 12) {
                                 ForEach(brandColorHexes, id: \.self) { hex in
                                     Button {
+                                        hasManuallyCustomizedColor = true
                                         withAnimation(.easeInOut(duration: 0.18)) {
                                             selectedColorHex = hex
                                             customColor = Color(hex: hex)
@@ -781,6 +808,7 @@ struct AddEditPayableSheet: View {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 10)], spacing: 10) {
                             ForEach(availableColors, id: \.self) { hex in
                                 Button {
+                                    hasManuallyCustomizedColor = true
                                     withAnimation(.easeInOut(duration: 0.18)) {
                                         selectedColorHex = hex
                                         customColor = Color(hex: hex)
@@ -807,7 +835,11 @@ struct AddEditPayableSheet: View {
                         ColorPicker("Custom Color", selection: $customColor, supportsOpacity: false)
                             .labelsHidden()
                             .onChange(of: customColor) { _, newColor in
-                                selectedColorHex = newColor.toHex()
+                                let newHex = newColor.toHex()
+                                if newHex.uppercased() != selectedColorHex.uppercased() {
+                                    hasManuallyCustomizedColor = true
+                                    selectedColorHex = newHex
+                                }
                             }
                     }
                     .padding(.vertical, 4)
@@ -817,6 +849,7 @@ struct AddEditPayableSheet: View {
                             HStack(spacing: 12) {
                                 ForEach(availableColors, id: \.self) { hex in
                                     Button {
+                                        hasManuallyCustomizedColor = true
                                         withAnimation(.easeInOut(duration: 0.18)) {
                                             selectedColorHex = hex
                                             customColor = Color(hex: hex)
@@ -846,7 +879,11 @@ struct AddEditPayableSheet: View {
                             .labelsHidden()
                             .accessibilityLabel("Custom Color")
                             .onChange(of: customColor) { _, newColor in
-                                selectedColorHex = newColor.toHex()
+                                let newHex = newColor.toHex()
+                                if newHex.uppercased() != selectedColorHex.uppercased() {
+                                    hasManuallyCustomizedColor = true
+                                    selectedColorHex = newHex
+                                }
                             }
                     }
                     #endif
@@ -940,6 +977,11 @@ struct AddEditPayableSheet: View {
         }
         .sheet(isPresented: $showingCustomIconsSheet) {
             CustomIconsPickerView(initialQuery: title) { fileName, colors in
+                autoBrandLookupTask?.cancel()
+                autoBrandLookupTask = nil
+                hasManuallyCustomizedIcon = true
+                lastAutoAppliedIconFileName = nil
+                autoBrandMatchStatus = .idle
                 withAnimation(.easeInOut(duration: 0.18)) {
                     customIconFileName = fileName
                     brandColorHexes = colors
@@ -990,6 +1032,10 @@ struct AddEditPayableSheet: View {
                 populateInitialState()
                 hasLoadedInitialState = true
             }
+        }
+        .onDisappear {
+            autoBrandLookupTask?.cancel()
+            autoBrandLookupTask = nil
         }
     }
 

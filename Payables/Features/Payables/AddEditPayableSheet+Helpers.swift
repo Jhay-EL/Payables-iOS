@@ -7,6 +7,89 @@ import SwiftUI
 import SwiftData
 
 extension AddEditPayableSheet {
+    // MARK: - Auto Brand Logo Matching (Apple Intelligence + Configured Provider)
+
+    func scheduleAutoBrandLogoLookup(for rawTitle: String) {
+        guard !isEditing, !hasManuallyCustomizedIcon else { return }
+
+        autoBrandLookupTask?.cancel()
+        autoBrandLookupTask = nil
+
+        let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else {
+            revertAutoAppliedBrandIfNeeded()
+            autoBrandMatchStatus = .idle
+            return
+        }
+
+        if TheSVGCatalogService.isGenericPersonalBillTitle(trimmed) {
+            revertAutoAppliedBrandIfNeeded()
+            autoBrandMatchStatus = .notFound
+            return
+        }
+
+        let providerSnapshot = activeBrandGenerator
+        let websiteSnapshot = websiteURLString
+
+        autoBrandLookupTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            guard !isEditing, !hasManuallyCustomizedIcon else { return }
+            guard title.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
+
+            withAnimation(.easeInOut(duration: 0.18)) {
+                autoBrandMatchStatus = .searching
+            }
+
+            let result = await AutoBrandLogoResolver.resolve(
+                query: trimmed,
+                website: websiteSnapshot,
+                preferredProvider: providerSnapshot
+            )
+
+            guard !Task.isCancelled else { return }
+            guard !isEditing, !hasManuallyCustomizedIcon else { return }
+            guard title.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
+
+            if let result {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    customIconFileName = result.fileName
+                    lastAutoAppliedIconFileName = result.fileName
+                    brandColorHexes = result.brandColorHexes
+                    if !hasManuallyCustomizedColor, let firstHex = result.brandColorHexes.first {
+                        selectedColorHex = firstHex
+                        customColor = Color(hex: firstHex)
+                    }
+                    autoBrandMatchStatus = .matched(
+                        providerName: result.provider.displayName,
+                        usedAI: result.usedAppleIntelligence
+                    )
+                }
+            } else {
+                revertAutoAppliedBrandIfNeeded()
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    autoBrandMatchStatus = .notFound
+                }
+            }
+        }
+    }
+
+    func revertAutoAppliedBrandIfNeeded() {
+        guard let lastAuto = lastAutoAppliedIconFileName,
+              customIconFileName == lastAuto else {
+            return
+        }
+        withAnimation(.easeInOut(duration: 0.18)) {
+            customIconFileName = nil
+            lastAutoAppliedIconFileName = nil
+            brandColorHexes = []
+            if !hasManuallyCustomizedColor {
+                selectedColorHex = initialColorHex
+                customColor = Color(hex: initialColorHex)
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     func paymentMethodBadgeColors(for method: PaymentMethod?) -> (foreground: Color, background: Color) {
