@@ -9,6 +9,7 @@ import SwiftUI
 import Testing
 @testable import Payables
 
+@Suite(.serialized)
 struct BrandingTests {
 
     @Test func brandfetchDomainNormalizationAndSanitization() {
@@ -202,6 +203,46 @@ struct BrandingTests {
 
         rasterizer.releaseIdleRenderers()
         #expect(rasterizer.allocatedRendererCount == 0)
+    }
+
+    @Test func autoBrandLogoResolverMatchesKnownBrandViaOfflineProvider() async {
+        let result = await AutoBrandLogoResolver.resolve(
+            query: "Spotify Premium",
+            preferredProvider: .theSVG,
+            useAppleIntelligence: false
+        )
+
+        #expect(result != nil)
+        #expect(result?.provider == .theSVG)
+        #expect(result?.matchedBrandName.lowercased().contains("spotify") == true)
+        #expect(result?.fileName.isEmpty == false)
+
+        if let fileName = result?.fileName {
+            CustomIconsStore.shared.deleteIcons(fileNames: [fileName])
+        }
+    }
+
+    @Test func autoBrandLogoResolverSkipsGenericPersonalBillsAndShortInput() async {
+        let shortResult = await AutoBrandLogoResolver.resolve(
+            query: "a",
+            preferredProvider: .theSVG,
+            useAppleIntelligence: false
+        )
+        #expect(shortResult == nil)
+
+        let genericResult = await AutoBrandLogoResolver.resolve(
+            query: "Monthly Rent",
+            preferredProvider: .theSVG,
+            useAppleIntelligence: false
+        )
+        #expect(genericResult == nil)
+
+        let unknownResult = await AutoBrandLogoResolver.resolve(
+            query: "ZZZNonexistentLocalVendor999",
+            preferredProvider: .theSVG,
+            useAppleIntelligence: false
+        )
+        #expect(unknownResult == nil)
     }
 
 }
