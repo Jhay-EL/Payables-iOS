@@ -9,6 +9,9 @@
 
 import SwiftUI
 import SwiftData
+#if os(iOS)
+import UIKit
+#endif
 
 enum SettingsRoute: String, Hashable, Identifiable {
     case notifications
@@ -23,6 +26,7 @@ enum SettingsRoute: String, Hashable, Identifiable {
     case aiEngine
     case emailScanner
     case integrations
+    case appleWatch
     case about
 
     var id: String { rawValue }
@@ -30,6 +34,10 @@ enum SettingsRoute: String, Hashable, Identifiable {
 
 struct SettingsView: View {
     @Environment(\.appAppearance) private var appearance
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.hasVerticalSideBar) private var hasVerticalSideBar
+    #endif
 
     @State private var notificationManager = NotificationManager.shared
     @State private var biometricAuthManager = BiometricAuthManager.shared
@@ -45,10 +53,16 @@ struct SettingsView: View {
     @AppStorage("biometricLockEnabled") private var biometricLockEnabled = false
 
     var externalNavigationPath: Binding<NavigationPath>? = nil
+    var externalSelectedRoute: Binding<SettingsRoute>? = nil
     @State private var internalNavigationPath = NavigationPath()
+    @State private var internalSelectedRoute: SettingsRoute = .notifications
 
     private var activeNavigationPath: Binding<NavigationPath> {
         externalNavigationPath ?? $internalNavigationPath
+    }
+
+    private var activeSelectedRoute: Binding<SettingsRoute> {
+        externalSelectedRoute ?? $internalSelectedRoute
     }
 
     #if os(macOS)
@@ -181,175 +195,269 @@ struct SettingsView: View {
             EmailScannerSettingsView()
         case .integrations:
             IntegrationsSettingsView()
+        case .appleWatch:
+            #if os(iOS)
+            AppleWatchSettingsView()
+            #else
+            EmptyView()
+            #endif
         case .about:
             AboutSettingsView()
         }
     }
 
     private var iOSSettingsLayout: some View {
+        #if os(iOS)
+        Group {
+            if horizontalSizeClass == .regular {
+                iOSSplitSettingsLayout
+            } else {
+                iOSCompactSettingsLayout
+            }
+        }
+        #else
+        iOSCompactSettingsLayout
+        #endif
+    }
+
+    #if os(iOS)
+    @ViewBuilder
+    private var iOSSplitSettingsLayout: some View {
+        LockedDualPaneView {
+            settingsListContent(isSplitView: true)
+                .navigationTitle("Settings")
+                .navigationBarTitleDisplayMode(.large)
+        } detail: {
+            NavigationStack {
+                destinationView(for: activeSelectedRoute.wrappedValue)
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+            .id(activeSelectedRoute.wrappedValue)
+        }
+        .onAppear {
+            biometricAuthManager.updateBiometryType()
+            watchSyncCoordinator.refreshSessionState()
+        }
+    }
+    #endif
+
+    private var iOSCompactSettingsLayout: some View {
         NavigationStack(path: activeNavigationPath) {
-            List {
-                // MARK: - General
-                Section("General") {
-                    settingsLink(
-                        route: .notifications,
-                        icon: "bell.fill",
-                        tint: .red,
-                        title: "Notifications",
-                        value: notificationsEnabled ? "On" : "Off"
-                    )
-
-                    settingsLink(
-                        route: .appearance,
-                        icon: "paintbrush.fill",
-                        tint: appearance.effectiveAccentColor,
-                        title: "Appearance",
-                        value: appearance.settingsSummaryLabel
-                    )
-
-                    settingsLink(
-                        route: .widgets,
-                        icon: "rectangle.3.group.fill",
-                        tint: .indigo,
-                        title: "Widgets"
-                    )
-
-                    settingsLink(
-                        route: .security,
-                        icon: "lock.shield.fill",
-                        tint: .blue,
-                        title: "Security",
-                        value: biometricLockEnabled ? biometricAuthManager.biometryName : "Off"
-                    )
-
-                    settingsLink(
-                        route: .currency,
-                        icon: "dollarsign.circle.fill",
-                        tint: .green,
-                        title: "Currency",
-                        value: defaultCurrency
-                    )
-
-                    settingsLink(
-                        route: .language,
-                        icon: "globe",
-                        tint: .teal,
-                        title: "Language",
-                        value: LanguageSettingsView.currentLanguageDisplayName
-                    )
+            settingsListContent(isSplitView: false)
+                .navigationTitle("Settings")
+                .navigationDestination(for: SettingsRoute.self) { route in
+                    destinationView(for: route)
                 }
-                .nativeAdaptiveRowBackground()
-
-                // MARK: - Data Management
-                Section("Data Management") {
-                    settingsLink(
-                        route: .backupRestore,
-                        icon: "arrow.clockwise.icloud.fill",
-                        tint: .blue,
-                        title: "Backup & Restore"
-                    )
-
-                    settingsLink(
-                        route: .categories,
-                        icon: "folder.fill",
-                        tint: .orange,
-                        title: "Categories"
-                    )
-
-                    settingsLink(
-                        route: .paymentMethods,
-                        icon: "creditcard.fill",
-                        tint: .mint,
-                        title: "Payment Methods"
-                    )
-                }
-                .nativeAdaptiveRowBackground()
-
-                // MARK: - AI & Integrations
-                Section("AI & Integrations") {
-                    settingsLink(
-                        route: .aiEngine,
-                        icon: advisorService.isAppleIntelligenceAvailable ? "apple.intelligence" : "cpu.fill",
-                        tint: .purple,
-                        title: "AI Engine",
-                        value: advisorService.isAppleIntelligenceAvailable ? "Apple Intelligence" : "On-Device"
-                    )
-
-                    settingsLink(
-                        route: .emailScanner,
-                        icon: "envelope.badge.shield.half.filled.fill",
-                        tint: .blue,
-                        title: "AI Email Scanner",
-                        value: emailAccountStore.accounts.isEmpty ? "Off" : "\(emailAccountStore.enabledAccounts.count) Active"
-                    )
-
-                    settingsLink(
-                        route: .integrations,
-                        icon: "siri",
-                        tint: .pink,
-                        title: "Siri & Shortcuts"
-                    )
-
+                .onAppear {
+                    biometricAuthManager.updateBiometryType()
                     #if os(iOS)
-                    if watchSyncCoordinator.isPaired {
-                        Button {
-                            watchSyncCoordinator.syncNow(force: true)
-                        } label: {
-                            SettingsMenuRow(
-                                icon: "applewatch",
-                                tint: .cyan,
-                                title: "Apple Watch",
-                                value: watchSyncCoordinator.statusSummary
-                            )
-                        }
-                        .tint(.primary)
-                        .appRowDensity()
-                    }
+                    watchSyncCoordinator.refreshSessionState()
                     #endif
                 }
-                .nativeAdaptiveRowBackground()
-
-                // MARK: - Support & Info
-                Section("Support & Info") {
-                    settingsLink(
-                        route: .about,
-                        icon: "info.circle.fill",
-                        tint: .gray,
-                        title: "About Payables"
-                    )
-                }
-                .nativeAdaptiveRowBackground()
-            }
-            .nativeGroupedListStyle()
-            .navigationTitle("Settings")
-            .navigationDestination(for: SettingsRoute.self) { route in
-                destinationView(for: route)
-            }
-            .onAppear {
-                biometricAuthManager.updateBiometryType()
-                #if os(iOS)
-                watchSyncCoordinator.refreshSessionState()
-                #endif
-            }
         }
     }
 
+    private func settingsListContent(isSplitView: Bool) -> some View {
+        List {
+            #if os(iOS)
+            if isSplitView && hasVerticalSideBar {
+                Section {
+                    Text("Settings")
+                        .font(.largeTitle.bold())
+                        .foregroundStyle(.primary)
+                        .listRowInsets(EdgeInsets(top: 28, leading: 20, bottom: 0, trailing: 20))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+                .listSectionMargins(.horizontal, 0)
+            }
+            #endif
+
+            // MARK: - General
+            Section("General") {
+                settingsLink(
+                    route: .notifications,
+                    icon: "bell.fill",
+                    tint: .red,
+                    title: "Notifications",
+                    value: notificationsEnabled ? "On" : "Off",
+                    isSplitView: isSplitView
+                )
+
+                settingsLink(
+                    route: .appearance,
+                    icon: "paintbrush.fill",
+                    tint: appearance.effectiveAccentColor,
+                    title: "Appearance",
+                    value: appearance.settingsSummaryLabel,
+                    isSplitView: isSplitView
+                )
+
+                settingsLink(
+                    route: .widgets,
+                    icon: "rectangle.3.group.fill",
+                    tint: .indigo,
+                    title: "Widgets",
+                    isSplitView: isSplitView
+                )
+
+                settingsLink(
+                    route: .security,
+                    icon: "lock.shield.fill",
+                    tint: .blue,
+                    title: "Security",
+                    value: biometricLockEnabled ? biometricAuthManager.biometryName : "Off",
+                    isSplitView: isSplitView
+                )
+
+                settingsLink(
+                    route: .currency,
+                    icon: "dollarsign.circle.fill",
+                    tint: .green,
+                    title: "Currency",
+                    value: defaultCurrency,
+                    isSplitView: isSplitView
+                )
+
+                settingsLink(
+                    route: .language,
+                    icon: "globe",
+                    tint: .teal,
+                    title: "Language",
+                    value: LanguageSettingsView.currentLanguageDisplayName,
+                    isSplitView: isSplitView
+                )
+            }
+
+            // MARK: - Data Management
+            Section("Data Management") {
+                settingsLink(
+                    route: .backupRestore,
+                    icon: "arrow.clockwise.icloud.fill",
+                    tint: .blue,
+                    title: "Backup & Restore",
+                    isSplitView: isSplitView
+                )
+
+                settingsLink(
+                    route: .categories,
+                    icon: "folder.fill",
+                    tint: .orange,
+                    title: "Categories",
+                    isSplitView: isSplitView
+                )
+
+                settingsLink(
+                    route: .paymentMethods,
+                    icon: "creditcard.fill",
+                    tint: .mint,
+                    title: "Payment Methods",
+                    isSplitView: isSplitView
+                )
+            }
+
+            // MARK: - AI & Integrations
+            Section("AI & Integrations") {
+                settingsLink(
+                    route: .aiEngine,
+                    icon: advisorService.isAppleIntelligenceAvailable ? "apple.intelligence" : "cpu.fill",
+                    tint: .purple,
+                    title: "AI Engine",
+                    value: advisorService.isAppleIntelligenceAvailable ? "Apple Intelligence" : "On-Device",
+                    isSplitView: isSplitView
+                )
+
+                settingsLink(
+                    route: .emailScanner,
+                    icon: "envelope.badge.shield.half.filled.fill",
+                    tint: .blue,
+                    title: "AI Email Scanner",
+                    value: emailAccountStore.accounts.isEmpty ? "Off" : "\(emailAccountStore.enabledAccounts.count) Active",
+                    isSplitView: isSplitView
+                )
+
+                settingsLink(
+                    route: .integrations,
+                    icon: "siri",
+                    tint: .pink,
+                    title: "Siri & Shortcuts",
+                    isSplitView: isSplitView
+                )
+
+                #if os(iOS)
+                if UIDevice.current.userInterfaceIdiom == .phone {
+                    settingsLink(
+                        route: .appleWatch,
+                        icon: "applewatch",
+                        tint: .cyan,
+                        title: "Apple Watch",
+                        value: watchSyncCoordinator.settingsRowValue,
+                        isSplitView: isSplitView
+                    )
+                }
+                #endif
+            }
+
+            // MARK: - Support & Info
+            Section("Support & Info") {
+                settingsLink(
+                    route: .about,
+                    icon: "info.circle.fill",
+                    tint: .gray,
+                    title: "About Payables",
+                    isSplitView: isSplitView
+                )
+            }
+        }
+        .nativeGroupedListStyle()
+    }
+
+    @ViewBuilder
     private func settingsLink(
         route: SettingsRoute,
         icon: String,
         tint: Color,
         title: String,
-        value: String? = nil
+        value: String? = nil,
+        isSplitView: Bool
     ) -> some View {
-        NavigationLink(value: route) {
-            SettingsMenuRow(
-                icon: icon,
-                tint: tint,
-                title: title,
-                value: value
+        let isSelected = isSplitView && activeSelectedRoute.wrappedValue == route
+
+        if isSplitView {
+            Button {
+                activeSelectedRoute.wrappedValue = route
+            } label: {
+                HStack(spacing: 8) {
+                    SettingsMenuRow(
+                        icon: icon,
+                        tint: tint,
+                        title: title,
+                        value: value
+                    )
+
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .appRowDensity()
+            .nativeAdaptiveRowBackground(
+                highlight: isSelected ? appearance.effectiveAccentColor.opacity(0.16) : nil
             )
+        } else {
+            NavigationLink(value: route) {
+                SettingsMenuRow(
+                    icon: icon,
+                    tint: tint,
+                    title: title,
+                    value: value
+                )
+            }
+            .appRowDensity()
+            .nativeAdaptiveRowBackground()
         }
-        .appRowDensity()
     }
 }
 
@@ -371,9 +479,9 @@ private struct SettingsMenuRow: View {
                 .lineLimit(1)
                 .nativeSeparatorAlignedToText()
 
-            if let value {
-                Spacer(minLength: 8)
+            Spacer(minLength: 8)
 
+            if let value {
                 Text(value)
                     .font(.body)
                     .foregroundStyle(.secondary)

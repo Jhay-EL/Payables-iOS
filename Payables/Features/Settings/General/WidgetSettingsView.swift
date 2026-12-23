@@ -13,6 +13,9 @@ struct WidgetSettingsView: View {
     @Environment(\.appAppearance) var appearance
     @Query(sort: \Payable.nextDueDate) var allPayables: [Payable]
 
+    #if os(iOS)
+    @Environment(\.hasVerticalSideBar) var hasVerticalSideBar
+    #endif
     @AppStorage("defaultCurrency") var defaultCurrency = "USD"
     @AppStorage("widgetPreviewWallpaperPreset") var previewWallpaperPresetRaw = PreviewWallpaperPreset.system.rawValue
     @State var exchangeService = CurrencyExchangeService.shared
@@ -204,6 +207,7 @@ struct WidgetSettingsView: View {
                 } footer: {
                     Text(appearanceFooterText)
                 }
+                .nativeAdaptiveRowBackground()
             } else {
                 Section {
                     HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
@@ -220,6 +224,7 @@ struct WidgetSettingsView: View {
                 } header: {
                     Text("Appearance")
                 }
+                .nativeAdaptiveRowBackground()
             }
 
             // MARK: - Content Options (Medium & Large Widgets)
@@ -314,6 +319,7 @@ struct WidgetSettingsView: View {
             } footer: {
                 Text("Content options apply to the Medium (4×2) and Large (4×4) widgets. Small and Lock Screen widgets always highlight your next due bill.")
             }
+            .nativeAdaptiveRowBackground()
 
             // MARK: - Adding & Glass Tips for Apple Devices
             Section {
@@ -338,6 +344,7 @@ struct WidgetSettingsView: View {
             } header: {
                 Text("Adding Widgets")
             }
+            .nativeAdaptiveRowBackground()
         }
         .nativeGroupedFormStyle()
         .navigationTitle("Widgets")
@@ -346,11 +353,29 @@ struct WidgetSettingsView: View {
         #endif
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
+                #if os(iOS)
+                if hasVerticalSideBar {
+                    Button {
+                        resetToDefaults()
+                    } label: {
+                        Label("Reset", systemImage: "arrow.counterclockwise")
+                    }
+                    .disabled(!config.isCustomized)
+                    .accessibilityLabel("Reset Widgets")
+                } else {
+                    Button("Reset") {
+                        resetToDefaults()
+                    }
+                    .disabled(!config.isCustomized)
+                }
+                #else
                 Button("Reset") {
                     resetToDefaults()
                 }
                 .disabled(!config.isCustomized)
+                #endif
             }
+            .preferVerticalBarAxis()
         }
         .onAppear {
             customTintPickerColor = WidgetColorHelper.color(fromHex: config.tintColorHex)

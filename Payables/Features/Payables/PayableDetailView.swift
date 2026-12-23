@@ -18,7 +18,12 @@ struct PayableDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appAppearance) private var appearance
+    @Environment(\.dualPaneBrandBackdrop) private var dualPaneBrandBackdrop
+    #if os(iOS)
+    @Environment(\.hasVerticalSideBar) private var hasVerticalSideBar
+    #endif
 
     @AppStorage("notificationsEnabled") private var notificationsEnabled = true
     @AppStorage("reminderDaysBefore") private var reminderDaysBefore = 1
@@ -35,6 +40,7 @@ struct PayableDetailView: View {
     @State private var paymentTrigger = 0
     @State private var statusTrigger = 0
     @State private var scrollState = PayableDetailScrollState()
+    @State private var localBackdropVisible = false
 
     private var trimmedPlanDetails: String {
         payable.planDetails.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -171,6 +177,7 @@ struct PayableDetailView: View {
         }
         .alert("Delete Payable", isPresented: $showingDeleteAlert) {
             Button("Delete", role: .destructive) {
+                dualPaneBrandBackdrop?.deactivate(payableID: payable.id)
                 NotificationManager.shared.cancelNotification(for: payable)
                 modelContext.delete(payable)
                 try? modelContext.save()
@@ -278,22 +285,87 @@ struct PayableDetailView: View {
                 scrollState.offset = newOffset
             }
         }
+        #if os(iOS)
+        .containerBackground(.clear, for: .navigation)
+        #endif
         .background {
-            PayableBrandBackdropView(
-                primaryColor: payable.color,
-                companionHexes: resolvedCompanionBrandHexes,
-                scrollState: scrollState
-            )
+            if dualPaneBrandBackdrop == nil {
+                ZStack {
+                    Color(nsColorOrUIColor: .systemGroupedBackground)
+                        .ignoresSafeArea()
+
+                    PayableBrandBackdropView(
+                        primaryColor: payable.color,
+                        companionHexes: resolvedCompanionBrandHexes,
+                        scrollState: scrollState,
+                        includesBaseCanvas: false
+                    )
+                    .scaleEffect(reduceMotion ? 1.0 : (localBackdropVisible ? 1.0 : 1.08), anchor: UnitPoint(x: 0.5, y: 0.24))
+                    .opacity(localBackdropVisible ? 1.0 : 0.0)
+                }
+            }
+        }
+        .onAppear {
+            syncDualPaneBrandBackdrop()
+            if dualPaneBrandBackdrop == nil {
+                withAnimation(.smooth(duration: 0.48, extraBounce: 0.0)) {
+                    localBackdropVisible = true
+                }
+            }
+        }
+        .onChange(of: payable.id) { _, _ in
+            syncDualPaneBrandBackdrop()
+        }
+        .onChange(of: payable.hexColor) { _, _ in
+            syncDualPaneBrandBackdrop()
+        }
+        .onChange(of: resolvedCompanionBrandHexes) { _, _ in
+            syncDualPaneBrandBackdrop()
+        }
+        .onDisappear {
+            dualPaneBrandBackdrop?.deactivate(payableID: payable.id)
+            if dualPaneBrandBackdrop == nil {
+                withAnimation(.smooth(duration: 0.40, extraBounce: 0.0)) {
+                    localBackdropVisible = false
+                }
+            }
         }
         .navigationTitle("")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
+                #if os(iOS)
+                if hasVerticalSideBar {
+                    Button {
+                        showingEditSheet = true
+                    } label: {
+                        Label("Edit", systemImage: "pencil")
+                    }
+                    .tint(brandAccent)
+                    .accessibilityLabel("Edit Payable")
+                } else {
+                    Button("Edit") {
+                        showingEditSheet = true
+                    }
+                    .tint(brandAccent)
+                }
+                #else
                 Button("Edit") {
                     showingEditSheet = true
                 }
                 .tint(brandAccent)
+                #endif
             }
+            .preferVerticalBarAxis()
         }
+    }
+
+    private func syncDualPaneBrandBackdrop() {
+        dualPaneBrandBackdrop?.activate(
+            payableID: payable.id,
+            primaryColorHex: payable.color.toHex(),
+            companionHexes: resolvedCompanionBrandHexes,
+            scrollState: scrollState
+        )
     }
 
     #if os(macOS)

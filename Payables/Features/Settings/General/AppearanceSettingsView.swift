@@ -18,6 +18,9 @@ import SwiftUI
 struct AppearanceSettingsView: View {
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    #if os(iOS)
+    @Environment(\.hasVerticalSideBar) private var hasVerticalSideBar
+    #endif
 
     @State private var appearance = AppAppearanceManager.shared
     @State private var iconManager = AppIconManager.shared
@@ -402,11 +405,29 @@ struct AppearanceSettingsView: View {
         .sensoryFeedback(.selection, trigger: selectionHapticTrigger)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
+                #if os(iOS)
+                if hasVerticalSideBar {
+                    Button {
+                        showingResetConfirmation = true
+                    } label: {
+                        Label("Reset", systemImage: "arrow.counterclockwise")
+                    }
+                    .disabled(!canReset)
+                    .accessibilityLabel("Reset Appearance")
+                } else {
+                    Button("Reset") {
+                        showingResetConfirmation = true
+                    }
+                    .disabled(!canReset)
+                }
+                #else
                 Button("Reset") {
                     showingResetConfirmation = true
                 }
                 .disabled(!canReset)
+                #endif
             }
+            .preferVerticalBarAxis()
         }
         .onAppear {
             iconManager.syncActiveIconFromSystem()
@@ -579,37 +600,35 @@ struct AppearanceSettingsView: View {
     // MARK: - Accent Color Controls
 
     private var accentColorControls: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 11) {
-                    // Default Payables Blue swatch
-                    accentSwatchButton(
-                        color: Color(hex: AppAppearanceManager.defaultAccentHex),
-                        label: "Default",
-                        isSelected: appearance.accentMode == .systemDefault
-                    ) {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            appearance.accentMode = .systemDefault
-                        }
-                        selectionHapticTrigger += 1
-                    }
+        let columns = [GridItem(.adaptive(minimum: 54, maximum: 68), spacing: 8)]
 
-                    ForEach(AppAccentPreset.allCases) { preset in
-                        accentSwatchButton(
-                            color: preset.color,
-                            label: preset.displayName,
-                            isSelected: appearance.accentMode == .preset && appearance.accentPreset == preset
-                        ) {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                appearance.selectPresetAccent(preset)
-                            }
-                            selectionHapticTrigger += 1
-                        }
-                    }
+        return LazyVGrid(columns: columns, spacing: 12) {
+            // Default Payables Blue swatch
+            accentSwatchButton(
+                color: Color(hex: AppAppearanceManager.defaultAccentHex),
+                label: "Default",
+                isSelected: appearance.accentMode == .systemDefault
+            ) {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    appearance.accentMode = .systemDefault
                 }
-                .padding(.vertical, 2)
+                selectionHapticTrigger += 1
+            }
+
+            ForEach(AppAccentPreset.allCases) { preset in
+                accentSwatchButton(
+                    color: preset.color,
+                    label: preset.displayName,
+                    isSelected: appearance.accentMode == .preset && appearance.accentPreset == preset
+                ) {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        appearance.selectPresetAccent(preset)
+                    }
+                    selectionHapticTrigger += 1
+                }
             }
         }
+        .padding(.vertical, 2)
     }
 
     private func accentSwatchButton(
