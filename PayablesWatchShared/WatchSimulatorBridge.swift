@@ -5,7 +5,7 @@
 //  Simulator-only (`#if targetEnvironment(simulator)`) localhost fallback bridge
 //  using Network.framework (`127.0.0.1`) so paired iOS + watchOS Simulators can
 //  test the exact same `WatchSnapshot` and `WatchMutationCommand` sync flows
-//  even on Simulator runtimes where `com.apple.appconduitd` is unavailable.
+//  even on Simulator runtimes where `wcd` / `com.apple.appconduitd` is unavailable.
 //  Completely compiled out of physical device builds.
 //
 
@@ -18,42 +18,55 @@ public nonisolated struct WatchSimulatorEnvelope: Codable, Sendable {
     public var snapshotData: Data?
     public var commandData: Data?
     public var iconPayloads: [String: Data]?
+    public var ping: Bool?
+    public var pong: Bool?
 
     public init(
         requestSnapshot: Bool? = nil,
         snapshotData: Data? = nil,
         commandData: Data? = nil,
-        iconPayloads: [String: Data]? = nil
+        iconPayloads: [String: Data]? = nil,
+        ping: Bool? = nil,
+        pong: Bool? = nil
     ) {
         self.requestSnapshot = requestSnapshot
         self.snapshotData = snapshotData
         self.commandData = commandData
         self.iconPayloads = iconPayloads
+        self.ping = ping
+        self.pong = pong
     }
 }
 
 public nonisolated enum WatchSimulatorBridgeConfig {
+    /// iPhone simulator listener port (Watch -> iPhone snapshot requests & mutations).
     public static let port: UInt16 = 49_173
+    /// Watch simulator listener port (iPhone -> Watch live pushes & presence pings).
+    public static let watchPort: UInt16 = 49_174
 }
 
-// MARK: - iPhone Simulator Server
+// MARK: - Shared Framed Loopback Server & Client
 
-#if os(iOS)
-public nonisolated final class WatchSimulatorBridgeServer: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "jhay.el.Payables.watchSimServer")
+public nonisolated final class WatchSimulatorFramedServer: @unchecked Sendable {
+    private let queue: DispatchQueue
+    private let portValue: UInt16
     private var listener: NWListener?
     private let onRequest: @Sendable (WatchSimulatorEnvelope, @escaping @Sendable (WatchSimulatorEnvelope) -> Void) -> Void
 
     public init(
+        port: UInt16,
+        queueLabel: String,
         onRequest: @escaping @Sendable (WatchSimulatorEnvelope, @escaping @Sendable (WatchSimulatorEnvelope) -> Void) -> Void
     ) {
+        self.portValue = port
+        self.queue = DispatchQueue(label: queueLabel)
         self.onRequest = onRequest
     }
 
     public func start() {
         queue.async { [weak self] in
             guard let self, self.listener == nil else { return }
-            guard let port = NWEndpoint.Port(rawValue: WatchSimulatorBridgeConfig.port) else { return }
+            guard let port = NWEndpoint.Port(rawValue: self.portValue) else { return }
 
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
@@ -107,20 +120,16 @@ public nonisolated final class WatchSimulatorBridgeServer: @unchecked Sendable {
         }
     }
 }
-#endif
 
-// MARK: - Watch Simulator Client
-
-#if os(watchOS)
-public nonisolated enum WatchSimulatorBridgeClient {
-    private static let queue = DispatchQueue(label: "jhay.el.Payables.watchSimClient")
-
-    public static func send(
+private nonisolated enum WatchSimulatorFramedClient {
+    static func send(
         _ envelope: WatchSimulatorEnvelope,
-        timeoutSeconds: Double = 3.0,
+        toPort portValue: UInt16,
+        queue: DispatchQueue,
+        timeoutSeconds: Double,
         completion: @escaping @Sendable (WatchSimulatorEnvelope?) -> Void
     ) {
-        guard let port = NWEndpoint.Port(rawValue: WatchSimulatorBridgeConfig.port),
+        guard let port = NWEndpoint.Port(rawValue: portValue),
               let encoded = try? JSONEncoder().encode(envelope) else {
             completion(nil)
             return
@@ -177,6 +186,83 @@ public nonisolated enum WatchSimulatorBridgeClient {
 
         connection.start(queue: queue)
     }
+}
+
+// MARK: - iPhone Simulator Server & Watch Push Client
+
+#if os(iOS)
+public nonisolated final class WatchSimulatorBridgeServer: @unchecked Sendable {
+    private let server: WatchSimulatorFramedServer
+
+    public init(
+        onRequest: @escaping @Sendable (WatchSimulatorEnvelope, @escaping @Sendable (WatchSimulatorEnvelope) -> Void) -> Void
+    ) {
+        self.server = WatchSimulatorFramedServer(
+            port: WatchSimulatorBridgeConfig.port,
+            queueLabel: "jhay.el.Payables.watchSimServer",
+            onRequest: onRequest
+        )
+    }
+
+    public func start() { server.start() }
+    public func stop() { server.stop() }
+}
+
+public nonisolated enum WatchSimulatorPhoneClient {
+    private static let queue = DispatchQueue(label: "jhay.el.Payables.watchSimPhoneClient")
+
+    public static func send(
+        _ envelope: WatchSimulatorEnvelope,
+        timeoutSeconds: Double = 1.2,
+        completion: @escaping @Sendable (WatchSimulatorEnvelope?) -> Void
+    ) {
+        WatchSimulatorFramedClient.send(
+            envelope,
+            toPort: WatchSimulatorBridgeConfig.watchPort,
+            queue: queue,
+            timeoutSeconds: timeoutSeconds,
+            completion: completion
+        )
+    }
+}
+#endif
+
+// MARK: - Watch Simulator Client & Push Listener
+
+#if os(watchOS)
+public nonisolated enum WatchSimulatorBridgeClient {
+    private static let queue = DispatchQueue(label: "jhay.el.Payables.watchSimClient")
+
+    public static func send(
+        _ envelope: WatchSimulatorEnvelope,
+        timeoutSeconds: Double = 3.0,
+        completion: @escaping @Sendable (WatchSimulatorEnvelope?) -> Void
+    ) {
+        WatchSimulatorFramedClient.send(
+            envelope,
+            toPort: WatchSimulatorBridgeConfig.port,
+            queue: queue,
+            timeoutSeconds: timeoutSeconds,
+            completion: completion
+        )
+    }
+}
+
+public nonisolated final class WatchSimulatorWatchServer: @unchecked Sendable {
+    private let server: WatchSimulatorFramedServer
+
+    public init(
+        onRequest: @escaping @Sendable (WatchSimulatorEnvelope, @escaping @Sendable (WatchSimulatorEnvelope) -> Void) -> Void
+    ) {
+        self.server = WatchSimulatorFramedServer(
+            port: WatchSimulatorBridgeConfig.watchPort,
+            queueLabel: "jhay.el.Payables.watchSimPushListener",
+            onRequest: onRequest
+        )
+    }
+
+    public func start() { server.start() }
+    public func stop() { server.stop() }
 }
 #endif
 
