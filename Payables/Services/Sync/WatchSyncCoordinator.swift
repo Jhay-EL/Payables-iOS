@@ -24,22 +24,56 @@ final class WatchSyncCoordinator {
     private let logger = Logger(subsystem: "jhay.el.Payables", category: "WatchSync")
     private let processedCommandIDsDefaultsKey = "watchSyncProcessedCommandIDsV1"
     private let lastSyncedAtDefaultsKey = "watchSyncLastSyncedAtV1"
+    #if targetEnvironment(simulator)
+    private let simulatorWatchLastSeenDefaultsKey = "watchSyncSimulatorPeerLastSeenV1"
+    #endif
 
-    // MARK: - Observable State (for optional paired-Watch Settings status)
+    // MARK: - Observable State (for Apple Watch Settings & Sync Status)
 
     private(set) var isSupported: Bool = WCSession.isSupported()
+    private(set) var activationState: WCSessionActivationState = .notActivated
+    private(set) var hasCompletedInitialStateCheck: Bool = false
     private(set) var isPaired: Bool = false
     private(set) var isWatchAppInstalled: Bool = false
     private(set) var isReachable: Bool = false
     private(set) var lastSyncedAt: Date? = nil
     private(set) var isSyncing: Bool = false
+    private(set) var preferences: WatchPreferences = WatchPreferencesStore.load()
+    private(set) var syncedPayablesCount: Int = 0
+    private(set) var syncedIconsCount: Int = 0
+
+    /// True briefly on startup while `WCSession.activate()` (and simulator peer probe) are resolving.
+    var isCheckingStatus: Bool {
+        isSupported && !isPaired && activationState == .notActivated && !hasCompletedInitialStateCheck
+    }
 
     var statusSummary: String {
+        Self.resolveStatusSummary(
+            isChecking: isCheckingStatus,
+            isPaired: isPaired,
+            isWatchAppInstalled: isWatchAppInstalled,
+            isReachable: isReachable,
+            hasSyncedBefore: lastSyncedAt != nil
+        )
+    }
+
+    static func resolveStatusSummary(
+        isChecking: Bool,
+        isPaired: Bool,
+        isWatchAppInstalled: Bool,
+        isReachable: Bool,
+        hasSyncedBefore: Bool
+    ) -> String {
+        if isChecking { return "Checking…" }
         if !isPaired { return "Not Paired" }
         if !isWatchAppInstalled { return "Not Installed" }
         if isReachable { return "Connected" }
-        if lastSyncedAt != nil { return "Synced" }
+        if hasSyncedBefore { return "Synced" }
         return "Paired"
+    }
+
+    var settingsRowValue: String {
+        statusSummary
     }
 
     // MARK: - Internal State
@@ -48,12 +82,20 @@ final class WatchSyncCoordinator {
     private var didSaveObserver: NSObjectProtocol?
     private var remoteChangeObserver: NSObjectProtocol?
     private var debounceTask: Task<Void, Never>?
+    private var initialCheckTimeoutTask: Task<Void, Never>?
+    private var isActivationInFlight: Bool = false
+    private var pendingForcedSync: Bool = false
     private var lastSyncedContentKey: Data?
     private var processedCommandIDs: [UUID] = []
     private var transferredIconKeys: Set<String> = []
     private let delegateBridge: WatchSessionDelegateBridge
     #if targetEnvironment(simulator)
     private var simulatorBridgeServer: WatchSimulatorBridgeServer?
+    private var simulatorBridgeReachable: Bool = false
+    private var simulatorWatchLastSeenAt: Date? = nil
+    private var isSimulatorProbeInFlight: Bool = false
+    private var isSimulatorPushInFlight: Bool = false
+    private var simulatorBridgeGeneration: UInt64 = 0
     #endif
 
     private struct SnapshotContentKey: Encodable {
@@ -62,6 +104,7 @@ final class WatchSyncCoordinator {
         let accentColorHex: String?
         let payables: [WatchPayableRecord]
         let acknowledgedCommandIDs: [UUID]
+        let preferences: WatchPreferences
     }
 
     private init() {
@@ -73,10 +116,36 @@ final class WatchSyncCoordinator {
         if ts > 0 {
             self.lastSyncedAt = Date(timeIntervalSince1970: ts)
         }
+        #if targetEnvironment(simulator)
+        let simSeenTS = UserDefaults.standard.double(forKey: simulatorWatchLastSeenDefaultsKey)
+        if simSeenTS > 0 {
+            self.simulatorWatchLastSeenAt = Date(timeIntervalSince1970: simSeenTS)
+        }
+        #endif
+        self.delegateBridge.onActivationComplete = { [weak self] state in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isActivationInFlight = false
+                self.activationState = state
+                self.hasCompletedInitialStateCheck = true
+                self.refreshSessionState()
+                if state == .activated {
+                    self.scheduleSync(delayMilliseconds: 150, force: true)
+                }
+            }
+        }
         self.delegateBridge.onStateChange = { [weak self] in
             Task { @MainActor [weak self] in
                 self?.refreshSessionState()
                 self?.scheduleSync(delayMilliseconds: 150, force: true)
+            }
+        }
+        self.delegateBridge.onDeactivated = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isActivationInFlight = false
+                self.activationState = .notActivated
+                self.activateSessionIfNeeded()
             }
         }
         self.delegateBridge.onCommandReceived = { [weak self] commandData, reply in
@@ -128,47 +197,56 @@ final class WatchSyncCoordinator {
         }
 
         #if targetEnvironment(simulator)
-        if simulatorBridgeServer == nil {
-            let server = WatchSimulatorBridgeServer { [weak self] request, respond in
-                Task { @MainActor [weak self] in
-                    guard let self else {
-                        respond(WatchSimulatorEnvelope())
-                        return
-                    }
-                    let replyPayload: [String: Any]
-                    if let commandData = request.commandData {
-                        replyPayload = self.handleIncomingCommandData(commandData)
-                    } else {
-                        replyPayload = self.buildSyncReplyPayload()
-                    }
-                    let icons = self.collectCurrentIconPayloads()
-                    respond(WatchSimulatorEnvelope(
-                        snapshotData: replyPayload[WatchSyncConstants.snapshotPayloadKey] as? Data,
-                        iconPayloads: icons.isEmpty ? nil : icons
-                    ))
-                }
-            }
-            server.start()
-            simulatorBridgeServer = server
-        }
+        ensureSimulatorBridgeStarted()
+        probeSimulatorWatchPeer()
         #endif
 
-        guard WCSession.isSupported() else { return }
+        guard WCSession.isSupported() else {
+            isSupported = false
+            hasCompletedInitialStateCheck = true
+            return
+        }
         let session = WCSession.default
         if session.delegate !== delegateBridge {
             session.delegate = delegateBridge
         }
         if session.activationState != .activated {
-            session.activate()
+            activateSessionIfNeeded()
+            refreshSessionState()
         } else {
+            activationState = .activated
+            hasCompletedInitialStateCheck = true
             refreshSessionState()
             syncNow(modelContext: container.mainContext)
         }
     }
 
-    func refreshSessionState() {
+    private func activateSessionIfNeeded() {
+        guard WCSession.isSupported() else { return }
+        let session = WCSession.default
+        if session.delegate !== delegateBridge {
+            session.delegate = delegateBridge
+        }
+        guard session.activationState != .activated, !isActivationInFlight else { return }
+        isActivationInFlight = true
+        session.activate()
+
+        // Ensure UI never remains stuck in "Checking…" if WCSession activation stalls (e.g. simulator wcd).
+        if initialCheckTimeoutTask == nil && !hasCompletedInitialStateCheck {
+            initialCheckTimeoutTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(1_500))
+                guard let self else { return }
+                self.hasCompletedInitialStateCheck = true
+                self.refreshSessionState()
+            }
+        }
+    }
+
+    func refreshSessionState(probePeer: Bool = false) {
         guard WCSession.isSupported() else {
             isSupported = false
+            activationState = .notActivated
+            hasCompletedInitialStateCheck = true
             isPaired = false
             isWatchAppInstalled = false
             isReachable = false
@@ -176,38 +254,66 @@ final class WatchSyncCoordinator {
         }
         let session = WCSession.default
         isSupported = true
+        activationState = session.activationState
+
         if session.activationState == .activated {
-            isPaired = session.isPaired
-            isWatchAppInstalled = session.isWatchAppInstalled
-            isReachable = session.isReachable
+            hasCompletedInitialStateCheck = true
+            let wcPaired = session.isPaired
+            let wcInstalled = session.isWatchAppInstalled
+            let wcReachable = session.isReachable
+            #if targetEnvironment(simulator)
+            // When WCSession activates cleanly on Simulator, only augment with the bridge if a live peer is actively reachable.
+            isPaired = wcPaired || simulatorBridgeReachable
+            isWatchAppInstalled = wcInstalled || simulatorBridgeReachable
+            isReachable = wcReachable || simulatorBridgeReachable
+            #else
+            isPaired = wcPaired
+            isWatchAppInstalled = wcInstalled
+            isReachable = wcReachable
+            #endif
+        } else {
+            #if targetEnvironment(simulator)
+            let bridgeKnown = simulatorBridgeReachable || simulatorWatchLastSeenAt != nil || lastSyncedAt != nil
+            if bridgeKnown {
+                hasCompletedInitialStateCheck = true
+                isPaired = true
+                isWatchAppInstalled = true
+                isReachable = simulatorBridgeReachable
+            } else {
+                isPaired = false
+                isWatchAppInstalled = false
+                isReachable = false
+            }
+            if probePeer {
+                probeSimulatorWatchPeer()
+            }
+            #endif
         }
+    }
+
+    /// Explicit user-initiated pairing recheck (e.g. "Check Again" button on Pair Apple Watch screen).
+    func recheckPairingStatus() {
+        guard WCSession.isSupported() else {
+            refreshSessionState(probePeer: false)
+            return
+        }
+        let session = WCSession.default
+        if session.delegate !== delegateBridge {
+            session.delegate = delegateBridge
+        }
+        if session.activationState != .activated {
+            activateSessionIfNeeded()
+        }
+        #if targetEnvironment(simulator)
+        ensureSimulatorBridgeStarted()
+        probeSimulatorWatchPeer(force: true)
+        #endif
+        refreshSessionState(probePeer: false)
     }
 
     func handleAppBecameActive() {
         #if targetEnvironment(simulator)
-        if simulatorBridgeServer == nil {
-            let server = WatchSimulatorBridgeServer { [weak self] request, respond in
-                Task { @MainActor [weak self] in
-                    guard let self else {
-                        respond(WatchSimulatorEnvelope())
-                        return
-                    }
-                    let replyPayload: [String: Any]
-                    if let commandData = request.commandData {
-                        replyPayload = self.handleIncomingCommandData(commandData)
-                    } else {
-                        replyPayload = self.buildSyncReplyPayload()
-                    }
-                    let icons = self.collectCurrentIconPayloads()
-                    respond(WatchSimulatorEnvelope(
-                        snapshotData: replyPayload[WatchSyncConstants.snapshotPayloadKey] as? Data,
-                        iconPayloads: icons.isEmpty ? nil : icons
-                    ))
-                }
-            }
-            server.start()
-            simulatorBridgeServer = server
-        }
+        ensureSimulatorBridgeStarted()
         #endif
 
         guard WCSession.isSupported() else { return }
@@ -216,11 +322,145 @@ final class WatchSyncCoordinator {
             session.delegate = delegateBridge
         }
         if session.activationState != .activated {
-            session.activate()
+            activateSessionIfNeeded()
+            refreshSessionState(probePeer: true)
         } else {
-            refreshSessionState()
+            refreshSessionState(probePeer: true)
             syncNow(force: true)
         }
+    }
+
+    #if targetEnvironment(simulator)
+    private func ensureSimulatorBridgeStarted() {
+        guard simulatorBridgeServer == nil else { return }
+        let server = WatchSimulatorBridgeServer { [weak self] request, respond in
+            Task { @MainActor [weak self] in
+                guard let self else {
+                    respond(WatchSimulatorEnvelope())
+                    return
+                }
+                self.recordSimulatorWatchPeerSeen(reachable: true)
+                let replyPayload: [String: Any]
+                if let commandData = request.commandData {
+                    replyPayload = self.handleIncomingCommandData(commandData)
+                } else {
+                    replyPayload = self.buildSyncReplyPayload()
+                }
+                let icons = self.collectCurrentIconPayloads()
+                respond(WatchSimulatorEnvelope(
+                    snapshotData: replyPayload[WatchSyncConstants.snapshotPayloadKey] as? Data,
+                    iconPayloads: icons.isEmpty ? nil : icons,
+                    pong: true
+                ))
+            }
+        }
+        server.start()
+        simulatorBridgeServer = server
+    }
+
+    private func recordSimulatorWatchPeerSeen(reachable: Bool) {
+        let now = Date()
+        simulatorBridgeGeneration &+= 1
+        simulatorWatchLastSeenAt = now
+        simulatorBridgeReachable = reachable
+        hasCompletedInitialStateCheck = true
+        UserDefaults.standard.set(now.timeIntervalSince1970, forKey: simulatorWatchLastSeenDefaultsKey)
+        refreshSessionState(probePeer: false)
+    }
+
+    private func probeSimulatorWatchPeer(force: Bool = false) {
+        guard !isSimulatorProbeInFlight, !isSimulatorPushInFlight else { return }
+        if !force, simulatorBridgeReachable, let lastSeen = simulatorWatchLastSeenAt, Date().timeIntervalSince(lastSeen) < 2.0 {
+            return
+        }
+        isSimulatorProbeInFlight = true
+        let generation = simulatorBridgeGeneration
+
+        WatchSimulatorPhoneClient.send(WatchSimulatorEnvelope(ping: true), timeoutSeconds: 1.5) { [weak self] response in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isSimulatorProbeInFlight = false
+                if response?.pong == true {
+                    self.recordSimulatorWatchPeerSeen(reachable: true)
+                } else if generation == self.simulatorBridgeGeneration, !self.isSimulatorPushInFlight {
+                    self.simulatorBridgeReachable = false
+                    self.refreshSessionState(probePeer: false)
+                }
+            }
+        }
+    }
+
+    private func pushSnapshotViaSimulatorBridge(
+        encodedData: Data,
+        context: ModelContext,
+        contentKey: Data?,
+        manageSyncingIndicator: Bool = false
+    ) {
+        guard !isSimulatorPushInFlight else {
+            pendingForcedSync = true
+            return
+        }
+
+        let icons: [String: Data]?
+        if preferences.showCustomIcons {
+            let payables = (try? context.fetch(FetchDescriptor<Payable>())) ?? []
+            let collected = Self.collectDownsampledIcons(from: payables)
+            icons = collected.isEmpty ? nil : collected
+        } else {
+            icons = nil
+        }
+
+        isSimulatorPushInFlight = true
+        simulatorBridgeGeneration &+= 1
+        let generation = simulatorBridgeGeneration
+        if manageSyncingIndicator {
+            isSyncing = true
+        }
+
+        WatchSimulatorPhoneClient.send(
+            WatchSimulatorEnvelope(snapshotData: encodedData, iconPayloads: icons),
+            timeoutSeconds: 4.0
+        ) { [weak self] response in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isSimulatorPushInFlight = false
+                if manageSyncingIndicator {
+                    self.isSyncing = false
+                }
+                if response?.pong == true {
+                    self.lastSyncedContentKey = contentKey
+                    self.recordSyncedNow()
+                    self.recordSimulatorWatchPeerSeen(reachable: true)
+                } else if generation == self.simulatorBridgeGeneration {
+                    // Verify with a lightweight ping rather than dropping Connected on a single busy payload timeout.
+                    self.probeSimulatorWatchPeer(force: true)
+                }
+
+                if self.pendingForcedSync {
+                    self.pendingForcedSync = false
+                    self.syncNow(force: true)
+                }
+            }
+        }
+    }
+    #endif
+
+    func updatePreferences(_ newPreferences: WatchPreferences, modelContext: ModelContext? = nil) {
+        guard newPreferences != preferences else { return }
+        let iconsReenabled = !preferences.showCustomIcons && newPreferences.showCustomIcons
+        preferences = newPreferences
+        WatchPreferencesStore.save(newPreferences)
+        if iconsReenabled {
+            transferredIconKeys.removeAll()
+        }
+        syncNow(modelContext: modelContext, force: true)
+    }
+
+    func resetPreferences(modelContext: ModelContext? = nil) {
+        let defaults = WatchPreferencesStore.reset()
+        preferences = defaults
+        transferredIconKeys.removeAll()
+        syncNow(modelContext: modelContext, force: true)
     }
 
     // MARK: - Outbound Sync (iPhone -> Watch)
@@ -235,38 +475,25 @@ final class WatchSyncCoordinator {
     }
 
     func syncNow(modelContext: ModelContext? = nil, force: Bool = false) {
-        #if targetEnvironment(simulator)
-        if simulatorBridgeServer == nil {
-            let server = WatchSimulatorBridgeServer { [weak self] request, respond in
-                Task { @MainActor [weak self] in
-                    guard let self else {
-                        respond(WatchSimulatorEnvelope())
-                        return
-                    }
-                    let replyPayload: [String: Any]
-                    if let commandData = request.commandData {
-                        replyPayload = self.handleIncomingCommandData(commandData)
-                    } else {
-                        replyPayload = self.buildSyncReplyPayload()
-                    }
-                    let icons = self.collectCurrentIconPayloads()
-                    respond(WatchSimulatorEnvelope(
-                        snapshotData: replyPayload[WatchSyncConstants.snapshotPayloadKey] as? Data,
-                        iconPayloads: icons.isEmpty ? nil : icons
-                    ))
-                }
+        if isSyncing {
+            if force {
+                pendingForcedSync = true
             }
-            server.start()
-            simulatorBridgeServer = server
+            return
         }
+
+        #if targetEnvironment(simulator)
+        ensureSimulatorBridgeStarted()
         #endif
 
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
-        guard session.activationState == .activated else { return }
+        let wcActivated = (session.activationState == .activated)
+        if !wcActivated {
+            activateSessionIfNeeded()
+        }
 
-        refreshSessionState()
-        guard session.isPaired else { return }
+        refreshSessionState(probePeer: false)
 
         guard let context = modelContext ?? observedContainer?.mainContext else { return }
         let snapshot = buildSnapshot(from: context)
@@ -278,7 +505,8 @@ final class WatchSyncCoordinator {
             liveRatesPerUSD: snapshot.liveRatesPerUSD,
             accentColorHex: snapshot.accentColorHex,
             payables: snapshot.payables,
-            acknowledgedCommandIDs: snapshot.acknowledgedCommandIDs
+            acknowledgedCommandIDs: snapshot.acknowledgedCommandIDs,
+            preferences: snapshot.preferences
         ))
 
         if !force, let contentKey, contentKey == lastSyncedContentKey {
@@ -286,6 +514,18 @@ final class WatchSyncCoordinator {
         }
 
         guard let encodedData = Self.encodeBoundedSnapshot(snapshot) else { return }
+
+        #if targetEnvironment(simulator)
+        pushSnapshotViaSimulatorBridge(
+            encodedData: encodedData,
+            context: context,
+            contentKey: contentKey,
+            manageSyncingIndicator: !wcActivated
+        )
+        #endif
+
+        guard wcActivated, session.isPaired else { return }
+
         let payload: [String: Any] = [WatchSyncConstants.snapshotPayloadKey: encodedData]
 
         isSyncing = true
@@ -307,7 +547,7 @@ final class WatchSyncCoordinator {
             session.transferUserInfo(payload)
         }
 
-        if session.isWatchAppInstalled {
+        if session.isWatchAppInstalled && preferences.showCustomIcons {
             transferCustomIconsIfNeeded(from: context, session: session, force: force)
         }
     }
@@ -398,18 +638,28 @@ final class WatchSyncCoordinator {
             switch command.action {
             case .markAsPaid:
                 if payable.isActive {
-                    payable.markAsPaid(currentDate: command.createdAt)
-                    didMutate = true
+                    let currentRecord = Self.makeWatchRecords(from: [payable]).first
+                    let alreadyPaid = currentRecord.map {
+                        WatchSummaryCalculator.isPaidForCurrentCycle($0, today: command.createdAt)
+                    } ?? false
+                    if !alreadyPaid {
+                        payable.markAsPaid(currentDate: command.createdAt)
+                        didMutate = true
+                    }
                 }
             case .togglePause:
-                payable.togglePause(currentDate: command.createdAt)
-                didMutate = true
+                if !payable.isFinished {
+                    payable.togglePause(currentDate: command.createdAt)
+                    didMutate = true
+                }
             case .toggleFinished:
                 payable.toggleFinished(currentDate: command.createdAt)
                 didMutate = true
             case .dismissNotification:
-                payable.markNotificationDismissed(at: command.createdAt)
-                didMutate = true
+                if preferences.syncNotificationDismissals {
+                    payable.markNotificationDismissed(at: command.createdAt)
+                    didMutate = true
+                }
             }
 
             if didMutate {
@@ -455,6 +705,11 @@ final class WatchSyncCoordinator {
         let defaultCurrency = UserDefaults.standard.string(forKey: "defaultCurrency") ?? "USD"
         let liveRates = CurrencyExchangeService.shared.ratesPerUSD
         let accentHex = AppAppearanceManager.shared.effectiveAccentColor.toHex()
+        let records = Self.makeWatchRecords(from: payables)
+        syncedPayablesCount = records.count
+        syncedIconsCount = preferences.showCustomIcons
+            ? Set(records.compactMap(\.customIconKey)).count
+            : 0
 
         return WatchSnapshot(
             schemaVersion: 1,
@@ -462,8 +717,9 @@ final class WatchSyncCoordinator {
             defaultCurrency: defaultCurrency,
             liveRatesPerUSD: liveRates,
             accentColorHex: accentHex,
-            payables: Self.makeWatchRecords(from: payables),
-            acknowledgedCommandIDs: processedCommandIDs
+            payables: records,
+            acknowledgedCommandIDs: processedCommandIDs,
+            preferences: preferences
         )
     }
 
@@ -556,6 +812,7 @@ final class WatchSyncCoordinator {
     // MARK: - Custom Icon Downsampling & Out-of-Band Transfer
 
     private func collectCurrentIconPayloads() -> [String: Data] {
+        guard preferences.showCustomIcons else { return [:] }
         guard let context = observedContainer?.mainContext else { return [:] }
         let payables = (try? context.fetch(FetchDescriptor<Payable>())) ?? []
         return Self.collectDownsampledIcons(from: payables)
@@ -616,7 +873,9 @@ final class WatchSyncCoordinator {
 // MARK: - Nonisolated WCSessionDelegate Bridge
 
 private nonisolated final class WatchSessionDelegateBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
+    var onActivationComplete: ((WCSessionActivationState) -> Void)?
     var onStateChange: (() -> Void)?
+    var onDeactivated: (() -> Void)?
     var onCommandReceived: ((Data, (([String: Any]) -> Void)?) -> Void)?
     var onSyncRequested: (((([String: Any]) -> Void)?) -> Void)?
 
@@ -625,13 +884,13 @@ private nonisolated final class WatchSessionDelegateBridge: NSObject, WCSessionD
         activationDidCompleteWith activationState: WCSessionActivationState,
         error: Error?
     ) {
-        onStateChange?()
+        onActivationComplete?(activationState)
     }
 
     func sessionDidBecomeInactive(_ session: WCSession) {}
 
     func sessionDidDeactivate(_ session: WCSession) {
-        session.activate()
+        onDeactivated?()
     }
 
     func sessionWatchStateDidChange(_ session: WCSession) {

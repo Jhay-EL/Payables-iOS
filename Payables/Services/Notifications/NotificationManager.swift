@@ -720,6 +720,9 @@ final class NotificationManager {
 
     private func performDismissNotificationAction(payableID: UUID) async {
         clearDeliveredNotifications(for: payableID)
+        #if os(iOS)
+        guard WatchPreferencesStore.load().syncNotificationDismissals else { return }
+        #endif
         guard let container = modelContainer else { return }
         let context = container.mainContext
         let descriptor = FetchDescriptor<Payable>(
