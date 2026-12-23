@@ -21,6 +21,101 @@ final class PayableDetailScrollState {
     var offset: CGFloat = 0
 }
 
+/// Snapshot of the currently viewed payable's brand palette for dual-pane full-bleed backdrops.
+struct ActivePayableBackdrop: Equatable {
+    let payableID: UUID
+    let primaryColorHex: String
+    let companionHexes: [String]
+}
+
+/// Shared coordinator owned by `LockedDualPaneView` so a payable viewed in the right detail
+/// pane bleeds its brand backdrop seamlessly across the left main navigation panel too,
+/// with fluid bloom-in on open and smooth dissolve-out on close.
+@Observable
+@MainActor
+final class DualPaneBrandBackdropState {
+    var activeBackdrop: ActivePayableBackdrop? = nil
+    /// Keeps the last active brand palette mounted while the exit animation dissolves out.
+    var displayedBackdrop: ActivePayableBackdrop? = nil
+    /// Animated 0...1 progress controlling atmospheric bloom-in and dissolve-out.
+    var bleedProgress: Double = 0
+    var activeScrollState: PayableDetailScrollState? = nil
+    var canvasFrame: CGRect = .zero
+    var leftPaneWidth: CGFloat = 420
+    var safeContainerWidth: CGFloat = 0
+
+    private var clearDisplayedTask: Task<Void, Never>? = nil
+
+    var totalWidth: CGFloat { canvasFrame.width }
+
+    /// Horizontal center fraction (0...1 across `canvasFrame.width`) of the right detail pane's hero icon.
+    var detailHeroCenterXFraction: CGFloat {
+        guard canvasFrame.width > 0 else { return 0.72 }
+        let effectiveSafeWidth = safeContainerWidth > leftPaneWidth ? safeContainerWidth : canvasFrame.width
+        let detailContentWidth = max(effectiveSafeWidth - leftPaneWidth, 1)
+        let centerX = leftPaneWidth + (detailContentWidth * 0.5)
+        return min(max(centerX / canvasFrame.width, 0.2), 0.85)
+    }
+
+    func activate(
+        payableID: UUID,
+        primaryColorHex: String,
+        companionHexes: [String],
+        scrollState: PayableDetailScrollState
+    ) {
+        clearDisplayedTask?.cancel()
+        clearDisplayedTask = nil
+
+        let next = ActivePayableBackdrop(
+            payableID: payableID,
+            primaryColorHex: primaryColorHex,
+            companionHexes: companionHexes
+        )
+        let wasHidden = (bleedProgress < 0.01)
+
+        displayedBackdrop = next
+        activeScrollState = scrollState
+
+        if wasHidden {
+            // Defer one tick when transitioning from 0 -> 1 so SwiftUI mounts the backdrop
+            // at bleedProgress = 0 before blooming smoothly to 1.
+            activeBackdrop = next
+            Task { @MainActor [weak self] in
+                guard let self, self.activeBackdrop?.payableID == payableID else { return }
+                withAnimation(.smooth(duration: 0.50, extraBounce: 0.0)) {
+                    self.bleedProgress = 1.0
+                }
+            }
+        } else {
+            withAnimation(.smooth(duration: 0.45, extraBounce: 0.0)) {
+                activeBackdrop = next
+                bleedProgress = 1.0
+            }
+        }
+    }
+
+    func deactivate(payableID: UUID) {
+        guard activeBackdrop?.payableID == payableID else { return }
+
+        clearDisplayedTask?.cancel()
+        withAnimation(.smooth(duration: 0.52, extraBounce: 0.0)) {
+            activeBackdrop = nil
+            bleedProgress = 0.0
+        }
+
+        clearDisplayedTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(560))
+            guard !Task.isCancelled, let self, self.activeBackdrop == nil else { return }
+            self.displayedBackdrop = nil
+            self.activeScrollState = nil
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var dualPaneBrandBackdrop: DualPaneBrandBackdropState? = nil
+}
+
 // MARK: - Perceptually Calibrated Brand Bleed Palette
 
 struct PayableBrandBleedPalette {
@@ -305,6 +400,11 @@ struct PayableBrandBackdropView: View {
     var companionHexes: [String] = []
     var scrollOffset: CGFloat = 0
     var scrollState: PayableDetailScrollState? = nil
+    var heroCenterXFraction: CGFloat = 0.5
+    var ignoresSafeAreaEdges: Bool = true
+    /// When false, skips the opaque base canvas so the brand glow can dissolve smoothly
+    /// over an underlying backdrop (e.g. AppCanvasBackdropView / MeshGradient).
+    var includesBaseCanvas: Bool = true
 
     private var animationKey: String {
         "\(primaryColor.toHex())-\(companionHexes.joined(separator: ","))-\(colorScheme == .dark ? "d" : "l")"
@@ -336,7 +436,9 @@ struct PayableBrandBackdropView: View {
             let auraRadius = max(width * 0.92, 340) + (pullDownExpansion * 36)
 
             ZStack(alignment: .top) {
-                Color(nsColorOrUIColor: .systemGroupedBackground)
+                if includesBaseCanvas {
+                    Color(nsColorOrUIColor: .systemGroupedBackground)
+                }
 
                 if reduceTransparency {
                     // Accessible non-translucent conservative top brand wash across full viewport
@@ -374,7 +476,7 @@ struct PayableBrandBackdropView: View {
                             .init(color: palette.heroAura.opacity(0.025), location: 0.86),
                             .init(color: .clear, location: 1.0),
                         ],
-                        center: UnitPoint(x: 0.5, y: heroCenterY / height),
+                        center: UnitPoint(x: heroCenterXFraction, y: heroCenterY / height),
                         startRadius: 8,
                         endRadius: auraRadius
                     )
@@ -388,7 +490,7 @@ struct PayableBrandBackdropView: View {
                             .init(color: palette.topCrownSheen.opacity(0.35), location: 0.45),
                             .init(color: .clear, location: 1.0),
                         ],
-                        center: UnitPoint(x: 0.5, y: 0.0),
+                        center: UnitPoint(x: heroCenterXFraction, y: 0.0),
                         startRadius: 10,
                         endRadius: width * 0.72
                     )
@@ -399,7 +501,7 @@ struct PayableBrandBackdropView: View {
             .frame(width: width, height: height, alignment: .top)
             .clipped()
         }
-        .ignoresSafeArea()
+        .ignoresSafeArea(ignoresSafeAreaEdges ? .all : [])
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .animation(.easeInOut(duration: 0.45), value: animationKey)

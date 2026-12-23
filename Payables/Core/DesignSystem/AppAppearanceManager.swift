@@ -284,7 +284,7 @@ enum AppSurfaceStyle: String, CaseIterable, Identifiable {
     var description: String {
         switch self {
         case .standard:
-            return "Opaque grouped cards and rows."
+            return "Clean grouped cards that softly adapt to mesh backdrops."
         case .translucentGlass:
             return "Frosted glass cards that blend with the background."
         case .liquidGlass:

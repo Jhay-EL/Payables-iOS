@@ -50,12 +50,16 @@ struct AppCanvasBackdropView: View {
 
 private struct AppCanvasBackgroundModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dualPaneBrandBackdrop) private var dualPaneBrandBackdrop
 
     func body(content: Content) -> some View {
         content
             .scrollContentBackground(reduceTransparency ? .automatic : .hidden)
+            #if os(iOS)
+            .containerBackground(.clear, for: .navigation)
+            #endif
             .background {
-                if !reduceTransparency {
+                if !reduceTransparency && dualPaneBrandBackdrop == nil {
                     AppCanvasBackdropView()
                 }
             }
@@ -68,14 +72,19 @@ struct NativeSurfaceCardModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.appAppearance) private var appearance
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dualPaneBrandBackdrop) private var dualPaneBrandBackdrop
 
     var cornerRadius: CGFloat = 18
     var interactive: Bool = false
 
+    private var hasAtmosphericBackdrop: Bool {
+        appearance.useMeshBackdrop || dualPaneBrandBackdrop?.activeBackdrop != nil
+    }
+
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
-        if reduceTransparency || appearance.surfaceStyle == .standard {
+        if reduceTransparency || (appearance.surfaceStyle == .standard && !hasAtmosphericBackdrop) {
             content
                 .background(
                     shape.fill(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
@@ -83,6 +92,25 @@ struct NativeSurfaceCardModifier: ViewModifier {
                 .overlay(
                     shape.strokeBorder(
                         Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                        lineWidth: 0.6
+                    )
+                )
+        } else if appearance.surfaceStyle == .standard {
+            // Subtle mesh-aware elevation so cards softly blend with active MeshGradient backdrops
+            // while preserving high text contrast and remaining distinct from Translucent / Liquid Glass.
+            content
+                .background(
+                    shape.fill(
+                        colorScheme == .dark
+                            ? Color.white.opacity(0.075)
+                            : Color.white.opacity(0.78)
+                    )
+                )
+                .overlay(
+                    shape.strokeBorder(
+                        colorScheme == .dark
+                            ? Color.white.opacity(0.10)
+                            : Color.black.opacity(0.06),
                         lineWidth: 0.6
                     )
                 )
@@ -129,23 +157,35 @@ private struct AdaptiveListRowSurface: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.appAppearance) private var appearance
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dualPaneBrandBackdrop) private var dualPaneBrandBackdrop
 
     let customHighlight: Color?
     let accentOverride: Color?
+
+    private var hasAtmosphericBackdrop: Bool {
+        appearance.useMeshBackdrop || dualPaneBrandBackdrop?.activeBackdrop != nil
+    }
 
     var body: some View {
         surfaceContent
             // Bleed 1pt vertically inside the cell clip bounds to prevent 1-pixel subpixel seams
             // between consecutive dynamic-height List cells on Retina displays.
             .padding(.vertical, -1)
+            .animation(.smooth(duration: 0.45), value: hasAtmosphericBackdrop)
     }
 
     @ViewBuilder
     private var surfaceContent: some View {
         if let customHighlight {
             Rectangle().fill(customHighlight)
-        } else if reduceTransparency || appearance.surfaceStyle == .standard {
+        } else if reduceTransparency || (appearance.surfaceStyle == .standard && !hasAtmosphericBackdrop) {
             Rectangle().fill(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
+        } else if appearance.surfaceStyle == .standard {
+            Rectangle().fill(
+                colorScheme == .dark
+                    ? Color.white.opacity(0.075)
+                    : Color.white.opacity(0.78)
+            )
         } else if appearance.surfaceStyle == .translucentGlass {
             // Smooth, uniform frosted Apple material across the entire grouped section
             ZStack {
@@ -155,7 +195,7 @@ private struct AdaptiveListRowSurface: View {
                         ? Color.white.opacity(0.025)
                         : Color.white.opacity(0.30)
                 )
-                .opacity(appearance.useMeshBackdrop || accentOverride != nil ? 0 : 1)
+                .opacity(hasAtmosphericBackdrop || accentOverride != nil ? 0 : 1)
             }
         } else {
             // Liquid Glass: seamless crystalline ultra-thin material with a whisper-soft uniform
@@ -182,16 +222,25 @@ struct NativeAdaptiveRowBackgroundModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.appAppearance) private var appearance
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dualPaneBrandBackdrop) private var dualPaneBrandBackdrop
 
     var customHighlight: Color? = nil
     var accentOverride: Color? = nil
 
+    private var usesTranslucentOrMeshSurface: Bool {
+        !reduceTransparency && (
+            appearance.surfaceStyle != .standard ||
+            appearance.useMeshBackdrop ||
+            dualPaneBrandBackdrop?.activeBackdrop != nil
+        )
+    }
+
     private var usesCustomSurface: Bool {
-        customHighlight != nil || (!reduceTransparency && appearance.surfaceStyle != .standard)
+        customHighlight != nil || usesTranslucentOrMeshSurface
     }
 
     private var separatorTint: Color? {
-        guard !reduceTransparency, appearance.surfaceStyle != .standard else { return nil }
+        guard usesTranslucentOrMeshSurface else { return nil }
         return colorScheme == .dark
             ? Color.white.opacity(0.11)
             : Color.black.opacity(0.08)
