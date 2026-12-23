@@ -88,15 +88,30 @@ struct PayablesWatchWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
     let entry: PayablesWatchTimelineEntry
 
+    private var preferences: WatchPreferences {
+        entry.snapshot.preferences
+    }
+
+    private var hideAmounts: Bool {
+        preferences.privacyMode.masksComplications
+    }
+
     private var metrics: WatchOverviewMetrics {
         WatchSummaryCalculator.summarize(snapshot: entry.snapshot, today: entry.date)
     }
 
     private var deepLinkURL: URL {
-        if let nextID = metrics.nextDueItem?.id {
-            return WatchDeepLink.payable(id: nextID).url
+        switch preferences.complicationMode {
+        case .nextDue:
+            if let nextID = metrics.nextDueItem?.id {
+                return WatchDeepLink.payable(id: nextID).url
+            }
+            return WatchDeepLink.dashboard.url
+        case .weeklyTotal:
+            return WatchDeepLink.scope(.thisWeek).url
+        case .monthlyTotal:
+            return WatchDeepLink.scope(.thisMonth).url
         }
-        return WatchDeepLink.dashboard.url
     }
 
     var body: some View {
@@ -122,30 +137,63 @@ struct PayablesWatchWidgetEntryView: View {
 
     private var circularView: some View {
         ZStack {
-            if let next = metrics.nextDueItem, let days = metrics.nextDueDaysUntil {
-                let token = WatchSummaryCalculator.circularDueToken(daysUntil: days)
-                let progress = min(max(Double(7 - max(days, 0)) / 7.0, 0.12), 1.0)
+            switch preferences.complicationMode {
+            case .nextDue:
+                if let next = metrics.nextDueItem, let days = metrics.nextDueDaysUntil {
+                    let token = WatchSummaryCalculator.circularDueToken(daysUntil: days)
+                    let progress = min(max(Double(7 - max(days, 0)) / 7.0, 0.12), 1.0)
 
+                    Gauge(value: progress) {
+                        Image(systemName: days < 0 ? "exclamationmark" : "creditcard.fill")
+                            .font(.system(size: 10, weight: .bold))
+                    } currentValueLabel: {
+                        Text(token)
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                            .minimumScaleFactor(0.7)
+                    }
+                    .gaugeStyle(.accessoryCircular)
+                    .tint(days < 0 ? .red : (days == 0 ? .orange : .blue))
+                    .accessibilityLabel("\(next.title), \(WatchSummaryCalculator.compactDueLabel(daysUntil: days))")
+                } else {
+                    VStack(spacing: 2) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                            .widgetAccentable()
+                        Text("0")
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                    }
+                    .accessibilityLabel("No upcoming payables")
+                }
+
+            case .weeklyTotal:
+                let progress = metrics.activeCount > 0
+                    ? min(max(Double(metrics.dueThisWeekCount) / Double(metrics.activeCount), 0.12), 1.0)
+                    : 0.0
                 Gauge(value: progress) {
-                    Image(systemName: days < 0 ? "exclamationmark" : "creditcard.fill")
-                        .font(.system(size: 10, weight: .bold))
+                    Text("WK")
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
                 } currentValueLabel: {
-                    Text(token)
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .minimumScaleFactor(0.7)
+                    Text("\(metrics.dueThisWeekCount)")
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
                 }
                 .gaugeStyle(.accessoryCircular)
-                .tint(days < 0 ? .red : (days == 0 ? .orange : .blue))
-                .accessibilityLabel("\(next.title), \(WatchSummaryCalculator.compactDueLabel(daysUntil: days))")
-            } else {
-                VStack(spacing: 2) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .widgetAccentable()
-                    Text("0")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                .tint(metrics.dueThisWeekCount > 0 ? .orange : .green)
+                .accessibilityLabel("\(metrics.dueThisWeekCount) bills due this week")
+
+            case .monthlyTotal:
+                let progress = metrics.activeCount > 0
+                    ? min(max(Double(metrics.dueThisMonthCount) / Double(metrics.activeCount), 0.12), 1.0)
+                    : 0.0
+                Gauge(value: progress) {
+                    Text("MO")
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                } currentValueLabel: {
+                    Text("\(metrics.activeCount)")
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
                 }
-                .accessibilityLabel("No upcoming payables")
+                .gaugeStyle(.accessoryCircular)
+                .tint(.blue)
+                .accessibilityLabel("\(metrics.activeCount) active bills")
             }
         }
     }
@@ -154,20 +202,50 @@ struct PayablesWatchWidgetEntryView: View {
 
     private var cornerView: some View {
         Group {
-            if let next = metrics.nextDueItem, let days = metrics.nextDueDaysUntil {
-                Image(systemName: days < 0 ? "exclamationmark.circle.fill" : "creditcard.fill")
+            switch preferences.complicationMode {
+            case .nextDue:
+                if let next = metrics.nextDueItem, let days = metrics.nextDueDaysUntil {
+                    let amountText = hideAmounts
+                        ? WatchSummaryCalculator.maskedAmountPlaceholder
+                        : metrics.nextDueFormattedAmount
+                    Image(systemName: days < 0 ? "exclamationmark.circle.fill" : "creditcard.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(days < 0 ? .red : (days == 0 ? .orange : .blue))
+                        .widgetAccentable()
+                        .widgetLabel {
+                            Text("\(next.title) \(amountText)")
+                        }
+                } else {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .widgetAccentable()
+                        .widgetLabel {
+                            Text("All Paid")
+                        }
+                }
+
+            case .weeklyTotal:
+                let amountText = hideAmounts
+                    ? WatchSummaryCalculator.maskedAmountPlaceholder
+                    : metrics.formattedDueThisWeekTotal
+                Image(systemName: "calendar.badge.clock")
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(days < 0 ? .red : (days == 0 ? .orange : .blue))
+                    .foregroundStyle(.orange)
                     .widgetAccentable()
                     .widgetLabel {
-                        Text("\(next.title) \(metrics.nextDueFormattedAmount)")
+                        Text("Week \(amountText)")
                     }
-            } else {
-                Image(systemName: "checkmark.circle.fill")
+
+            case .monthlyTotal:
+                let amountText = hideAmounts
+                    ? WatchSummaryCalculator.maskedAmountPlaceholder
+                    : metrics.formattedMonthlyTotal
+                Image(systemName: "creditcard.fill")
                     .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(.blue)
                     .widgetAccentable()
                     .widgetLabel {
-                        Text("All Paid")
+                        Text("Month \(amountText)")
                     }
             }
         }
@@ -177,48 +255,109 @@ struct PayablesWatchWidgetEntryView: View {
 
     private var rectangularView: some View {
         VStack(alignment: .leading, spacing: 3) {
-            if let next = metrics.nextDueItem, let days = metrics.nextDueDaysUntil {
+            switch preferences.complicationMode {
+            case .nextDue:
+                if let next = metrics.nextDueItem, let days = metrics.nextDueDaysUntil {
+                    HStack(spacing: 5) {
+                        rectangularLeadingBadge(for: next)
+                        Text(next.title)
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .lineLimit(1)
+                        Spacer(minLength: 2)
+                        duePill(daysUntil: days)
+                    }
+
+                    Text(hideAmounts ? WatchSummaryCalculator.maskedAmountPlaceholder : metrics.nextDueFormattedAmount)
+                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .minimumScaleFactor(0.75)
+                        .lineLimit(1)
+                        .widgetAccentable()
+
+                    HStack(spacing: 4) {
+                        if metrics.overdueCount > 1 {
+                            Text("\(metrics.overdueCount) overdue")
+                                .foregroundStyle(.red)
+                        } else if metrics.dueThisWeekCount > 0 {
+                            Text(
+                                hideAmounts
+                                    ? "\(metrics.dueThisWeekCount) due this week"
+                                    : "\(metrics.dueThisWeekCount) this wk · \(metrics.formattedDueThisWeekTotal)"
+                            )
+                            .foregroundStyle(.secondary)
+                        } else {
+                            Text(
+                                hideAmounts
+                                    ? "\(metrics.activeCount) active bills"
+                                    : "\(metrics.activeCount) active · \(metrics.formattedMonthlyTotal)/mo"
+                            )
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .lineLimit(1)
+                } else {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                        Text("Payables")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    }
+                    Text("All caught up")
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                    Text("No upcoming bills")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+
+            case .weeklyTotal:
                 HStack(spacing: 5) {
-                    rectangularLeadingBadge(for: next)
-                    Text(next.title)
+                    Image(systemName: "calendar.badge.clock")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.orange)
+                    Text("This Week")
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .lineLimit(1)
                     Spacer(minLength: 2)
-                    duePill(daysUntil: days)
+                    countPill(text: "\(metrics.dueThisWeekCount)", fill: .orange)
                 }
 
-                Text(metrics.nextDueFormattedAmount)
+                Text(hideAmounts ? WatchSummaryCalculator.maskedAmountPlaceholder : metrics.formattedDueThisWeekTotal)
                     .font(.system(size: 17, weight: .bold, design: .rounded))
                     .minimumScaleFactor(0.75)
                     .lineLimit(1)
                     .widgetAccentable()
 
-                HStack(spacing: 4) {
-                    if metrics.overdueCount > 1 {
-                        Text("\(metrics.overdueCount) overdue")
-                            .foregroundStyle(.red)
-                    } else if metrics.dueThisWeekCount > 0 {
-                        Text("\(metrics.dueThisWeekCount) this wk · \(metrics.formattedDueThisWeekTotal)")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("\(metrics.activeCount) active · \(metrics.formattedMonthlyTotal)/mo")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .font(.system(size: 11, weight: .medium, design: .rounded))
-                .lineLimit(1)
-            } else {
-                HStack(spacing: 5) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                    Text("Payables")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                }
-                Text("All caught up")
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                Text("No upcoming bills")
-                    .font(.system(size: 11))
+                Text(metrics.nextDueItem.map { "Next: \($0.title)" } ?? "No upcoming bills")
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+            case .monthlyTotal:
+                HStack(spacing: 5) {
+                    Image(systemName: "creditcard.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.blue)
+                    Text("Monthly")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    countPill(text: "\(metrics.activeCount)", fill: .blue)
+                }
+
+                Text(hideAmounts ? WatchSummaryCalculator.maskedAmountPlaceholder : metrics.formattedMonthlyTotal)
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .minimumScaleFactor(0.75)
+                    .lineLimit(1)
+                    .widgetAccentable()
+
+                Text(
+                    hideAmounts
+                        ? "\(metrics.dueThisWeekCount) due this week"
+                        : "\(metrics.dueThisWeekCount) this wk · \(metrics.formattedDueThisWeekTotal)"
+                )
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -227,7 +366,8 @@ struct PayablesWatchWidgetEntryView: View {
     @ViewBuilder
     private func rectangularLeadingBadge(for record: WatchPayableRecord) -> some View {
         #if canImport(UIKit)
-        if let key = record.customIconKey,
+        if preferences.showCustomIcons,
+           let key = record.customIconKey,
            let iconImage = WatchIconImageCache.shared.image(forKey: key) {
             ZStack {
                 if record.iconNeedsLightBacking {
@@ -256,12 +396,16 @@ struct PayablesWatchWidgetEntryView: View {
     private func duePill(daysUntil: Int) -> some View {
         let label = WatchSummaryCalculator.compactDueLabel(daysUntil: daysUntil)
         let bgColor: Color = daysUntil < 0 ? .red : (daysUntil == 0 ? .orange : (daysUntil <= 3 ? .blue : Color(white: 0.30)))
-        return Text(label)
+        return countPill(text: label, fill: bgColor)
+    }
+
+    private func countPill(text: String, fill: Color) -> some View {
+        Text(text)
             .font(.system(size: 9, weight: .bold, design: .rounded))
             .foregroundStyle(.white)
             .padding(.horizontal, 5)
             .padding(.vertical, 2)
-            .background(bgColor, in: Capsule())
+            .background(fill, in: Capsule())
             .lineLimit(1)
     }
 
@@ -269,17 +413,35 @@ struct PayablesWatchWidgetEntryView: View {
 
     private var inlineView: some View {
         Group {
-            if metrics.overdueCount > 0, let next = metrics.nextDueItem {
-                if metrics.overdueCount == 1 {
-                    Label("\(next.title) · \(metrics.nextDueFormattedAmount) · Late", systemImage: "exclamationmark.circle.fill")
+            switch preferences.complicationMode {
+            case .nextDue:
+                let amountText = hideAmounts
+                    ? WatchSummaryCalculator.maskedAmountPlaceholder
+                    : metrics.nextDueFormattedAmount
+                if metrics.overdueCount > 0, let next = metrics.nextDueItem {
+                    if metrics.overdueCount == 1 {
+                        Label("\(next.title) · \(amountText) · Late", systemImage: "exclamationmark.circle.fill")
+                    } else {
+                        Label("\(metrics.overdueCount) overdue · \(next.title)", systemImage: "exclamationmark.circle.fill")
+                    }
+                } else if let next = metrics.nextDueItem, let days = metrics.nextDueDaysUntil {
+                    let dueText = WatchSummaryCalculator.compactDueLabel(daysUntil: days)
+                    Label("\(next.title) · \(amountText) · \(dueText)", systemImage: "creditcard.fill")
                 } else {
-                    Label("\(metrics.overdueCount) overdue · \(next.title)", systemImage: "exclamationmark.circle.fill")
+                    Label("Payables · All caught up", systemImage: "checkmark.circle.fill")
                 }
-            } else if let next = metrics.nextDueItem, let days = metrics.nextDueDaysUntil {
-                let dueText = WatchSummaryCalculator.compactDueLabel(daysUntil: days)
-                Label("\(next.title) · \(metrics.nextDueFormattedAmount) · \(dueText)", systemImage: "creditcard.fill")
-            } else {
-                Label("Payables · All caught up", systemImage: "checkmark.circle.fill")
+
+            case .weeklyTotal:
+                let amountText = hideAmounts
+                    ? WatchSummaryCalculator.maskedAmountPlaceholder
+                    : metrics.formattedDueThisWeekTotal
+                Label("This Week · \(amountText)", systemImage: "calendar.badge.clock")
+
+            case .monthlyTotal:
+                let amountText = hideAmounts
+                    ? WatchSummaryCalculator.maskedAmountPlaceholder
+                    : metrics.formattedMonthlyTotal
+                Label("Monthly · \(amountText)", systemImage: "creditcard.fill")
             }
         }
     }
