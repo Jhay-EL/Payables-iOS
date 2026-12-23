@@ -339,7 +339,7 @@ extension InsightsView {
                         .fill(selected.color)
                         .frame(width: 10, height: 10)
 
-                    Text("#\(selected.rank) \(selected.ranked.payable.title)")
+                    Text("\(selected.rank). \(selected.ranked.payable.title)")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -495,7 +495,7 @@ extension InsightsView {
         }()
 
         return HStack(alignment: .center, spacing: NativeMetrics.iconToLabelSpacing) {
-            NativeTextBadge(text: "#\(item.rank)", tint: item.color)
+            NativeTextBadge(text: "\(item.rank)", tint: item.color)
                 .scaleEffect(isSelected ? 1.12 : 1.0)
                 .animation(fluidSpring, value: isSelected)
 

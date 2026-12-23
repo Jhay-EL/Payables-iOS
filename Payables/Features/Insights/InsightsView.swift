@@ -45,6 +45,8 @@ struct InsightsView: View {
 
     var embedInNavigationStack: Bool = true
     var onBack: (() -> Void)? = nil
+    var onAddPayable: (() -> Void)? = nil
+    var onAddCategory: (() -> Void)? = nil
 
     @State var exchangeService = CurrencyExchangeService.shared
     @State var avgCostTimeframe: SpendingTimeframe = .monthly
@@ -76,9 +78,16 @@ struct InsightsView: View {
         Color(hex: "#7E57C2")
     ]
 
-    init(embedInNavigationStack: Bool = true, onBack: (() -> Void)? = nil) {
+    init(
+        embedInNavigationStack: Bool = true,
+        onBack: (() -> Void)? = nil,
+        onAddPayable: (() -> Void)? = nil,
+        onAddCategory: (() -> Void)? = nil
+    ) {
         self.embedInNavigationStack = embedInNavigationStack
         self.onBack = onBack
+        self.onAddPayable = onAddPayable
+        self.onAddCategory = onAddCategory
     }
 
     // MARK: - Derived Insights Data
@@ -257,6 +266,16 @@ struct InsightsView: View {
                     .accessibilityLabel("Back to Dashboard")
                 }
             }
+
+            if let onAddPayable {
+                ToolbarItem(placement: .primaryAction) {
+                    SideBarAddControl(
+                        onAddPayable: onAddPayable,
+                        onAddCategory: onAddCategory
+                    )
+                }
+                .preferVerticalBarAxis()
+            }
         }
         #elseif os(macOS)
         .toolbar {
@@ -335,7 +354,7 @@ struct InsightsView: View {
                             } label: {
                                 breakdownChildPayableRow(payable: payable)
                             }
-                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .transition(.opacity)
                         }
                     }
                 }
@@ -414,6 +433,10 @@ struct InsightsView: View {
             .nativeAdaptiveRowBackground()
         }
         .nativeGroupedListStyle()
+        .animation(
+            reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 0.86),
+            value: expandedBreakdownKey
+        )
     }
 
     var twoColumnScrollContent: some View {
@@ -424,9 +447,8 @@ struct InsightsView: View {
                 #else
                 summaryHeroSection
                     .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
-                    .frame(maxWidth: 720, alignment: .leading)
-                    .frame(maxWidth: .infinity)
                 #endif
 
                 if unconvertedCount > 0 {
@@ -464,6 +486,10 @@ struct InsightsView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 16)
             #endif
+            .animation(
+                reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 0.86),
+                value: expandedBreakdownKey
+            )
         }
     }
 

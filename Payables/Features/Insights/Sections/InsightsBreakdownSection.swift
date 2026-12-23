@@ -209,20 +209,29 @@ extension InsightsView {
         .animation(fluidSpring, value: selectedChartKey)
     }
 
+    private var breakdownExpansionAnimation: Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.2)
+            : .spring(response: 0.36, dampingFraction: 0.86)
+    }
+
     var spendingBreakdownSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Spending Breakdown")
-                    .font(.headline)
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Spending Breakdown")
+                        .font(.headline)
+                        .lineLimit(1)
 
-                Text("\(spendingTimeframe.displayName) · By \(breakdownDimension.label)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .id("\(spendingTimeframe.rawValue)-\(breakdownDimension.rawValue)")
-                    .transition(.opacity)
-                    .animation(fluidSpring, value: spendingTimeframe)
-                    .animation(fluidSpring, value: breakdownDimension)
+                    Text("\(spendingTimeframe.displayName) · By \(breakdownDimension.label)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .id("\(spendingTimeframe.rawValue)-\(breakdownDimension.rawValue)")
+                        .transition(.opacity)
+                        .animation(fluidSpring, value: spendingTimeframe)
+                        .animation(fluidSpring, value: breakdownDimension)
+                }
 
                 Spacer(minLength: 8)
 
@@ -268,12 +277,15 @@ extension InsightsView {
 
                         VStack(spacing: 4) {
                             ForEach(breakdownItems) { item in
-                                VStack(spacing: 4) {
-                                    breakdownHeaderRow(item: item)
+                                let isExpanded = expandedBreakdownKey == item.key
+                                let matching = isExpanded ? matchingPayables(for: item) : []
 
-                                    if expandedBreakdownKey == item.key {
-                                        let matching = matchingPayables(for: item)
-                                        if !matching.isEmpty {
+                                VStack(spacing: 0) {
+                                    breakdownHeaderRow(item: item)
+                                        .zIndex(1)
+
+                                    VStack(spacing: 0) {
+                                        if isExpanded && !matching.isEmpty {
                                             VStack(spacing: 4) {
                                                 ForEach(matching) { payable in
                                                     NavigationLink {
@@ -293,11 +305,19 @@ extension InsightsView {
                                                     .desktopHoverCard(cornerRadius: 10)
                                                 }
                                             }
+                                            .padding(.top, 4)
                                             .padding(.leading, 22)
-                                            .padding(.bottom, 4)
-                                            .transition(.opacity.combined(with: .move(edge: .top)))
+                                            .padding(.bottom, 6)
+                                            .transition(
+                                                .asymmetric(
+                                                    insertion: .opacity.combined(with: .scale(scale: 0.98, anchor: .top)),
+                                                    removal: .opacity
+                                                )
+                                            )
                                         }
                                     }
+                                    .frame(maxWidth: .infinity, alignment: .top)
+                                    .clipped()
                                 }
                             }
                         }
@@ -310,6 +330,7 @@ extension InsightsView {
                 .animation(fluidSpring, value: selectedChartKey)
                 .animation(fluidSpring, value: breakdownDimension)
                 .animation(fluidSpring, value: spendingTimeframe)
+                .animation(breakdownExpansionAnimation, value: expandedBreakdownKey)
                 #else
                 if breakdownItems.isEmpty {
                     emptyCardState(
@@ -331,12 +352,15 @@ extension InsightsView {
 
                         VStack(spacing: 4) {
                             ForEach(breakdownItems) { item in
-                                VStack(spacing: 4) {
-                                    breakdownHeaderRow(item: item)
+                                let isExpanded = expandedBreakdownKey == item.key
+                                let matching = isExpanded ? matchingPayables(for: item) : []
 
-                                    if expandedBreakdownKey == item.key {
-                                        let matching = matchingPayables(for: item)
-                                        if !matching.isEmpty {
+                                VStack(spacing: 0) {
+                                    breakdownHeaderRow(item: item)
+                                        .zIndex(1)
+
+                                    VStack(spacing: 0) {
+                                        if isExpanded && !matching.isEmpty {
                                             VStack(spacing: 4) {
                                                 ForEach(matching) { payable in
                                                     NavigationLink {
@@ -355,11 +379,19 @@ extension InsightsView {
                                                     .buttonStyle(.plain)
                                                 }
                                             }
+                                            .padding(.top, 4)
                                             .padding(.leading, 22)
-                                            .padding(.bottom, 4)
-                                            .transition(.opacity.combined(with: .move(edge: .top)))
+                                            .padding(.bottom, 6)
+                                            .transition(
+                                                .asymmetric(
+                                                    insertion: .opacity.combined(with: .scale(scale: 0.98, anchor: .top)),
+                                                    removal: .opacity
+                                                )
+                                            )
                                         }
                                     }
+                                    .frame(maxWidth: .infinity, alignment: .top)
+                                    .clipped()
                                 }
                             }
                         }
@@ -371,6 +403,7 @@ extension InsightsView {
                     .animation(fluidSpring, value: selectedChartKey)
                     .animation(fluidSpring, value: breakdownDimension)
                     .animation(fluidSpring, value: spendingTimeframe)
+                    .animation(breakdownExpansionAnimation, value: expandedBreakdownKey)
                 }
                 #endif
             }
@@ -383,7 +416,7 @@ extension InsightsView {
         let isRevealed = isBreakdownRowRevealed(for: item.key)
 
         return Button {
-            withAnimation(fluidSpring) {
+            withAnimation(breakdownExpansionAnimation) {
                 expandedBreakdownKey = isExpanded ? nil : item.key
             }
         } label: {
@@ -412,7 +445,7 @@ extension InsightsView {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                    .animation(fluidSpring, value: isExpanded)
+                    .animation(breakdownExpansionAnimation, value: isExpanded)
             }
             .padding(.vertical, 2)
             .opacity(isRevealed ? 1.0 : 0.25)
