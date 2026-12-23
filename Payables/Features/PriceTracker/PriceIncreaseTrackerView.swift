@@ -15,6 +15,8 @@ struct PriceIncreaseTrackerView: View {
     @Query(sort: \Payable.nextDueDate) private var allPayables: [Payable]
 
     var embedInNavigationStack: Bool = true
+    var onAddPayable: (() -> Void)? = nil
+    var onAddCategory: (() -> Void)? = nil
 
     @State private var trackerService = PriceIncreaseTrackerService.shared
     @State private var lastScanSummary: String?
@@ -89,6 +91,7 @@ struct PriceIncreaseTrackerView: View {
                 } footer: {
                     engineStatusFooter
                 }
+                .nativeAdaptiveRowBackground()
 
                 // Active Price Increase Alerts
                 if !trackerService.activeAlerts.isEmpty {
@@ -107,6 +110,18 @@ struct PriceIncreaseTrackerView: View {
         .navigationBarTitleDisplayMode(.large)
         #endif
         .toolbar {
+            #if os(iOS)
+            if let onAddPayable {
+                ToolbarItem(placement: .primaryAction) {
+                    SideBarAddControl(
+                        onAddPayable: onAddPayable,
+                        onAddCategory: onAddCategory
+                    )
+                }
+                .preferVerticalBarAxis()
+            }
+            #endif
+
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     Task { await runScan() }
@@ -121,6 +136,7 @@ struct PriceIncreaseTrackerView: View {
                 .disabled(trackerService.isScanning || activeRecurringPayables.isEmpty)
                 .help("Scan Subscriptions for Price Changes (⌘R)")
             }
+            .preferVerticalBarAxis()
         }
     }
 
@@ -300,12 +316,15 @@ struct PriceIncreaseTrackerView: View {
         trackerService.activeAlertCount > 0
     }
 
-    private var heroGradientColors: [Color] {
-        hasActiveAlerts ? [Color.red, Color.orange] : [Color.blue, Color.teal]
+    private var statusBadgeTint: Color {
+        if trackerService.isScanning {
+            return appearance.effectiveAccentColor
+        }
+        return hasActiveAlerts ? .red : .green
     }
 
-    private var heroAccentForeground: Color {
-        hasActiveAlerts ? .red : .blue
+    private var statusIconTint: Color {
+        hasActiveAlerts ? .red : appearance.effectiveAccentColor
     }
 
     private var statusBadgeTitle: String {
@@ -353,42 +372,50 @@ struct PriceIncreaseTrackerView: View {
     }
 
     private var scannerStatusCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label("Price Monitor", systemImage: "chart.line.uptrend.xyaxis")
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                NativeIconBadge(
+                    systemName: "chart.line.uptrend.xyaxis",
+                    tint: statusIconTint,
+                    size: 28,
+                    cornerRadius: 7,
+                    symbolSize: 13
+                )
+
+                Text("Price Monitor")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(.secondary)
 
                 Spacer()
 
                 Text(statusBadgeTitle)
                     .font(.caption.bold())
-                    .foregroundStyle(heroAccentForeground)
+                    .foregroundStyle(statusBadgeTint.contrastingForegroundColor)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
-                    .background(Color.white, in: Capsule())
+                    .background(statusBadgeTint, in: Capsule())
             }
 
             Text(trackerService.activeAlertCount == 0
                  ? "No Price Hikes Detected"
                  : "\(trackerService.activeAlertCount) Active Price Alert\(trackerService.activeAlertCount == 1 ? "" : "s")")
                 .font(.title2.bold())
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
 
             if trackerService.isScanning {
                 VStack(alignment: .leading, spacing: 8) {
                     ProgressView()
                         .progressViewStyle(.linear)
-                        .tint(.white)
+                        .tint(appearance.effectiveAccentColor)
                     Text(trackerService.scanProgressText.isEmpty ? "Scanning subscription news…" : trackerService.scanProgressText)
                         .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.92))
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
                 Text(heroSubtitleText)
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 Button {
@@ -401,27 +428,17 @@ struct PriceIncreaseTrackerView: View {
                             .minimumScaleFactor(0.85)
                     }
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(heroAccentForeground)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(Color.white, in: Capsule())
+                    .padding(.vertical, 6)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
                 .disabled(activeRecurringPayables.isEmpty)
-                .opacity(activeRecurringPayables.isEmpty ? 0.65 : 1)
                 .padding(.top, 2)
             }
         }
-        .padding(18)
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            LinearGradient(
-                colors: heroGradientColors,
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        )
-        .listRowInsets(EdgeInsets())
     }
 
     #if os(macOS)

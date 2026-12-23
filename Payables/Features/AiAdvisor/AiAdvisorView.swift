@@ -15,6 +15,8 @@ struct AiAdvisorView: View {
     @Query(sort: \Payable.nextDueDate) private var allPayables: [Payable]
 
     var embedInNavigationStack: Bool = true
+    var onAddPayable: (() -> Void)? = nil
+    var onAddCategory: (() -> Void)? = nil
 
     @State private var advisorService = AiSavingsAdvisorService.shared
     @State private var exchangeService = CurrencyExchangeService.shared
@@ -120,6 +122,7 @@ struct AiAdvisorView: View {
                     } footer: {
                         engineStatusFooter
                     }
+                    .nativeAdaptiveRowBackground()
 
                     // Interactive What-If Cancel Simulator Entry Card
                     Section {
@@ -152,6 +155,18 @@ struct AiAdvisorView: View {
         .navigationBarTitleDisplayMode(.large)
         #endif
         .toolbar {
+            #if os(iOS)
+            if let onAddPayable {
+                ToolbarItem(placement: .primaryAction) {
+                    SideBarAddControl(
+                        onAddPayable: onAddPayable,
+                        onAddCategory: onAddCategory
+                    )
+                }
+                .preferVerticalBarAxis()
+            }
+            #endif
+
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     Task { await runAnalysis(forceRefresh: true) }
@@ -166,6 +181,7 @@ struct AiAdvisorView: View {
                 .disabled(isAnalyzing || activePayables.isEmpty)
                 .help("Refresh AI Analysis (⌘R)")
             }
+            .preferVerticalBarAxis()
         }
     }
 
@@ -357,6 +373,17 @@ struct AiAdvisorView: View {
         return "Powered by \(engine) · Updated \(timestamp)"
     }
 
+    private func verdictBadgeTint(for verdict: String) -> Color {
+        let lower = verdict.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower.contains("lean") || lower.contains("optim") || lower.contains("low") || lower.contains("great") {
+            return .green
+        }
+        if lower.contains("high") || lower.contains("heavy") || lower.contains("bloated") || lower.contains("trim") {
+            return .orange
+        }
+        return appearance.effectiveAccentColor
+    }
+
     @ViewBuilder
     private var summarySection: some View {
         if isAnalyzing && report == nil {
@@ -369,46 +396,48 @@ struct AiAdvisorView: View {
             .frame(maxWidth: .infinity)
             .padding(28)
         } else if let report {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Label("Savings Potential", systemImage: "sparkles")
+            let badgeTint = verdictBadgeTint(for: report.spendingVerdict)
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    NativeIconBadge(
+                        systemName: "sparkles",
+                        tint: .purple,
+                        size: 28,
+                        cornerRadius: 7,
+                        symbolSize: 13
+                    )
+
+                    Text("Savings Potential")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(.secondary)
 
                     Spacer()
 
                     Text(report.spendingVerdict)
                         .font(.caption.bold())
-                        .foregroundStyle(.indigo)
+                        .foregroundStyle(badgeTint.contrastingForegroundColor)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(Color.white, in: Capsule())
+                        .background(badgeTint, in: Capsule())
                 }
 
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(Decimal(report.potentialYearlySavings).formatted(.currency(code: defaultCurrency)))
                         .appAmountFont(.largeTitle, weight: .bold)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                     Text("/ year")
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.8))
+                        .foregroundStyle(.secondary)
                 }
 
                 Text(report.executiveSummary)
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(18)
+            .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                LinearGradient(
-                    colors: [Color.indigo, Color.purple],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-            .listRowInsets(EdgeInsets())
         }
     }
 
