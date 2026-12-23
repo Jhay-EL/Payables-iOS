@@ -45,6 +45,7 @@ struct WatchPayableIconBadge: View {
     let hexColor: String
     var customIconKey: String? = nil
     var needsLightBacking: Bool = false
+    var showCustomIcon: Bool = true
     var iconRevision: Int = 0
     var size: CGFloat = 30
 
@@ -59,7 +60,7 @@ struct WatchPayableIconBadge: View {
     #if canImport(UIKit)
     private var resolvedCustomImage: UIImage? {
         _ = iconRevision
-        guard let customIconKey, !customIconKey.isEmpty else { return nil }
+        guard showCustomIcon, let customIconKey, !customIconKey.isEmpty else { return nil }
         return WatchIconImageCache.shared.image(forKey: customIconKey)
     }
     #endif
@@ -153,12 +154,24 @@ struct WatchPayableRow: View {
     var iconRevision: Int = 0
     var today: Date = Date()
 
+    private var preferences: WatchPreferences {
+        snapshot.preferences
+    }
+
+    private var hideAmounts: Bool {
+        preferences.privacyMode.masksWatchApp
+    }
+
     private var nativeAmount: String {
-        WatchSummaryCalculator.formattedNativeAmount(for: record, asOf: today)
+        if hideAmounts {
+            return WatchSummaryCalculator.maskedAmountPlaceholder
+        }
+        return WatchSummaryCalculator.formattedNativeAmount(for: record, asOf: today)
     }
 
     private var convertedSubtitle: String? {
-        WatchSummaryCalculator.convertedAmountString(
+        guard !hideAmounts, preferences.showConvertedAmounts else { return nil }
+        return WatchSummaryCalculator.convertedAmountString(
             for: record,
             targetCurrency: snapshot.defaultCurrency,
             ratesPerUSD: snapshot.liveRatesPerUSD,
@@ -173,6 +186,7 @@ struct WatchPayableRow: View {
                 hexColor: record.displayHexColor,
                 customIconKey: record.customIconKey,
                 needsLightBacking: record.iconNeedsLightBacking,
+                showCustomIcon: preferences.showCustomIcons,
                 iconRevision: iconRevision,
                 size: 30
             )

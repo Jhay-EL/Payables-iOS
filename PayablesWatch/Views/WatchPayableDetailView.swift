@@ -39,13 +39,19 @@ struct WatchPayableDetailView: View {
         snapshot: WatchSnapshot,
         today: Date
     ) -> some View {
-        let nativeAmount = WatchSummaryCalculator.formattedNativeAmount(for: record, asOf: today)
-        let convertedSubtitle = WatchSummaryCalculator.convertedAmountString(
-            for: record,
-            targetCurrency: snapshot.defaultCurrency,
-            ratesPerUSD: snapshot.liveRatesPerUSD,
-            today: today
-        )
+        let prefs = snapshot.preferences
+        let hideAmounts = prefs.privacyMode.masksWatchApp
+        let nativeAmount = hideAmounts
+            ? WatchSummaryCalculator.maskedAmountPlaceholder
+            : WatchSummaryCalculator.formattedNativeAmount(for: record, asOf: today)
+        let convertedSubtitle: String? = (hideAmounts || !prefs.showConvertedAmounts)
+            ? nil
+            : WatchSummaryCalculator.convertedAmountString(
+                for: record,
+                targetCurrency: snapshot.defaultCurrency,
+                ratesPerUSD: snapshot.liveRatesPerUSD,
+                today: today
+            )
         let nextAfterPayment = WatchSummaryCalculator.previewNextDueDateAfterPayment(for: record)
         let isPaidCurrentCycle = WatchSummaryCalculator.isPaidForCurrentCycle(record, today: today)
 
@@ -58,6 +64,7 @@ struct WatchPayableDetailView: View {
                         hexColor: record.displayHexColor,
                         customIconKey: record.customIconKey,
                         needsLightBacking: record.iconNeedsLightBacking,
+                        showCustomIcon: prefs.showCustomIcons,
                         iconRevision: connectivity.iconRevision,
                         size: 36
                     )
@@ -94,7 +101,11 @@ struct WatchPayableDetailView: View {
                 // Primary Action: Mark Paid (hidden once current cycle is already paid)
                 if record.isActive && !isPaidCurrentCycle {
                     Button {
-                        showingMarkPaidConfirmation = true
+                        if prefs.confirmMarkPaid {
+                            showingMarkPaidConfirmation = true
+                        } else {
+                            connectivity.performMutation(.markAsPaid, for: record.id)
+                        }
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "checkmark.circle.fill")
@@ -140,7 +151,14 @@ struct WatchPayableDetailView: View {
 
                 // Compact Metadata
                 VStack(alignment: .leading, spacing: 6) {
-                    metadataRow("Next Due", value: record.nextDueDate.formatted(date: .abbreviated, time: .omitted))
+                    if record.isFinished {
+                        metadataRow("Ended", value: (record.endDate ?? record.nextDueDate).formatted(date: .abbreviated, time: .omitted))
+                    } else {
+                        metadataRow(
+                            record.isRecurring ? "Next Due" : "Due Date",
+                            value: record.nextDueDate.formatted(date: .abbreviated, time: .omitted)
+                        )
+                    }
                     if let paidThrough = record.paidThroughDate {
                         metadataRow("Paid", value: paidThrough.formatted(date: .abbreviated, time: .omitted))
                     }
@@ -166,14 +184,33 @@ struct WatchPayableDetailView: View {
                 .padding(.vertical, 4)
 
                 // Secondary Actions
-                VStack(alignment: .center, spacing: 6) {
-                    if !record.isFinished {
+                if prefs.showSecondaryActions {
+                    VStack(alignment: .center, spacing: 6) {
+                        if !record.isFinished {
+                            Button {
+                                connectivity.performMutation(.togglePause, for: record.id)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: record.isPaused ? "play.fill" : "pause.fill")
+                                    Text(record.isPaused ? "Resume" : "Pause")
+                                        .lineLimit(1)
+                                }
+                                .font(.system(.footnote, design: .rounded).weight(.medium))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.vertical, 9)
+                                .background(Color(white: 0.20), in: Capsule())
+                                .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+
                         Button {
-                            connectivity.performMutation(.togglePause, for: record.id)
+                            connectivity.performMutation(.toggleFinished, for: record.id)
                         } label: {
                             HStack(spacing: 6) {
-                                Image(systemName: record.isPaused ? "play.fill" : "pause.fill")
-                                Text(record.isPaused ? "Resume" : "Pause")
+                                Image(systemName: record.isFinished ? "arrow.uturn.backward" : "checkmark.seal.fill")
+                                Text(record.isFinished ? "Reopen" : "Mark Finished")
                                     .lineLimit(1)
                             }
                             .font(.system(.footnote, design: .rounded).weight(.medium))
@@ -185,25 +222,8 @@ struct WatchPayableDetailView: View {
                         }
                         .buttonStyle(.plain)
                     }
-
-                    Button {
-                        connectivity.performMutation(.toggleFinished, for: record.id)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: record.isFinished ? "arrow.uturn.backward" : "checkmark.seal.fill")
-                            Text(record.isFinished ? "Reopen" : "Mark Finished")
-                                .lineLimit(1)
-                        }
-                        .font(.system(.footnote, design: .rounded).weight(.medium))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 9)
-                        .background(Color(white: 0.20), in: Capsule())
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, alignment: .center)
                 }
-                .frame(maxWidth: .infinity, alignment: .center)
 
                 if connectivity.pendingMutationCount > 0 {
                     Text("Syncs automatically with iPhone.")

@@ -15,6 +15,7 @@ struct WatchPayablesListView: View {
     var body: some View {
         let now = Date()
         let snapshot = connectivity.effectiveSnapshot ?? WatchSnapshot()
+        let prefs = snapshot.preferences
         let items = WatchSummaryCalculator.filter(snapshot.payables, scope: scope, today: now)
 
         List {
@@ -25,20 +26,23 @@ struct WatchPayablesListView: View {
                     ratesPerUSD: snapshot.liveRatesPerUSD,
                     today: now
                 )
+                let totalText = prefs.privacyMode.masksWatchApp
+                    ? WatchSummaryCalculator.maskedAmountPlaceholder
+                    : WatchSummaryCalculator.formatCurrency(total, currencyCode: snapshot.defaultCurrency)
                 Section {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(scope == .allActive ? "Active Cycle Total" : "Due Total")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
-                            Text(WatchSummaryCalculator.formatCurrency(total, currencyCode: snapshot.defaultCurrency))
+                            Text(totalText)
                                 .font(.system(.headline, design: .rounded).weight(.bold))
                         }
                         Spacer()
                         WatchSolidCapsule(
                             text: "\(items.count)",
-                            fillColor: .blue,
-                            foregroundColor: .white
+                            fillColor: accentFillColor(for: snapshot),
+                            foregroundColor: accentForegroundColor(for: snapshot)
                         )
                     }
                     .padding(.vertical, 2)
@@ -70,7 +74,9 @@ struct WatchPayablesListView: View {
                             )
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            if record.isActive && !WatchSummaryCalculator.isPaidForCurrentCycle(record, today: now) {
+                            if prefs.swipeToMarkPaidEnabled
+                                && record.isActive
+                                && !WatchSummaryCalculator.isPaidForCurrentCycle(record, today: now) {
                                 Button {
                                     connectivity.performMutation(.markAsPaid, for: record.id)
                                 } label: {
@@ -84,5 +90,19 @@ struct WatchPayablesListView: View {
             }
         }
         .navigationTitle(scope.title)
+    }
+
+    private func accentFillColor(for snapshot: WatchSnapshot) -> Color {
+        if let hex = snapshot.accentColorHex, !hex.isEmpty {
+            return WatchColorHelper.color(fromHex: hex)
+        }
+        return .blue
+    }
+
+    private func accentForegroundColor(for snapshot: WatchSnapshot) -> Color {
+        if let hex = snapshot.accentColorHex, !hex.isEmpty {
+            return WatchColorHelper.contrastingForegroundColor(forHex: hex)
+        }
+        return .white
     }
 }

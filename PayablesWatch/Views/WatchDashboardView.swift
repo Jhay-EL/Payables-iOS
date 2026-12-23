@@ -56,19 +56,35 @@ struct WatchDashboardView: View {
 
     private func dashboardList(for snapshot: WatchSnapshot) -> some View {
         let now = Date()
+        let prefs = snapshot.preferences
         let metrics = WatchSummaryCalculator.summarize(snapshot: snapshot, today: now)
-        let upNext = WatchSummaryCalculator.upNextItems(from: snapshot.payables, today: now)
+        let upNext = WatchSummaryCalculator.upNextItems(
+            from: snapshot.payables,
+            window: prefs.upNextWindow,
+            today: now,
+            limit: prefs.upNextLimit
+        )
+        let heroAmount: String = {
+            if prefs.privacyMode.masksWatchApp {
+                return WatchSummaryCalculator.maskedAmountPlaceholder
+            }
+            switch prefs.summaryMetric {
+            case .monthlyTotal: return metrics.formattedMonthlyTotal
+            case .thisWeekDue: return metrics.formattedDueThisWeekTotal
+            case .thisMonthDue: return metrics.formattedDueThisMonthTotal
+            }
+        }()
 
         return List {
-            // 1. Monthly Summary Hero
+            // 1. Summary Hero
             Section {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Monthly")
+                    Text(prefs.summaryMetric.watchHeroTitle)
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .textCase(.uppercase)
 
-                    Text(metrics.formattedMonthlyTotal)
+                    Text(heroAmount)
                         .font(.system(.title2, design: .rounded).weight(.bold))
                         .minimumScaleFactor(0.75)
                         .lineLimit(1)
@@ -101,7 +117,7 @@ struct WatchDashboardView: View {
 
             // 2. Up Next (with one-swipe Mark Paid)
             if !upNext.isEmpty {
-                Section("Up Next") {
+                Section {
                     ForEach(upNext) { record in
                         NavigationLink(value: WatchNavigationRoute.payable(record.id)) {
                             WatchPayableRow(
@@ -112,7 +128,9 @@ struct WatchDashboardView: View {
                             )
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            if record.isActive && !WatchSummaryCalculator.isPaidForCurrentCycle(record, today: now) {
+                            if prefs.swipeToMarkPaidEnabled
+                                && record.isActive
+                                && !WatchSummaryCalculator.isPaidForCurrentCycle(record, today: now) {
                                 Button {
                                     connectivity.performMutation(.markAsPaid, for: record.id)
                                 } label: {
@@ -122,12 +140,16 @@ struct WatchDashboardView: View {
                             }
                         }
                     }
+                } header: {
+                    upNextSectionHeader(count: upNext.count, limit: prefs.upNextLimit)
                 }
             } else {
-                Section("Up Next") {
+                Section {
                     Label("All caught up", systemImage: "checkmark.circle.fill")
                         .font(.footnote)
                         .foregroundStyle(.green)
+                } header: {
+                    upNextSectionHeader(count: 0, limit: prefs.upNextLimit)
                 }
             }
 
@@ -174,6 +196,16 @@ struct WatchDashboardView: View {
                 Text(syncFooterText)
                     .font(.caption2)
             }
+        }
+    }
+
+    private func upNextSectionHeader(count: Int, limit: Int) -> some View {
+        HStack {
+            Text("Up Next")
+            Spacer()
+            Text("\(count)/\(limit)")
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(.secondary)
         }
     }
 
