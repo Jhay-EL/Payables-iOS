@@ -11,6 +11,8 @@ import SwiftUI
 import SwiftData
 #if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
 #endif
 
 enum SettingsRoute: String, Hashable, Identifiable {
@@ -118,6 +120,42 @@ struct SettingsView: View {
                     .id(selectedSettingsPane)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(MacSettingsWindowConfigurator())
+    }
+
+    /// Ensures macOS `Settings` scene uses a unified full-size-content titlebar so the
+    /// `NavigationSplitView` sidebar toggle aligns inline with the window traffic lights
+    /// instead of dropping below the titlebar in `.preference` toolbar style.
+    private struct MacSettingsWindowConfigurator: NSViewRepresentable {
+        func makeNSView(context: Context) -> WindowObserverView {
+            WindowObserverView()
+        }
+
+        func updateNSView(_ nsView: WindowObserverView, context: Context) {
+            nsView.configureWindowIfNeeded()
+        }
+
+        final class WindowObserverView: NSView {
+            override func viewDidMoveToWindow() {
+                super.viewDidMoveToWindow()
+                configureWindowIfNeeded()
+                DispatchQueue.main.async { [weak self] in
+                    self?.configureWindowIfNeeded()
+                }
+            }
+
+            func configureWindowIfNeeded() {
+                guard let window else { return }
+                if !window.styleMask.contains(.fullSizeContentView) {
+                    window.styleMask.insert(.fullSizeContentView)
+                }
+                if window.toolbarStyle != .unified {
+                    window.toolbarStyle = .unified
+                }
+                window.titleVisibility = .visible
+                window.titlebarSeparatorStyle = .automatic
+            }
         }
     }
 

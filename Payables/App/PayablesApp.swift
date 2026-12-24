@@ -190,6 +190,7 @@ struct PayablesApp: App {
                 .modelContainer(sharedModelContainer)
                 .frame(minWidth: 740, idealWidth: 840, minHeight: 540, idealHeight: 620)
         }
+        .windowToolbarStyle(.unified)
         #endif
     }
 }
