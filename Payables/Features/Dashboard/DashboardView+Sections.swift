@@ -336,6 +336,7 @@ extension DashboardView {
         .frame(minHeight: 46)
 
         if let splitAction, onSelectFilter != nil {
+            let isSelected = (selectedFeatureRoute == route)
             Button(action: splitAction) {
                 HStack(spacing: 8) {
                     rowContent
@@ -347,6 +348,7 @@ extension DashboardView {
             }
             .buttonStyle(.plain)
             .appRowDensity(extraVerticalPadding: 4)
+            .nativeAdaptiveRowBackground(highlight: isSelected ? tint.opacity(0.12) : nil)
         } else {
             NavigationLink(value: route) {
                 rowContent

@@ -18,9 +18,10 @@ enum DashboardRoute: Hashable {
 struct DashboardView: View {
     @Environment(\.modelContext) var modelContext
     @Environment(\.appAppearance) var appearance
+    @Environment(\.colorScheme) var colorScheme
     #if os(iOS)
     @Environment(\.hasVerticalSideBar) var hasVerticalSideBar
-    @Environment(\.isDuoLockedLeftPane) var isDuoLockedLeftPane
+    @Environment(\.isLockedLeftPane) var isLockedLeftPane
     #endif
 
     @AppStorage("defaultCurrency") var defaultCurrency = "USD"
@@ -36,12 +37,14 @@ struct DashboardView: View {
 
     /// Optional callbacks used when embedded in a NavigationSplitView (iPad / Foldable / macOS).
     var selectedFilter: PayableFilter? = nil
+    var selectedFeatureRoute: DashboardRoute? = nil
     var onSelectFilter: ((PayableFilter) -> Void)? = nil
     var onOpenInsights: (() -> Void)? = nil
     var onOpenAiAdvisor: (() -> Void)? = nil
     var onOpenPriceTracker: (() -> Void)? = nil
     var onManageCategories: (() -> Void)? = nil
     var showAddToolbarButton: Bool = true
+    var isPadSidebar: Bool = false
     var resetNavigationTrigger: Int = 0
     var externalNavigationPath: Binding<NavigationPath>? = nil
 
@@ -67,22 +70,26 @@ struct DashboardView: View {
 
     init(
         selectedFilter: PayableFilter? = nil,
+        selectedFeatureRoute: DashboardRoute? = nil,
         onSelectFilter: ((PayableFilter) -> Void)? = nil,
         onOpenInsights: (() -> Void)? = nil,
         onOpenAiAdvisor: (() -> Void)? = nil,
         onOpenPriceTracker: (() -> Void)? = nil,
         onManageCategories: (() -> Void)? = nil,
         showAddToolbarButton: Bool = true,
+        isPadSidebar: Bool = false,
         resetNavigationTrigger: Int = 0,
         navigationPath: Binding<NavigationPath>? = nil
     ) {
         self.selectedFilter = selectedFilter
+        self.selectedFeatureRoute = selectedFeatureRoute
         self.onSelectFilter = onSelectFilter
         self.onOpenInsights = onOpenInsights
         self.onOpenAiAdvisor = onOpenAiAdvisor
         self.onOpenPriceTracker = onOpenPriceTracker
         self.onManageCategories = onManageCategories
         self.showAddToolbarButton = showAddToolbarButton
+        self.isPadSidebar = isPadSidebar
         self.resetNavigationTrigger = resetNavigationTrigger
         self.externalNavigationPath = navigationPath
     }
@@ -193,16 +200,24 @@ struct DashboardView: View {
             }
         }
         .sheet(isPresented: $showingAddPayableSheet) {
+            #if os(macOS)
+            AddEditPayableSheet()
+                .macOSSheetFrame(minWidth: 560, idealWidth: 600, minHeight: 580, idealHeight: 680)
+            #else
             NavigationStack {
                 AddEditPayableSheet()
             }
-            .macOSSheetFrame(minWidth: 560, idealWidth: 590, minHeight: 600, idealHeight: 690)
+            #endif
         }
         .sheet(item: $payableToEdit) { payable in
+            #if os(macOS)
+            AddEditPayableSheet(payableToEdit: payable)
+                .macOSSheetFrame(minWidth: 560, idealWidth: 600, minHeight: 580, idealHeight: 680)
+            #else
             NavigationStack {
                 AddEditPayableSheet(payableToEdit: payable)
             }
-            .macOSSheetFrame(minWidth: 560, idealWidth: 590, minHeight: 600, idealHeight: 690)
+            #endif
         }
         .sheet(isPresented: $showingAddCategorySheet) {
             QuickAddCategorySheet()
@@ -239,11 +254,34 @@ struct DashboardView: View {
             iOSDashboardListContent
             #endif
         }
+        #if os(macOS)
+        .navigationTitle("Dashboard")
+        #else
         .navigationTitle("Payables")
+        #endif
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(isPadSidebar ? .inline : .large)
         #endif
         .toolbar {
+            #if os(iOS)
+            if isPadSidebar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Text("Payables")
+                        .font(.title2.bold())
+                        .foregroundStyle(.primary)
+                        .fixedSize()
+                        .padding(.leading, 6)
+                }
+                .sharedBackgroundVisibility(.hidden)
+
+                ToolbarItem(placement: .principal) {
+                    Color.clear
+                        .frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
+                }
+            }
+            #endif
+
             #if os(macOS)
             ToolbarItem(placement: .automatic) {
                 Button {
@@ -302,9 +340,9 @@ struct DashboardView: View {
     }
 
     var iOSDashboardListContent: some View {
-        List {
+        let list = List {
             #if os(iOS)
-            if isDuoLockedLeftPane {
+            if isLockedLeftPane && !isPadSidebar {
                 Section {
                     Text("Payables")
                         .font(.largeTitle.bold())
@@ -340,7 +378,22 @@ struct DashboardView: View {
                 pausedFinishedSection
             }
         }
-        .nativeGroupedListStyle()
+
+        return Group {
+            #if os(iOS)
+            if isPadSidebar {
+                list
+                    .listStyle(.insetGrouped)
+                    .scrollContentBackground(.hidden)
+            } else {
+                list
+                    .nativeGroupedListStyle()
+            }
+            #else
+            list
+                .nativeGroupedListStyle()
+            #endif
+        }
     }
 
     #if os(macOS)
@@ -577,7 +630,7 @@ struct DashboardView: View {
                         Button("Add Category") {
                             showingAddCategorySheet = true
                         }
-                        .buttonStyle(.bordered)
+                        .nativeSecondaryButton()
                         .controlSize(.small)
                     }
                     .padding(16)
@@ -602,18 +655,19 @@ struct DashboardView: View {
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
-                                    .background(Color.gray, in: Capsule())
+                                    .background(Color(white: colorScheme == .dark ? 0.44 : 0.42), in: Capsule())
 
                                 Image(systemName: "chevron.right")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.tertiary)
                             }
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, 10)
                             .padding(.vertical, 10)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .desktopHoverCard(cornerRadius: 10)
+                        .padding(.horizontal, 6)
 
                         if index < categories.count - 1 {
                             Divider()
@@ -734,12 +788,13 @@ struct DashboardView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 12)
             .padding(.vertical, 14)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .desktopHoverCard(cornerRadius: 10)
+        .padding(.horizontal, 6)
     }
 
     var macPausedFinishedStrip: some View {
