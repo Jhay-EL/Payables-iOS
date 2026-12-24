@@ -24,27 +24,45 @@ public enum WidgetSharedStore {
 
     // MARK: - Container Resolution
 
+    public static var isUsingSharedAppGroup: Bool {
+        guard let groupURL = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: PayablesWidgetConstants.appGroupID
+        ) else {
+            return false
+        }
+        let dir = groupURL.appendingPathComponent("PayablesWidget", isDirectory: true)
+        return ensureWritableDirectory(dir)
+    }
+
     public static var containerDirectoryURL: URL {
         if let groupURL = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: PayablesWidgetConstants.appGroupID
         ) {
             let dir = groupURL.appendingPathComponent("PayablesWidget", isDirectory: true)
-            ensureDirectoryExists(dir)
-            return dir
+            if ensureWritableDirectory(dir) {
+                return dir
+            }
         }
 
-        // Graceful fallback for unit tests / previews without App Group entitlements
+        // Graceful fallback for unit tests / previews / unsigned local builds without App Group entitlements
         let fallback = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         let dir = fallback.appendingPathComponent("PayablesWidgetFallback", isDirectory: true)
-        ensureDirectoryExists(dir)
+        _ = ensureWritableDirectory(dir)
         return dir
     }
 
-    private static func ensureDirectoryExists(_ url: URL) {
-        if !FileManager.default.fileExists(atPath: url.path) {
-            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    @discardableResult
+    private static func ensureWritableDirectory(_ url: URL) -> Bool {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: url.path) {
+            do {
+                try fm.createDirectory(at: url, withIntermediateDirectories: true)
+            } catch {
+                return false
+            }
         }
+        return fm.isWritableFile(atPath: url.path)
     }
 
     public static var snapshotFileURL: URL {
