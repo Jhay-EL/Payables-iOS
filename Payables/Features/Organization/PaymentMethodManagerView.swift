@@ -75,11 +75,11 @@ struct PaymentMethodManagerView: View {
         }
         .sheet(isPresented: $showingAddMethod) {
             PaymentMethodEditorSheet(editingMethod: nil)
-                .macOSSheetFrame(minWidth: 440, idealWidth: 460, minHeight: 430, idealHeight: 470)
+                .macOSSheetFrame(minWidth: 440, idealWidth: 480, minHeight: 500, idealHeight: 540)
         }
         .sheet(item: $methodToEdit) { method in
             PaymentMethodEditorSheet(editingMethod: method)
-                .macOSSheetFrame(minWidth: 440, idealWidth: 460, minHeight: 430, idealHeight: 470)
+                .macOSSheetFrame(minWidth: 440, idealWidth: 480, minHeight: 500, idealHeight: 540)
         }
         .alert(
             "Delete Payment Method",
@@ -113,11 +113,7 @@ struct PaymentMethodManagerView: View {
             VStack(alignment: .leading, spacing: 18) {
                 DesktopSectionHeader(
                     title: "Payment Methods",
-                    count: paymentMethods.count,
-                    trailingActionTitle: "Add Method",
-                    trailingAction: {
-                        showingAddMethod = true
-                    }
+                    count: paymentMethods.count
                 )
 
                 if paymentMethods.isEmpty {
@@ -171,6 +167,7 @@ struct PaymentMethodManagerView: View {
                                     } label: {
                                         Image(systemName: "pencil")
                                             .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.secondary)
                                             .frame(width: 26, height: 26)
                                     }
                                     .buttonStyle(.borderless)
@@ -189,8 +186,7 @@ struct PaymentMethodManagerView: View {
                                 }
                             }
                             .padding(14)
-                            .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
-                            .desktopHoverCard(cornerRadius: NativeMetrics.cardCornerRadius)
+                            .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius, interactive: true)
                             .contextMenu {
                                 Button {
                                     methodToEdit = method
@@ -257,10 +253,100 @@ private struct PaymentMethodEditorSheet: View {
         !availableColors.contains { $0.caseInsensitiveCompare(selectedColorHex) == .orderedSame }
     }
 
+    private func savePaymentMethod() {
+        let cleanDigits = String(lastFourDigits.filter { $0.isASCII && $0.isNumber }.prefix(4))
+        let trimmedName = methodName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return }
+        if let editingMethod {
+            editingMethod.name = trimmedName
+            editingMethod.lastFourDigits = cleanDigits.isEmpty ? nil : cleanDigits
+            editingMethod.iconName = selectedIcon
+            editingMethod.hexColor = selectedColorHex
+        } else {
+            let method = PaymentMethod(
+                name: trimmedName,
+                lastFourDigits: cleanDigits.isEmpty ? nil : cleanDigits,
+                iconName: selectedIcon,
+                hexColor: selectedColorHex
+            )
+            modelContext.insert(method)
+        }
+        try? modelContext.save()
+        dismiss()
+    }
+
     var body: some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            HStack {
+                Text(editingMethod == nil ? "New Payment Method" : "Edit Payment Method")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+
+            Divider()
+
+            paymentMethodEditorForm
+                .formStyle(.grouped)
+                .scrollContentBackground(.hidden)
+
+            Divider()
+
+            HStack(spacing: 10) {
+                Spacer()
+
+                Button("Cancel") {
+                    dismiss()
+                }
+                .nativeSecondaryButton()
+                .keyboardShortcut(.cancelAction)
+
+                Button(editingMethod == nil ? "Add" : "Save") {
+                    savePaymentMethod()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(methodName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .keyboardShortcut(.defaultAction)
+            }
+            .controlSize(.large)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(.bar)
+        }
+        .background(AppCanvasBackdropView())
+        #else
         NavigationStack {
-            Form {
-                Section("Method Details") {
+            paymentMethodEditorForm
+                .nativeGroupedFormStyle()
+                .navigationTitle(editingMethod == nil ? "New Payment Method" : "Edit Payment Method")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") {
+                            dismiss()
+                        }
+                        .keyboardShortcut(.cancelAction)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(editingMethod == nil ? "Add" : "Save") {
+                            savePaymentMethod()
+                        }
+                        .disabled(methodName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .keyboardShortcut(.defaultAction)
+                    }
+                }
+        }
+        #endif
+    }
+
+    private var paymentMethodEditorForm: some View {
+        Form {
+            Section("Method Details") {
                     TextField("Method Name (e.g. Chase Sapphire, Apple Pay)", text: $methodName)
                     TextField("Last 4 digits (optional)", text: $lastFourDigits)
                         #if os(iOS)
@@ -389,45 +475,6 @@ private struct PaymentMethodEditorSheet: View {
                         selectedColorHex = newColor.toHex()
                     }
                 }
-            }
-            .nativeGroupedFormStyle()
-            .navigationTitle(editingMethod == nil ? "New Payment Method" : "Edit Payment Method")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                    .keyboardShortcut(.cancelAction)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(editingMethod == nil ? "Add" : "Save") {
-                        let cleanDigits = String(lastFourDigits.filter { $0.isASCII && $0.isNumber }.prefix(4))
-                        let trimmedName = methodName.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !trimmedName.isEmpty else { return }
-                        if let editingMethod {
-                            editingMethod.name = trimmedName
-                            editingMethod.lastFourDigits = cleanDigits.isEmpty ? nil : cleanDigits
-                            editingMethod.iconName = selectedIcon
-                            editingMethod.hexColor = selectedColorHex
-                        } else {
-                            let method = PaymentMethod(
-                                name: trimmedName,
-                                lastFourDigits: cleanDigits.isEmpty ? nil : cleanDigits,
-                                iconName: selectedIcon,
-                                hexColor: selectedColorHex
-                            )
-                            modelContext.insert(method)
-                        }
-                        try? modelContext.save()
-                        dismiss()
-                    }
-                    .disabled(methodName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .keyboardShortcut(.defaultAction)
-                }
-            }
         }
     }
 }

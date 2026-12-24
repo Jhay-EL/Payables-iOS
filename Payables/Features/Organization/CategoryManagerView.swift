@@ -67,11 +67,11 @@ struct CategoryManagerView: View {
         }
         .sheet(isPresented: $showingAddCategory) {
             CategoryEditorSheet(editingCategory: nil)
-                .macOSSheetFrame(minWidth: 440, idealWidth: 460, minHeight: 430, idealHeight: 470)
+                .macOSSheetFrame(minWidth: 440, idealWidth: 480, minHeight: 500, idealHeight: 540)
         }
         .sheet(item: $categoryToEdit) { category in
             CategoryEditorSheet(editingCategory: category)
-                .macOSSheetFrame(minWidth: 440, idealWidth: 460, minHeight: 430, idealHeight: 470)
+                .macOSSheetFrame(minWidth: 440, idealWidth: 480, minHeight: 500, idealHeight: 540)
         }
         .alert(
             "Delete Category",
@@ -105,11 +105,7 @@ struct CategoryManagerView: View {
             VStack(alignment: .leading, spacing: 18) {
                 DesktopSectionHeader(
                     title: "Categories",
-                    count: categories.count,
-                    trailingActionTitle: "Add Category",
-                    trailingAction: {
-                        showingAddCategory = true
-                    }
+                    count: categories.count
                 )
 
                 if categories.isEmpty {
@@ -156,6 +152,7 @@ struct CategoryManagerView: View {
                                     } label: {
                                         Image(systemName: "pencil")
                                             .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.secondary)
                                             .frame(width: 26, height: 26)
                                     }
                                     .buttonStyle(.borderless)
@@ -174,8 +171,7 @@ struct CategoryManagerView: View {
                                 }
                             }
                             .padding(14)
-                            .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
-                            .desktopHoverCard(cornerRadius: NativeMetrics.cardCornerRadius)
+                            .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius, interactive: true)
                             .contextMenu {
                                 Button {
                                     categoryToEdit = category
@@ -261,12 +257,99 @@ struct CategoryEditorSheet: View {
         !availableColors.contains { $0.caseInsensitiveCompare(selectedColorHex) == .orderedSame }
     }
 
+    private func saveCategory() {
+        let trimmed = categoryName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let editingCategory {
+            editingCategory.name = trimmed
+            editingCategory.iconName = selectedIcon
+            editingCategory.hexColor = selectedColorHex
+        } else {
+            let category = Category(
+                name: trimmed,
+                iconName: selectedIcon,
+                hexColor: selectedColorHex
+            )
+            modelContext.insert(category)
+        }
+        try? modelContext.save()
+        dismiss()
+    }
+
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Category Name") {
-                    TextField("e.g. Subscriptions, Utilities", text: $categoryName)
+        #if os(macOS)
+        VStack(spacing: 0) {
+            HStack {
+                Text(editingCategory == nil ? "New Category" : "Edit Category")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+
+            Divider()
+
+            categoryEditorForm
+                .formStyle(.grouped)
+                .scrollContentBackground(.hidden)
+
+            Divider()
+
+            HStack(spacing: 10) {
+                Spacer()
+
+                Button("Cancel") {
+                    dismiss()
                 }
+                .nativeSecondaryButton()
+                .keyboardShortcut(.cancelAction)
+
+                Button(editingCategory == nil ? "Add" : "Save") {
+                    saveCategory()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(categoryName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .keyboardShortcut(.defaultAction)
+            }
+            .controlSize(.large)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(.bar)
+        }
+        .background(AppCanvasBackdropView())
+        #else
+        NavigationStack {
+            categoryEditorForm
+                .nativeGroupedFormStyle()
+                .navigationTitle(editingCategory == nil ? "New Category" : "Edit Category")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") {
+                            dismiss()
+                        }
+                        .keyboardShortcut(.cancelAction)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(editingCategory == nil ? "Add" : "Save") {
+                            saveCategory()
+                        }
+                        .disabled(categoryName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .keyboardShortcut(.defaultAction)
+                    }
+                }
+        }
+        #endif
+    }
+
+    private var categoryEditorForm: some View {
+        Form {
+            Section("Category Name") {
+                TextField("e.g. Subscriptions, Utilities", text: $categoryName)
+            }
 
                 Section("Icon") {
                     #if os(macOS)
@@ -383,42 +466,6 @@ struct CategoryEditorSheet: View {
                         selectedColorHex = newColor.toHex()
                     }
                 }
-            }
-            .nativeGroupedFormStyle()
-            .navigationTitle(editingCategory == nil ? "New Category" : "Edit Category")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                    .keyboardShortcut(.cancelAction)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(editingCategory == nil ? "Add" : "Save") {
-                        let trimmed = categoryName.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !trimmed.isEmpty else { return }
-                        if let editingCategory {
-                            editingCategory.name = trimmed
-                            editingCategory.iconName = selectedIcon
-                            editingCategory.hexColor = selectedColorHex
-                        } else {
-                            let category = Category(
-                                name: trimmed,
-                                iconName: selectedIcon,
-                                hexColor: selectedColorHex
-                            )
-                            modelContext.insert(category)
-                        }
-                        try? modelContext.save()
-                        dismiss()
-                    }
-                    .disabled(categoryName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .keyboardShortcut(.defaultAction)
-                }
-            }
         }
     }
 }
