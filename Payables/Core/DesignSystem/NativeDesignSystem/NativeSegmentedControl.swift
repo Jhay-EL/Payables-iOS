@@ -155,6 +155,24 @@ struct NativeSegmentedControl<Value: Hashable>: View {
     // MARK: - Body
 
     var body: some View {
+        #if os(macOS)
+        Picker(accessibilityLabel, selection: $selection) {
+            ForEach(options) { option in
+                if let systemImage = option.systemImage, !systemImage.isEmpty {
+                    Label(option.title, systemImage: systemImage)
+                        .tag(option.value)
+                } else {
+                    Text(option.title)
+                        .tag(option.value)
+                }
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(size == .compact ? .small : .regular)
+        .frame(maxWidth: expandsToFill ? .infinity : nil)
+        .accessibilityLabel(accessibilityLabel)
+        #else
         HStack(spacing: 0) {
             ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
                 let isSelected = (selection == option.value)
@@ -179,6 +197,7 @@ struct NativeSegmentedControl<Value: Hashable>: View {
         .sensoryFeedback(.selection, trigger: selection)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityLabel)
+        #endif
     }
 
     // MARK: - Segment Button

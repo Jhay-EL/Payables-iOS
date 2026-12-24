@@ -16,21 +16,19 @@ private struct DesktopHoverHighlightModifier: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         content
-            .background(
-                shape.fill(
-                    isHovered
-                        ? Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.04)
-                        : Color.clear
-                )
-            )
-            .overlay(
-                shape.strokeBorder(
-                    isHovered
-                        ? Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08)
-                        : Color.clear,
-                    lineWidth: 0.75
-                )
-            )
+            .overlay {
+                if isHovered {
+                    shape
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.04))
+                        .overlay(
+                            shape.strokeBorder(
+                                Color.primary.opacity(colorScheme == .dark ? 0.13 : 0.09),
+                                lineWidth: 0.75
+                            )
+                        )
+                        .allowsHitTesting(false)
+                }
+            }
             .onHover { hovering in
                 withAnimation(.easeInOut(duration: 0.14)) {
                     isHovered = hovering
@@ -107,12 +105,13 @@ struct DesktopKPICard: View {
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius, interactive: action != nil)
-        .desktopHoverCard(cornerRadius: NativeMetrics.cardCornerRadius)
         .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.cardCornerRadius, style: .continuous))
     }
 }
 
 struct DesktopSectionHeader: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     let title: String
     var count: Int? = nil
     var trailingActionTitle: String? = nil
@@ -131,7 +130,7 @@ struct DesktopSectionHeader: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
-                    .background(Color.gray, in: Capsule())
+                    .background(Color(white: colorScheme == .dark ? 0.44 : 0.42), in: Capsule())
             }
 
             Spacer(minLength: 8)

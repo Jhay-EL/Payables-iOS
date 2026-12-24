@@ -9,6 +9,7 @@ import SwiftUI
 
 struct NativeIconBadge: View {
     @Environment(\.appAppearance) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
 
     let systemName: String
     let tint: Color
@@ -23,6 +24,7 @@ struct NativeIconBadge: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let adaptiveTint = resolvedTint.adaptiveBrandAccent(for: colorScheme)
 
         ZStack {
             switch appearance.badgeStyle {
@@ -35,14 +37,14 @@ struct NativeIconBadge: View {
 
             case .tintedGlass:
                 shape
-                    .fill(resolvedTint.opacity(0.16))
+                    .fill(adaptiveTint.opacity(0.16))
                     .overlay(
                         shape
-                            .strokeBorder(resolvedTint.opacity(0.32), lineWidth: 0.75)
+                            .strokeBorder(adaptiveTint.opacity(0.32), lineWidth: 0.75)
                     )
 
                 NativeSymbolImage(name: systemName, size: symbolSize, weight: .semibold)
-                    .foregroundStyle(resolvedTint)
+                    .foregroundStyle(adaptiveTint)
 
             case .monochrome:
                 shape
@@ -76,6 +78,7 @@ struct NativeHeroIconBadge: View {
 
 struct NativeTextBadge: View {
     @Environment(\.appAppearance) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
 
     let text: String
     let tint: Color
@@ -89,6 +92,7 @@ struct NativeTextBadge: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let adaptiveTint = resolvedTint.adaptiveBrandAccent(for: colorScheme)
 
         ZStack {
             switch appearance.badgeStyle {
@@ -105,10 +109,10 @@ struct NativeTextBadge: View {
 
             case .tintedGlass:
                 shape
-                    .fill(resolvedTint.opacity(0.16))
+                    .fill(adaptiveTint.opacity(0.16))
                     .overlay(
                         shape
-                            .strokeBorder(resolvedTint.opacity(0.32), lineWidth: 0.75)
+                            .strokeBorder(adaptiveTint.opacity(0.32), lineWidth: 0.75)
                     )
 
                 Text(text)
@@ -116,7 +120,7 @@ struct NativeTextBadge: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.55)
                     .padding(.horizontal, 2)
-                    .foregroundStyle(resolvedTint)
+                    .foregroundStyle(adaptiveTint)
 
             case .monochrome:
                 shape

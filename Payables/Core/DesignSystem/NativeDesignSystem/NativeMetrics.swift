@@ -9,6 +9,10 @@ enum NativeMetrics {
     static let rowIconSize: CGFloat = 29
     static let rowIconCornerRadius: CGFloat = 7
     static let rowIconSymbolSize: CGFloat = 15
+    static let macSidebarIconSize: CGFloat = 24
+    static let macSidebarIconCornerRadius: CGFloat = 6
+    static let macSidebarIconSymbolSize: CGFloat = 12
+    static let macSidebarIconToLabelSpacing: CGFloat = 10
     static let payableRowIconSize: CGFloat = 38
     static let payableRowIconCornerRadius: CGFloat = 9.5
     static let featureRowIconSize: CGFloat = 40
