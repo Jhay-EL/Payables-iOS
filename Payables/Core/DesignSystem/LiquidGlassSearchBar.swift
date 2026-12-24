@@ -10,6 +10,9 @@
 import SwiftUI
 
 struct LiquidGlassSearchBar: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appAppearance) private var appearance
+
     @Binding var text: String
     var prompt: String
     var actionTitle: String? = nil
@@ -28,7 +31,9 @@ struct LiquidGlassSearchBar: View {
 
     var body: some View {
         Group {
-            #if os(visionOS)
+            #if os(macOS)
+            macOSSearchRowContent
+            #elseif os(visionOS)
             searchRowContent
             #else
             if actionTitle != nil {
@@ -51,6 +56,74 @@ struct LiquidGlassSearchBar: View {
             }
         }
     }
+
+    #if os(macOS)
+    private var macOSSearchRowContent: some View {
+        let focusColor = appearance.effectiveAccentColor
+
+        return HStack(spacing: 8) {
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+
+                TextField(prompt, text: $text)
+                    .textFieldStyle(.plain)
+                    .focused($isFocused)
+                    .font(.body)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .autocorrectionDisabled()
+                    .onSubmit {
+                        onSubmit?()
+                    }
+
+                if !text.isEmpty {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            text = ""
+                            onClear?()
+                        }
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Clear search")
+                    .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            .background(
+                Capsule(style: .continuous).fill(
+                    Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055)
+                )
+            )
+            .overlay(
+                Capsule(style: .continuous).strokeBorder(
+                    isFocused
+                        ? focusColor.opacity(0.85)
+                        : Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.14),
+                    lineWidth: isFocused ? 1.5 : 0.75
+                )
+            )
+            .animation(.easeInOut(duration: 0.14), value: isFocused)
+
+            if let actionTitle {
+                Button(actionTitle) {
+                    isFocused = false
+                    onSubmit?()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
+                .disabled(actionDisabled)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+    #endif
 
     private func handlePresentationChange(_ presented: Bool) {
         if presented {
@@ -237,6 +310,16 @@ extension View {
     ) -> some View {
         #if os(macOS)
         self.searchable(text: text, placement: .toolbar, prompt: prompt)
+        #elseif os(iOS)
+        if PadInterfaceHelper.isPad {
+            self.searchable(text: text, placement: .toolbar, prompt: prompt)
+        } else {
+            self.liquidGlassPullToSearch(
+                text: text,
+                prompt: prompt,
+                collapsedTopMargin: collapsedTopMargin
+            )
+        }
         #else
         self.liquidGlassPullToSearch(
             text: text,
