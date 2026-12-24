@@ -345,6 +345,607 @@ struct AddEditPayableSheet: View {
     // MARK: - Body
 
     var body: some View {
+        Group {
+            #if os(macOS)
+            macOSBody
+            #else
+            iOSBody
+            #endif
+        }
+        .interactiveDismissDisabled(hasUnsavedChanges)
+        .confirmationDialog(
+            "Unsaved Changes",
+            isPresented: $showingDiscardDialog,
+            titleVisibility: .visible
+        ) {
+            if canSave {
+                Button("Save") {
+                    validateAndSave()
+                }
+            }
+            Button("Discard Changes", role: .destructive) {
+                dismiss()
+            }
+            Button("Keep Editing", role: .cancel) {}
+        } message: {
+            Text(isEditing ? "Save your changes to this payable before leaving?" : "You have unsaved details for this new payable.")
+        }
+        .sheet(isPresented: $showingCustomIconsSheet) {
+            CustomIconsPickerView(initialQuery: title) { fileName, colors in
+                autoBrandLookupTask?.cancel()
+                autoBrandLookupTask = nil
+                hasManuallyCustomizedIcon = true
+                lastAutoAppliedIconFileName = nil
+                autoBrandMatchStatus = .idle
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    customIconFileName = fileName
+                    brandColorHexes = colors
+                    if let firstHex = colors.first {
+                        selectedColorHex = firstHex
+                        customColor = Color(hex: firstHex)
+                    }
+                }
+            }
+            .macOSSheetFrame(minWidth: 640, idealWidth: 700, minHeight: 540, idealHeight: 600)
+        }
+        .sheet(isPresented: $showingCategoryManager, onDismiss: syncSelectionAfterCategoryManage) {
+            NavigationStack {
+                CategoryManagerView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") {
+                                showingCategoryManager = false
+                            }
+                        }
+                    }
+            }
+            .macOSSheetFrame(minWidth: 560, idealWidth: 640, minHeight: 480, idealHeight: 560)
+        }
+        .sheet(isPresented: $showingPaymentMethodManager, onDismiss: syncSelectionAfterPaymentMethodManage) {
+            NavigationStack {
+                PaymentMethodManagerView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") {
+                                showingPaymentMethodManager = false
+                            }
+                        }
+                    }
+            }
+            .macOSSheetFrame(minWidth: 560, idealWidth: 640, minHeight: 480, idealHeight: 560)
+        }
+        .sheet(isPresented: $showingPriceChangePopup) {
+            applyPriceChangePopupSheet
+        }
+        .onChange(of: showPriceChangeOptions) { _, isShown in
+            if !isShown {
+                userSelectedPriceChangeMode = nil
+            }
+        }
+        .onAppear {
+            if !hasLoadedInitialState {
+                populateInitialState()
+                hasLoadedInitialState = true
+            }
+        }
+        .onDisappear {
+            autoBrandLookupTask?.cancel()
+            autoBrandLookupTask = nil
+        }
+    }
+
+    #if os(macOS)
+    private var macOSBody: some View {
+        VStack(spacing: 0) {
+            // Native macOS Sheet Header
+            HStack(alignment: .center, spacing: 12) {
+                Text(isEditing ? "Edit Payable" : "New Payable")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+
+                Spacer()
+
+                if autoBrandMatchStatus == .searching {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Finding logo…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+
+            Divider()
+
+            // Native Grouped macOS Form
+            Form {
+                // Live Preview
+                Section {
+                    let previewPrice = previewDisplayPrice
+                    PayableLivePreviewCard(
+                        title: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? (isEditing ? "Edit Payable" : "New Payable")
+                            : title,
+                        subtitle: previewSubtitleText,
+                        dueBadge: previewDueBadgeText,
+                        amount: previewPrice.amount,
+                        currencyCode: previewPrice.currencyCode,
+                        defaultCurrency: defaultCurrency,
+                        rateTable: exchangeService.rateTable,
+                        iconName: selectedIcon,
+                        customIconFileName: customIconFileName,
+                        billingCycleLabel: isRecurring ? billingCycle.displayName : "One-time",
+                        backgroundColor: Color(hex: selectedColorHex),
+                        scheduledPriceNote: previewPrice.scheduledNote,
+                        isSearchingBrandIcon: autoBrandMatchStatus == .searching,
+                        onIconTap: {
+                            focusedField = nil
+                            showingCustomIconsSheet = true
+                        }
+                    )
+                }
+
+                // Payable Information
+                Section {
+                    TextField("Name", text: $title, prompt: Text("e.g. Netflix, Rent, iCloud+"))
+                        .focused($focusedField, equals: .title)
+                        .autocorrectionDisabled()
+                        .onSubmit {
+                            focusedField = .amount
+                        }
+                        .onChange(of: title) { _, newValue in
+                            if titleError != nil { titleError = nil }
+                            scheduleAutoBrandLogoLookup(for: newValue)
+                        }
+
+                    LabeledContent("Amount") {
+                        HStack(spacing: 8) {
+                            HStack(spacing: 4) {
+                                Text(currencySymbol)
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+
+                                TextField("", text: $amountString, prompt: Text("0.00"))
+                                    .labelsHidden()
+                                    .textFieldStyle(.plain)
+                                    .monospacedDigit()
+                                    .multilineTextAlignment(.leading)
+                                    .focused($focusedField, equals: .amount)
+                                    .frame(width: 84)
+                                    .onChange(of: amountString) { _, _ in
+                                        if amountError != nil { amountError = nil }
+                                    }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(
+                                        focusedField == .amount
+                                            ? Color.accentColor.opacity(0.85)
+                                            : Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.14),
+                                        lineWidth: focusedField == .amount ? 1.5 : 0.75
+                                    )
+                            )
+
+                            Picker("Currency", selection: $currencyCode) {
+                                ForEach(currencies) { option in
+                                    Text(option.code).tag(option.code)
+                                }
+                                if !CurrencyOption.isSupported(currencyCode) {
+                                    Text(currencyCode).tag(currencyCode)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .fixedSize()
+                            .onChange(of: currencyCode) { _, newCode in
+                                if newCode.uppercased() != defaultCurrency.uppercased() {
+                                    Task {
+                                        await exchangeService.ensureRatesLoaded(
+                                            mainCurrency: defaultCurrency,
+                                            hasForeignPayables: true
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    TextField("Plan", text: $planDetails, prompt: Text("Optional"))
+                        .focused($focusedField, equals: .plan)
+                        .onSubmit {
+                            focusedField = nil
+                        }
+                } header: {
+                    Text("Payable")
+                } footer: {
+                    if let error = payableInfoErrorFooter {
+                        Text(error)
+                            .foregroundStyle(.red)
+                    }
+                }
+
+                // Apply Price Change (Edit Mode Only)
+                if showPriceChangeOptions && !priceChangeOptions.isEmpty {
+                    Section {
+                        ForEach(priceChangeOptions) { option in
+                            let isSelected = activeSelectedPriceChangeMode == option.mode
+                            Button {
+                                withAnimation(.snappy(duration: 0.22)) {
+                                    userSelectedPriceChangeMode = option.mode
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary.opacity(0.5))
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(option.title)
+                                            .font(isSelected ? .body.weight(.semibold) : .body)
+                                            .foregroundStyle(.primary)
+
+                                        Text(option.subtitle)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+
+                                    Spacer(minLength: 8)
+                                }
+                                .padding(.vertical, 2)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        if activeSelectedPriceChangeMode == .customDate {
+                            customEffectiveDatePicker
+                        }
+                    } header: {
+                        Text("Apply Price Change")
+                    } footer: {
+                        Text(priceChangeFooterText)
+                    }
+                }
+
+                // Billing
+                Section {
+                    Picker("Type", selection: $isRecurring) {
+                        Text("Recurring").tag(true)
+                        Text("One-Time").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+
+                    DatePicker(
+                        isRecurring ? "Start Date" : "Due Date",
+                        selection: $startDate,
+                        displayedComponents: .date
+                    )
+                    .onChange(of: startDate) { _, newStart in
+                        if hasEndDate && endDate < newStart {
+                            endDate = newStart
+                        }
+                        customEffectiveDate = Payable.clampEffectiveDate(
+                            customEffectiveDate,
+                            startDate: newStart,
+                            endDate: effectiveEndDate
+                        )
+                        if dateError != nil { dateError = nil }
+                    }
+
+                    if isRecurring {
+                        Picker("Billing Cycle", selection: $billingCycle) {
+                            ForEach(BillingCycle.allCases) { cycle in
+                                Text(cycle.displayName).tag(cycle)
+                            }
+                        }
+
+                        Toggle("End Date", isOn: $hasEndDate)
+                            .onChange(of: hasEndDate) { _, _ in
+                                customEffectiveDate = Payable.clampEffectiveDate(
+                                    customEffectiveDate,
+                                    startDate: startDate,
+                                    endDate: effectiveEndDate
+                                )
+                            }
+
+                        if hasEndDate {
+                            DatePicker(
+                                "Ends On",
+                                selection: $endDate,
+                                in: startDate...,
+                                displayedComponents: .date
+                            )
+                            .onChange(of: endDate) { _, newEnd in
+                                customEffectiveDate = Payable.clampEffectiveDate(
+                                    customEffectiveDate,
+                                    startDate: startDate,
+                                    endDate: newEnd
+                                )
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Billing")
+                } footer: {
+                    if let dateError {
+                        Text(dateError)
+                            .foregroundStyle(.red)
+                    }
+                }
+
+                // Category & Payment Method
+                Section {
+                    Picker("Category", selection: $selectedCategory) {
+                        Text("Not set").tag(nil as Category?)
+                        ForEach(categories) { category in
+                            Text(category.name)
+                                .tag(category as Category?)
+                        }
+                    }
+
+                    Picker("Payment Method", selection: $selectedPaymentMethod) {
+                        Text("Not set").tag(nil as PaymentMethod?)
+                        ForEach(paymentMethods) { method in
+                            PaymentMethodLabel(title: method.displayTitle, iconName: method.iconName)
+                                .tag(method as PaymentMethod?)
+                        }
+                    }
+                } header: {
+                    HStack {
+                        Text("Category & Payment")
+                        Spacer()
+                        Menu("Manage") {
+                            Button {
+                                openCategoryManager()
+                            } label: {
+                                Label("Manage Categories", systemImage: "folder")
+                            }
+
+                            Button {
+                                openPaymentMethodManager()
+                            } label: {
+                                Label("Manage Payment Methods", systemImage: "creditcard")
+                            }
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .font(.subheadline)
+                    }
+                }
+
+                // Customization (Brand Logo & Colors)
+                Section("Customization") {
+                    HStack(spacing: 12) {
+                        if let customIconFileName {
+                            NativePayableIconBadge(
+                                iconName: selectedIcon,
+                                customIconFileName: customIconFileName,
+                                tint: Color(hex: selectedColorHex),
+                                size: 32,
+                                cornerRadius: 8
+                            )
+                        } else {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color(hex: selectedColorHex).opacity(0.16))
+                                    .frame(width: 32, height: 32)
+
+                                Image(systemName: activeBrandGenerator.iconName)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(Color(hex: selectedColorHex))
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(customIconFileName != nil ? "Custom Brand Icon" : "Brand Logo")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(.primary)
+
+                            Text(
+                                customIconFileName != nil
+                                    ? "Catalog, Brandfetch, or Photos"
+                                    : (activeBrandGenerator == .theSVG
+                                        ? "8,150+ offline brand logos & colors"
+                                        : "Official logos via Brandfetch")
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        if customIconFileName != nil {
+                            Button(role: .destructive) {
+                                autoBrandLookupTask?.cancel()
+                                autoBrandLookupTask = nil
+                                hasManuallyCustomizedIcon = true
+                                lastAutoAppliedIconFileName = nil
+                                autoBrandMatchStatus = .idle
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    customIconFileName = nil
+                                    brandColorHexes = []
+                                }
+                            } label: {
+                                Text("Remove")
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.red)
+                            .controlSize(.small)
+                        }
+
+                        Button(customIconFileName != nil ? "Change…" : "Choose…") {
+                            showingCustomIconsSheet = true
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.primary)
+                        .controlSize(.small)
+                    }
+                    .padding(.vertical, 2)
+
+                    if !brandColorHexes.isEmpty {
+                        LabeledContent("Brand Colors") {
+                            HStack(spacing: 8) {
+                                ForEach(brandColorHexes.prefix(8), id: \.self) { hex in
+                                    macColorSwatch(hex: hex, bordered: true)
+                                }
+                            }
+                        }
+                    }
+
+                    LabeledContent("Color") {
+                        HStack(spacing: 8) {
+                            ForEach(availableColors, id: \.self) { hex in
+                                macColorSwatch(hex: hex, bordered: false)
+                            }
+
+                            Divider()
+                                .frame(height: 18)
+                                .padding(.horizontal, 2)
+
+                            ColorPicker("Custom Color", selection: $customColor, supportsOpacity: false)
+                                .labelsHidden()
+                                .fixedSize()
+                                .help("Choose Custom Color")
+                                .onChange(of: customColor) { _, newColor in
+                                    let newHex = newColor.toHex()
+                                    if newHex.uppercased() != selectedColorHex.uppercased() {
+                                        hasManuallyCustomizedColor = true
+                                        selectedColorHex = newHex
+                                    }
+                                }
+                        }
+                    }
+                }
+
+                // Additional Details
+                Section {
+                    TextField("Website", text: $websiteURLString, prompt: Text("https://example.com"))
+                        .focused($focusedField, equals: .website)
+                        .onSubmit {
+                            focusedField = .notes
+                        }
+                        .onChange(of: websiteURLString) { _, _ in
+                            if websiteError != nil { websiteError = nil }
+                        }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Notes")
+                            .font(.body)
+                            .foregroundStyle(.primary)
+
+                        TextField("", text: $notes, prompt: Text("Optional"), axis: .vertical)
+                            .labelsHidden()
+                            .textFieldStyle(.plain)
+                            .focused($focusedField, equals: .notes)
+                            .lineLimit(3...5)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(
+                                        focusedField == .notes
+                                            ? Color.accentColor.opacity(0.85)
+                                            : Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.14),
+                                        lineWidth: focusedField == .notes ? 1.5 : 0.75
+                                    )
+                            )
+                    }
+                    .padding(.vertical, 2)
+                } header: {
+                    Text("Additional Details")
+                } footer: {
+                    if let websiteError {
+                        Text(websiteError)
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+
+            Divider()
+
+            // Native macOS Sheet Action Footer
+            HStack(spacing: 10) {
+                Spacer()
+
+                Button("Cancel") {
+                    if hasUnsavedChanges {
+                        showingDiscardDialog = true
+                    } else {
+                        dismiss()
+                    }
+                }
+                .buttonStyle(.bordered)
+                .tint(.primary)
+                .keyboardShortcut(.cancelAction)
+
+                Button(isEditing ? "Save" : "Add Payable") {
+                    focusedField = nil
+                    validateAndSave()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!canSave)
+                .keyboardShortcut(.defaultAction)
+            }
+            .controlSize(.large)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(.bar)
+        }
+        .background(AppCanvasBackdropView())
+        .toolbar(.hidden, for: .automatic)
+    }
+
+    private func macColorSwatch(hex: String, bordered: Bool) -> some View {
+        let isSelected = selectedColorHex.uppercased() == hex.uppercased()
+        let swatchColor = Color(hex: hex)
+
+        return Button {
+            hasManuallyCustomizedColor = true
+            withAnimation(.easeInOut(duration: 0.16)) {
+                selectedColorHex = hex
+                customColor = swatchColor
+            }
+        } label: {
+            Circle()
+                .fill(swatchColor)
+                .frame(width: 22, height: 22)
+                .overlay {
+                    Circle()
+                        .strokeBorder(
+                            Color.primary.opacity(bordered || isSelected ? 0.24 : 0.12),
+                            lineWidth: isSelected ? 1.25 : 0.75
+                        )
+                }
+                .overlay {
+                    if isSelected {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(swatchColor.contrastingForegroundColor)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+    }
+    #endif
+
+    private var iOSBody: some View {
         Form {
             // MARK: - Live Payable Preview Card (Top)
             Section {
@@ -733,36 +1334,6 @@ struct AddEditPayableSheet: View {
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
 
-                        #if os(macOS)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 10)], spacing: 10) {
-                            ForEach(brandColorHexes, id: \.self) { hex in
-                                Button {
-                                    hasManuallyCustomizedColor = true
-                                    withAnimation(.easeInOut(duration: 0.18)) {
-                                        selectedColorHex = hex
-                                        customColor = Color(hex: hex)
-                                    }
-                                } label: {
-                                    Circle()
-                                        .fill(Color(hex: hex))
-                                        .frame(width: 30, height: 30)
-                                        .overlay {
-                                            Circle()
-                                                .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
-                                        }
-                                        .overlay {
-                                            if selectedColorHex.uppercased() == hex.uppercased() {
-                                                Image(systemName: "checkmark")
-                                                    .font(.caption.bold())
-                                                    .foregroundStyle(Color(hex: hex).contrastingForegroundColor)
-                                            }
-                                        }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                        #else
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 12) {
                                 ForEach(brandColorHexes, id: \.self) { hex in
@@ -793,7 +1364,6 @@ struct AddEditPayableSheet: View {
                             }
                             .padding(.vertical, 4)
                         }
-                        #endif
                     }
                 }
 
@@ -803,47 +1373,6 @@ struct AddEditPayableSheet: View {
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
 
-                    #if os(macOS)
-                    HStack(alignment: .center, spacing: 10) {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 10)], spacing: 10) {
-                            ForEach(availableColors, id: \.self) { hex in
-                                Button {
-                                    hasManuallyCustomizedColor = true
-                                    withAnimation(.easeInOut(duration: 0.18)) {
-                                        selectedColorHex = hex
-                                        customColor = Color(hex: hex)
-                                    }
-                                } label: {
-                                    Circle()
-                                        .fill(Color(hex: hex))
-                                        .frame(width: 30, height: 30)
-                                        .overlay {
-                                            if selectedColorHex.uppercased() == hex.uppercased() {
-                                                Image(systemName: "checkmark")
-                                                    .font(.caption.bold())
-                                                    .foregroundStyle(Color(hex: hex).contrastingForegroundColor)
-                                            }
-                                        }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-
-                        Divider()
-                            .frame(height: 28)
-
-                        ColorPicker("Custom Color", selection: $customColor, supportsOpacity: false)
-                            .labelsHidden()
-                            .onChange(of: customColor) { _, newColor in
-                                let newHex = newColor.toHex()
-                                if newHex.uppercased() != selectedColorHex.uppercased() {
-                                    hasManuallyCustomizedColor = true
-                                    selectedColorHex = newHex
-                                }
-                            }
-                    }
-                    .padding(.vertical, 4)
-                    #else
                     HStack(spacing: 10) {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 12) {
@@ -886,7 +1415,6 @@ struct AddEditPayableSheet: View {
                                 }
                             }
                     }
-                    #endif
                 }
             }
 
@@ -924,7 +1452,6 @@ struct AddEditPayableSheet: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .interactiveDismissDisabled(hasUnsavedChanges)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") {
@@ -957,85 +1484,6 @@ struct AddEditPayableSheet: View {
                 .fontWeight(.semibold)
             }
             #endif
-        }
-        .confirmationDialog(
-            "Unsaved Changes",
-            isPresented: $showingDiscardDialog,
-            titleVisibility: .visible
-        ) {
-            if canSave {
-                Button("Save") {
-                    validateAndSave()
-                }
-            }
-            Button("Discard Changes", role: .destructive) {
-                dismiss()
-            }
-            Button("Keep Editing", role: .cancel) {}
-        } message: {
-            Text(isEditing ? "Save your changes to this payable before leaving?" : "You have unsaved details for this new payable.")
-        }
-        .sheet(isPresented: $showingCustomIconsSheet) {
-            CustomIconsPickerView(initialQuery: title) { fileName, colors in
-                autoBrandLookupTask?.cancel()
-                autoBrandLookupTask = nil
-                hasManuallyCustomizedIcon = true
-                lastAutoAppliedIconFileName = nil
-                autoBrandMatchStatus = .idle
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    customIconFileName = fileName
-                    brandColorHexes = colors
-                    if let firstHex = colors.first {
-                        selectedColorHex = firstHex
-                        customColor = Color(hex: firstHex)
-                    }
-                }
-            }
-            .macOSSheetFrame(minWidth: 640, idealWidth: 700, minHeight: 540, idealHeight: 600)
-        }
-        .sheet(isPresented: $showingCategoryManager, onDismiss: syncSelectionAfterCategoryManage) {
-            NavigationStack {
-                CategoryManagerView()
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Done") {
-                                showingCategoryManager = false
-                            }
-                        }
-                    }
-            }
-            .macOSSheetFrame(minWidth: 560, idealWidth: 640, minHeight: 480, idealHeight: 560)
-        }
-        .sheet(isPresented: $showingPaymentMethodManager, onDismiss: syncSelectionAfterPaymentMethodManage) {
-            NavigationStack {
-                PaymentMethodManagerView()
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Done") {
-                                showingPaymentMethodManager = false
-                            }
-                        }
-                    }
-            }
-            .macOSSheetFrame(minWidth: 560, idealWidth: 640, minHeight: 480, idealHeight: 560)
-        }
-        .sheet(isPresented: $showingPriceChangePopup) {
-            applyPriceChangePopupSheet
-        }
-        .onChange(of: showPriceChangeOptions) { _, isShown in
-            if !isShown {
-                userSelectedPriceChangeMode = nil
-            }
-        }
-        .onAppear {
-            if !hasLoadedInitialState {
-                populateInitialState()
-                hasLoadedInitialState = true
-            }
-        }
-        .onDisappear {
-            autoBrandLookupTask?.cancel()
-            autoBrandLookupTask = nil
         }
     }
 

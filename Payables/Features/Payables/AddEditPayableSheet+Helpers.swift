@@ -279,104 +279,154 @@ extension AddEditPayableSheet {
 
     @ViewBuilder
     var applyPriceChangePopupSheet: some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            HStack {
+                Text("Apply Price Change")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+
+            Divider()
+
+            applyPriceChangeFormContent
+                .formStyle(.grouped)
+                .scrollContentBackground(.hidden)
+
+            Divider()
+
+            HStack(spacing: 10) {
+                Spacer()
+
+                Button("Cancel") {
+                    showingPriceChangePopup = false
+                }
+                .buttonStyle(.bordered)
+                .tint(.primary)
+                .keyboardShortcut(.cancelAction)
+
+                Button("Apply") {
+                    if userSelectedPriceChangeMode == nil {
+                        userSelectedPriceChangeMode = selectedPriceChangeOption?.mode
+                    }
+                    showingPriceChangePopup = false
+                    validateAndSave(skipPriceChangePrompt: true)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+            .controlSize(.large)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(.bar)
+        }
+        .background(AppCanvasBackdropView())
+        .macOSSheetFrame(minWidth: 420, idealWidth: 460, minHeight: 380, idealHeight: 440)
+        #else
         NavigationStack {
-            Form {
-                if let existing = payableToEdit {
-                    Section {
-                        HStack(spacing: 10) {
-                            Text(existing.amount.formatted(.currency(code: existing.currencyCode)))
-                                .appAmountFont(.headline, weight: .semibold)
-                                .foregroundStyle(.secondary)
-                                .strikethrough()
-
-                            Image(systemName: "arrow.right")
-                                .font(.footnote.weight(.bold))
-                                .foregroundStyle(.tertiary)
-
-                            Text(parsedAmount.formatted(.currency(code: currencyCode)))
-                                .appAmountFont(.headline, weight: .bold)
-                                .foregroundStyle(Color.accentColor)
-
-                            Spacer()
+            applyPriceChangeFormContent
+                .nativeGroupedFormStyle()
+                .navigationTitle("Apply Price Change")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") {
+                            showingPriceChangePopup = false
                         }
-                        .padding(.vertical, 2)
-                    } header: {
-                        Text("Price Update")
                     }
-                }
-
-                Section {
-                    ForEach(priceChangeOptions) { option in
-                        let isSelected = activeSelectedPriceChangeMode == option.mode
-                        Button {
-                            withAnimation(.snappy(duration: 0.22)) {
-                                userSelectedPriceChangeMode = option.mode
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Apply") {
+                            if userSelectedPriceChangeMode == nil {
+                                userSelectedPriceChangeMode = selectedPriceChangeOption?.mode
                             }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 20, weight: .semibold))
-                                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary.opacity(0.5))
-
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(option.title)
-                                        .font(isSelected ? .body.weight(.semibold) : .body)
-                                        .foregroundStyle(.primary)
-
-                                    Text(option.subtitle)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-
-                                Spacer(minLength: 8)
-                            }
-                            .padding(.vertical, 3)
-                            .contentShape(Rectangle())
+                            showingPriceChangePopup = false
+                            validateAndSave(skipPriceChangePrompt: true)
                         }
-                        .buttonStyle(.plain)
-                    }
-
-                    if activeSelectedPriceChangeMode == .customDate {
-                        customEffectiveDatePicker
-                    }
-                } header: {
-                    Text("When should the new price take effect?")
-                } footer: {
-                    Text(priceChangeFooterText)
-                }
-            }
-            .nativeGroupedFormStyle()
-            .navigationTitle("Apply Price Change")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        showingPriceChangePopup = false
+                        .fontWeight(.semibold)
+                        #if !os(visionOS)
+                        .buttonStyle(.glassProminent)
+                        #endif
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Apply") {
-                        if userSelectedPriceChangeMode == nil {
-                            userSelectedPriceChangeMode = selectedPriceChangeOption?.mode
-                        }
-                        showingPriceChangePopup = false
-                        validateAndSave(skipPriceChangePrompt: true)
-                    }
-                    .fontWeight(.semibold)
-                    #if !os(visionOS)
-                    .buttonStyle(.glassProminent)
-                    #endif
-                }
-            }
         }
         #if os(iOS)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        #else
-        .macOSSheetFrame(minWidth: 420, idealWidth: 460, minHeight: 380, idealHeight: 440)
         #endif
+        #endif
+    }
+
+    private var applyPriceChangeFormContent: some View {
+        Form {
+            if let existing = payableToEdit {
+                Section {
+                    HStack(spacing: 10) {
+                        Text(existing.amount.formatted(.currency(code: existing.currencyCode)))
+                            .appAmountFont(.headline, weight: .semibold)
+                            .foregroundStyle(.secondary)
+                            .strikethrough()
+
+                        Image(systemName: "arrow.right")
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(.tertiary)
+
+                        Text(parsedAmount.formatted(.currency(code: currencyCode)))
+                            .appAmountFont(.headline, weight: .bold)
+                            .foregroundStyle(Color.accentColor)
+
+                        Spacer()
+                    }
+                    .padding(.vertical, 2)
+                } header: {
+                    Text("Price Update")
+                }
+            }
+
+            Section {
+                ForEach(priceChangeOptions) { option in
+                    let isSelected = activeSelectedPriceChangeMode == option.mode
+                    Button {
+                        withAnimation(.snappy(duration: 0.22)) {
+                            userSelectedPriceChangeMode = option.mode
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary.opacity(0.5))
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(option.title)
+                                    .font(isSelected ? .body.weight(.semibold) : .body)
+                                    .foregroundStyle(.primary)
+
+                                Text(option.subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            Spacer(minLength: 8)
+                        }
+                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if activeSelectedPriceChangeMode == .customDate {
+                    customEffectiveDatePicker
+                }
+            } header: {
+                Text("When should the new price take effect?")
+            } footer: {
+                Text(priceChangeFooterText)
+            }
+        }
     }
 
     var priceChangeFooterText: String {
