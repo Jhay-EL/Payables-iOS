@@ -168,9 +168,17 @@ struct PayableBrandBleedPalette {
         colorScheme: ColorScheme
     ) {
         let isDark = (colorScheme == .dark)
+        #if os(macOS)
+        // Match macOS native charcoal window canvas in Dark Mode (avoid OLED #000000)
+        // and clean light window canvas in Light Mode, keyed deterministically to `colorScheme`.
+        let base: Color = isDark
+            ? Color(.sRGB, red: 0.118, green: 0.118, blue: 0.118, opacity: 1.0)
+            : Color(.sRGB, red: 0.949, green: 0.949, blue: 0.969, opacity: 1.0)
+        #else
         let base: Color = isDark
             ? Color(.sRGB, red: 0.0, green: 0.0, blue: 0.0, opacity: 1.0)
             : Color(.sRGB, red: 0.949, green: 0.949, blue: 0.969, opacity: 1.0)
+        #endif
         self.baseCanvas = base
 
         let primaryHSB = primaryColor.hsbComponents
@@ -454,6 +462,7 @@ struct PayableBrandBackdropView: View {
                     )
                     .frame(width: width, height: height)
                 } else {
+                    #if !os(macOS)
                     // Layer 1: Full-viewport 3×4 MeshGradient color bleed (no mid-screen frame border)
                     MeshGradient(
                         width: PayableBrandBleedPalette.meshWidth,
@@ -465,6 +474,20 @@ struct PayableBrandBackdropView: View {
                     .frame(width: width, height: height + 120)
                     .opacity(scrollOpacityFactor)
                     .offset(y: verticalParallax * 0.35)
+                    #else
+                    if includesBaseCanvas {
+                        MeshGradient(
+                            width: PayableBrandBleedPalette.meshWidth,
+                            height: PayableBrandBleedPalette.meshHeight,
+                            points: PayableBrandBleedPalette.meshPoints,
+                            colors: palette.meshColors,
+                            smoothsColors: true
+                        )
+                        .frame(width: width, height: height + 120)
+                        .opacity(scrollOpacityFactor * 0.65)
+                        .offset(y: verticalParallax * 0.35)
+                    }
+                    #endif
 
                     // Layer 2: Unclipped full-viewport RadialGradient aura centered behind the hero icon
                     RadialGradient(

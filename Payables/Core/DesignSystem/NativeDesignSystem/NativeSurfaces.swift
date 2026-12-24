@@ -24,7 +24,15 @@ struct AppCanvasBackdropView: View {
     var body: some View {
         let preset = overridePreset ?? appearance.gradientPreset
         ZStack {
+            #if os(macOS)
+            if shouldShowMesh {
+                Color(nsColorOrUIColor: .systemGroupedBackground)
+            } else {
+                Color.clear
+            }
+            #else
             Color(nsColorOrUIColor: .systemGroupedBackground)
+            #endif
 
             if shouldShowMesh {
                 MeshGradient(
@@ -51,8 +59,19 @@ struct AppCanvasBackdropView: View {
 private struct AppCanvasBackgroundModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dualPaneBrandBackdrop) private var dualPaneBrandBackdrop
+    @Environment(\.appAppearance) private var appearance
 
     func body(content: Content) -> some View {
+        #if os(macOS)
+        let showMesh = !reduceTransparency && appearance.useMeshBackdrop && dualPaneBrandBackdrop == nil
+        content
+            .scrollContentBackground(showMesh ? .hidden : .automatic)
+            .background {
+                if showMesh {
+                    AppCanvasBackdropView()
+                }
+            }
+        #else
         content
             .scrollContentBackground(reduceTransparency ? .automatic : .hidden)
             #if os(iOS)
@@ -63,6 +82,7 @@ private struct AppCanvasBackgroundModifier: ViewModifier {
                     AppCanvasBackdropView()
                 }
             }
+        #endif
     }
 }
 
@@ -76,6 +96,9 @@ struct NativeSurfaceCardModifier: ViewModifier {
 
     var cornerRadius: CGFloat = 18
     var interactive: Bool = false
+    #if os(macOS)
+    @State private var isHovered: Bool = false
+    #endif
 
     private var hasAtmosphericBackdrop: Bool {
         appearance.useMeshBackdrop || dualPaneBrandBackdrop?.activeBackdrop != nil
@@ -84,70 +107,116 @@ struct NativeSurfaceCardModifier: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
-        if reduceTransparency || (appearance.surfaceStyle == .standard && !hasAtmosphericBackdrop) {
-            content
-                .background(
-                    shape.fill(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
-                )
-                .overlay(
-                    shape.strokeBorder(
-                        Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
-                        lineWidth: 0.6
+        Group {
+            if reduceTransparency || (appearance.surfaceStyle == .standard && !hasAtmosphericBackdrop) {
+                content
+                    .background(
+                        shape.fill(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
                     )
-                )
-        } else if appearance.surfaceStyle == .standard {
-            // Subtle mesh-aware elevation so cards softly blend with active MeshGradient backdrops
-            // while preserving high text contrast and remaining distinct from Translucent / Liquid Glass.
-            content
-                .background(
-                    shape.fill(
-                        colorScheme == .dark
-                            ? Color.white.opacity(0.075)
-                            : Color.white.opacity(0.78)
+                    .overlay(
+                        shape.strokeBorder(
+                            Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08),
+                            lineWidth: 0.6
+                        )
                     )
-                )
-                .overlay(
-                    shape.strokeBorder(
-                        colorScheme == .dark
-                            ? Color.white.opacity(0.10)
-                            : Color.black.opacity(0.06),
-                        lineWidth: 0.6
-                    )
-                )
-        } else if appearance.surfaceStyle == .translucentGlass {
-            content
-                .background(
-                    ZStack {
-                        shape.fill(.regularMaterial)
+            } else if appearance.surfaceStyle == .standard {
+                // Subtle mesh-aware elevation so cards softly blend with active MeshGradient backdrops
+                // while preserving high text contrast and remaining distinct from Translucent / Liquid Glass.
+                content
+                    .background(
                         shape.fill(
                             colorScheme == .dark
-                                ? Color.white.opacity(0.025)
-                                : Color.white.opacity(0.30)
+                                ? Color.white.opacity(0.075)
+                                : Color.white.opacity(0.78)
                         )
-                        .opacity(appearance.useMeshBackdrop ? 0 : 1)
-                    }
-                )
-                .overlay(
-                    shape.strokeBorder(
-                        Color.white.opacity(colorScheme == .dark ? 0.14 : 0.55),
-                        lineWidth: 0.75
                     )
-                )
-        } else {
-            let tintOverlay = appearance.effectiveAccentColor.opacity(colorScheme == .dark ? 0.16 : 0.09)
-            #if os(visionOS)
-            content
-                .background(shape.fill(tintOverlay))
-                .glassBackgroundEffect(in: .rect(cornerRadius: cornerRadius))
-            #else
-            let glass: Glass = .regular.tint(tintOverlay)
-            content
-                .glassEffect(
-                    interactive ? glass.interactive() : glass,
-                    in: .rect(cornerRadius: cornerRadius)
-                )
-            #endif
+                    .overlay(
+                        shape.strokeBorder(
+                            colorScheme == .dark
+                                ? Color.white.opacity(0.10)
+                                : Color.black.opacity(0.08),
+                            lineWidth: 0.6
+                        )
+                    )
+            } else if appearance.surfaceStyle == .translucentGlass {
+                content
+                    .background(
+                        ZStack {
+                            shape.fill(.regularMaterial)
+                            shape.fill(
+                                colorScheme == .dark
+                                    ? Color.white.opacity(0.025)
+                                    : Color.white.opacity(0.30)
+                            )
+                            .opacity(appearance.useMeshBackdrop ? 0 : 1)
+                        }
+                    )
+                    .overlay(
+                        shape.strokeBorder(
+                            colorScheme == .dark
+                                ? Color.white.opacity(0.14)
+                                : Color.black.opacity(0.09),
+                            lineWidth: 0.75
+                        )
+                    )
+            } else {
+                #if os(macOS)
+                // macOS 26 Tahoe Liquid Glass HIG: keep large scrolling content cards on refined
+                // frosted material + adaptive specular rim, reserving `.glassEffect` for floating chrome.
+                let wash = appearance.effectiveAccentColor.adaptiveBrandWash(for: colorScheme)
+                content
+                    .background(
+                        ZStack {
+                            shape.fill(.ultraThinMaterial)
+                            shape.fill(wash.opacity(colorScheme == .dark ? 0.12 : 0.07))
+                        }
+                    )
+                    .overlay(
+                        shape.strokeBorder(
+                            colorScheme == .dark
+                                ? Color.white.opacity(0.18)
+                                : Color.black.opacity(0.09),
+                            lineWidth: 0.75
+                        )
+                    )
+                #elseif os(visionOS)
+                let tintOverlay = appearance.effectiveAccentColor.opacity(colorScheme == .dark ? 0.16 : 0.09)
+                content
+                    .background(shape.fill(tintOverlay))
+                    .glassBackgroundEffect(in: .rect(cornerRadius: cornerRadius))
+                #else
+                let tintOverlay = appearance.effectiveAccentColor.adaptiveBrandWash(for: colorScheme)
+                    .opacity(colorScheme == .dark ? 0.16 : 0.09)
+                let glass: Glass = .regular.tint(tintOverlay)
+                content
+                    .glassEffect(
+                        interactive ? glass.interactive() : glass,
+                        in: .rect(cornerRadius: cornerRadius)
+                    )
+                #endif
+            }
         }
+        #if os(macOS)
+        .overlay {
+            if interactive && isHovered {
+                shape
+                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.03))
+                    .overlay(
+                        shape.strokeBorder(
+                            Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.11),
+                            lineWidth: 0.75
+                        )
+                    )
+                    .allowsHitTesting(false)
+            }
+        }
+        .onHover { hovering in
+            guard interactive else { return }
+            withAnimation(.easeInOut(duration: 0.14)) {
+                isHovered = hovering
+            }
+        }
+        #endif
     }
 }
 
@@ -168,9 +237,11 @@ private struct AdaptiveListRowSurface: View {
 
     var body: some View {
         surfaceContent
+            #if os(iOS)
             // Bleed 1pt vertically inside the cell clip bounds to prevent 1-pixel subpixel seams
             // between consecutive dynamic-height List cells on Retina displays.
             .padding(.vertical, -1)
+            #endif
             .animation(.smooth(duration: 0.45), value: hasAtmosphericBackdrop)
     }
 
@@ -292,5 +363,18 @@ extension View {
 
     func nativeAdaptiveRowBackground(highlight: Color? = nil, accentOverride: Color? = nil) -> some View {
         modifier(NativeAdaptiveRowBackgroundModifier(customHighlight: highlight, accentOverride: accentOverride))
+    }
+
+    /// Standard secondary bordered button that keeps neutral primary ink on macOS
+    /// even when a custom accent `.tint(...)` is applied at the window root.
+    @ViewBuilder
+    func nativeSecondaryButton() -> some View {
+        #if os(macOS)
+        self
+            .buttonStyle(.bordered)
+            .tint(.primary)
+        #else
+        self.buttonStyle(.bordered)
+        #endif
     }
 }
