@@ -182,8 +182,43 @@ final class AiSummaryNotificationService {
                 appRefreshTask.setTaskCompleted(success: !refreshWork.isCancelled)
             }
         }
+        #elseif os(macOS)
+        scheduleMacBackgroundActivityIfNeeded()
         #endif
     }
+
+    #if os(macOS)
+    private var macActivityScheduler: NSBackgroundActivityScheduler?
+
+    private func scheduleMacBackgroundActivityIfNeeded() {
+        let shouldRun = NotificationManager.savedNotificationsEnabled()
+            && (Self.savedWeeklyEnabled() || Self.savedMonthlyEnabled())
+        guard shouldRun else {
+            macActivityScheduler?.invalidate()
+            macActivityScheduler = nil
+            return
+        }
+        guard macActivityScheduler == nil else { return }
+        let scheduler = NSBackgroundActivityScheduler(identifier: Self.backgroundTaskIdentifier)
+        scheduler.repeats = true
+        scheduler.interval = 12 * 3600
+        scheduler.tolerance = 2 * 3600
+        scheduler.qualityOfService = .utility
+        scheduler.schedule { [weak self] completion in
+            Task { @MainActor [weak self] in
+                if let self, let container = self.observedContainer {
+                    await self.syncScheduledSummaries(modelContext: container.mainContext)
+                    if NotificationManager.savedNotificationsEnabled() {
+                        let payables = (try? container.mainContext.fetch(FetchDescriptor<Payable>())) ?? []
+                        NotificationManager.shared.rescheduleAll(payables: payables)
+                    }
+                }
+                completion(.finished)
+            }
+        }
+        self.macActivityScheduler = scheduler
+    }
+    #endif
 
     func scheduleBackgroundRefreshIfNeeded(earliestSummaryFireDate: Date? = nil) {
         #if os(iOS)
@@ -202,6 +237,8 @@ final class AiSummaryNotificationService {
         } catch {
             // Expected on iOS Simulator where BGTaskScheduler is unavailable.
         }
+        #elseif os(macOS)
+        scheduleMacBackgroundActivityIfNeeded()
         #endif
     }
 
