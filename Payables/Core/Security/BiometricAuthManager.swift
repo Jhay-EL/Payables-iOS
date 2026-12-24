@@ -47,11 +47,29 @@ final class BiometricAuthManager {
             case .opticID:
                 biometryName = "Optic ID"
             default:
+                #if os(macOS)
+                biometryName = "Mac Password"
+                #else
                 biometryName = "Biometrics"
+                #endif
             }
         } else {
+            #if os(macOS)
+            if context.canEvaluatePolicy(.deviceOwnerAuthenticationWithCompanion, error: &error) {
+                biometryName = "Apple Watch"
+            } else {
+                biometryName = "Mac Password"
+            }
+            #else
             biometryName = "Passcode / Password"
+            #endif
         }
+    }
+
+    var canAuthenticateOnDevice: Bool {
+        let context = LAContext()
+        var error: NSError?
+        return context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
     }
 
     func authenticate(reason: String = "Unlock Payables to view your subscriptions and billing records.") async -> Bool {
@@ -64,8 +82,12 @@ final class BiometricAuthManager {
 
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            #if os(macOS)
+            return false
+            #else
             isUnlocked = true
             return true
+            #endif
         }
 
         do {
