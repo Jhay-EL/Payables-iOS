@@ -283,6 +283,7 @@ struct AboutSettingsView: View {
         }
         .sheet(isPresented: $showingPrivacySheet) {
             privacyPolicySheet
+                .macOSSheetFrame(minWidth: 520, idealWidth: 560, minHeight: 480, idealHeight: 580)
         }
     }
 
@@ -323,88 +324,131 @@ struct AboutSettingsView: View {
     }
 
     private var privacyPolicySheet: some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            HStack {
+                Text("Privacy Policy")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+
+            Divider()
+
+            privacyPolicyScrollContent
+
+            Divider()
+
+            HStack {
+                Spacer()
+                Button("Done") {
+                    showingPrivacySheet = false
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.cancelAction)
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(.bar)
+        }
+        .background(AppCanvasBackdropView())
+        .alert("Unable to Open Link", isPresented: $showingPrivacySheetLinkError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(privacySheetLinkErrorMessage ?? "Please try again later.")
+        }
+        #else
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Data Protection & Privacy")
-                        .font(.title2.bold())
-
-                    Text("Payables is built with a strict privacy-first philosophy. We do not collect, harvest, or send your personal or financial data to any developer server.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-
-                    policyBlock(
-                        title: "1. Local & iCloud Storage",
-                        body: "All payables, categories, and payment methods are stored locally in SwiftData and synced through your private Apple iCloud (CloudKit) container when iCloud is enabled on your device. Widgets and the Share Extension exchange limited snapshots strictly on-device via an App Group container."
-                    )
-
-                    policyBlock(
-                        title: "2. On-Device AI Processing",
-                        body: "AI Savings Advisor, Q&A, weekly/monthly AI summaries, and AI Email Scanner run locally on-device using Apple Intelligence (FoundationModels) with a deterministic on-device fallback. Email contents, prompts, notes, and financial records are never sent to cloud AI or developer servers."
-                    )
-
-                    policyBlock(
-                        title: "3. Direct Email Connections",
-                        body: "When you connect an email account (iCloud Mail, Gmail, or Custom IMAP), Payables connects directly over TLS in strict read-only mode (EXAMINE + BODY.PEEK). Credentials stay exclusively in Apple Keychain on this device. HTML is stripped, OTPs/alerts are dropped, and card numbers, IBANs, and codes are redacted locally before analysis. The Share Extension works with no email login."
-                    )
-
-                    policyBlock(
-                        title: "4. Public RSS, Currency Rates & Brandfetch",
-                        body: "Payables fetches live currency exchange rates primarily from Frankfurter (api.frankfurter.dev, open-source lineofflight/frankfurter), with optional fallback to FreecurrencyAPI (api.freecurrencyapi.com) when configured. Only your 3-letter base currency code is sent. When you scan Price Increase Tracker, it queries public Google News RSS using only cleaned subscription names (skipping generic personal bills). If you look up custom merchant logos, the requested brand name or domain is sent to Brandfetch (api.brandfetch.io)."
-                    )
-
-                    policyBlock(
-                        title: "5. Full Control & Erasure",
-                        body: "You can export your data anytime as JSON or CSV, disconnect email accounts, or permanently erase individual categories or all app data from About Payables → Erase Data."
-                    )
-
-                    policyBlock(
-                        title: "6. Contact & Support",
-                        body: "Questions about privacy or support? Reach us via the Support button in About Payables or email \(AppLegalLinks.supportEmail)."
-                    )
-
-                    Button {
-                        openExternalURL(AppLegalLinks.privacyPolicyURL, name: "the Privacy Policy", insidePrivacySheet: true)
-                    } label: {
-                        Label("View Privacy Policy Online", systemImage: "safari")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
+            privacyPolicyScrollContent
+                .navigationTitle("Privacy Policy")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") {
+                            showingPrivacySheet = false
+                        }
                     }
-                    .buttonStyle(.bordered)
-                    .padding(.top, 4)
+                }
+                .alert("Unable to Open Link", isPresented: $showingPrivacySheetLinkError) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text(privacySheetLinkErrorMessage ?? "Please try again later.")
+                }
+        }
+        #endif
+    }
 
-                    Button {
-                        copySupportEmail()
-                    } label: {
-                        Label(
-                            copiedSupportEmail ? "Support Email Copied" : "Copy Support Email",
-                            systemImage: copiedSupportEmail ? "checkmark" : "doc.on.doc"
-                        )
+    private var privacyPolicyScrollContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Data Protection & Privacy")
+                    .font(.title2.bold())
+
+                Text("Payables is built with a strict privacy-first philosophy. We do not collect, harvest, or send your personal or financial data to any developer server.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+
+                policyBlock(
+                    title: "1. Local & iCloud Storage",
+                    body: "All payables, categories, and payment methods are stored locally in SwiftData and synced through your private Apple iCloud (CloudKit) container when iCloud is enabled on your device. Widgets and the Share Extension exchange limited snapshots strictly on-device via an App Group container."
+                )
+
+                policyBlock(
+                    title: "2. On-Device AI Processing",
+                    body: "AI Savings Advisor, Q&A, weekly/monthly AI summaries, and AI Email Scanner run locally on-device using Apple Intelligence (FoundationModels) with a deterministic on-device fallback. Email contents, prompts, notes, and financial records are never sent to cloud AI or developer servers."
+                )
+
+                policyBlock(
+                    title: "3. Direct Email Connections",
+                    body: "When you connect an email account (iCloud Mail, Gmail, or Custom IMAP), Payables connects directly over TLS in strict read-only mode (EXAMINE + BODY.PEEK). Credentials stay exclusively in Apple Keychain on this device. HTML is stripped, OTPs/alerts are dropped, and card numbers, IBANs, and codes are redacted locally before analysis. The Share Extension works with no email login."
+                )
+
+                policyBlock(
+                    title: "4. Public RSS, Currency Rates & Brandfetch",
+                    body: "Payables fetches live currency exchange rates primarily from Frankfurter (api.frankfurter.dev, open-source lineofflight/frankfurter), with optional fallback to FreecurrencyAPI (api.freecurrencyapi.com) when configured. Only your 3-letter base currency code is sent. When you scan Price Increase Tracker, it queries public Google News RSS using only cleaned subscription names (skipping generic personal bills). If you look up custom merchant logos, the requested brand name or domain is sent to Brandfetch (api.brandfetch.io)."
+                )
+
+                policyBlock(
+                    title: "5. Full Control & Erasure",
+                    body: "You can export your data anytime as PDF, Excel, or JSON, disconnect email accounts, or permanently erase individual categories or all app data from About Payables → Erase Data."
+                )
+
+                policyBlock(
+                    title: "6. Contact & Support",
+                    body: "Questions about privacy or support? Reach us via the Support button in About Payables or email \(AppLegalLinks.supportEmail)."
+                )
+
+                Button {
+                    openExternalURL(AppLegalLinks.privacyPolicyURL, name: "the Privacy Policy", insidePrivacySheet: true)
+                } label: {
+                    Label("View Privacy Policy Online", systemImage: "safari")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
-                    }
-                    .buttonStyle(.bordered)
                 }
-                .padding()
-            }
-            .navigationTitle("Privacy Policy")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        showingPrivacySheet = false
-                    }
+                .nativeSecondaryButton()
+                .padding(.top, 4)
+
+                Button {
+                    copySupportEmail()
+                } label: {
+                    Label(
+                        copiedSupportEmail ? "Support Email Copied" : "Copy Support Email",
+                        systemImage: copiedSupportEmail ? "checkmark" : "doc.on.doc"
+                    )
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
                 }
+                .nativeSecondaryButton()
             }
-            .alert("Unable to Open Link", isPresented: $showingPrivacySheetLinkError) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(privacySheetLinkErrorMessage ?? "Please try again later.")
-            }
+            .padding()
         }
     }
 

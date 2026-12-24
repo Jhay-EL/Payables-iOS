@@ -159,7 +159,13 @@ struct WidgetSettingsView: View {
                                 }
                             }
                         ),
-                        items: PayablesWidgetPreviewSize.allCases,
+                        items: {
+                            #if os(macOS)
+                            return [PayablesWidgetPreviewSize.small, .medium, .large]
+                            #else
+                            return PayablesWidgetPreviewSize.allCases
+                            #endif
+                        }(),
                         title: { $0.shortLabel },
                         placement: .standalone
                     )
@@ -167,6 +173,26 @@ struct WidgetSettingsView: View {
                 .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
                 .listRowBackground(Color.clear)
             }
+
+            #if os(macOS)
+            if !WidgetSharedStore.isUsingSharedAppGroup {
+                Section {
+                    HStack(alignment: .top, spacing: NativeMetrics.iconToLabelSpacing) {
+                        NativeIconBadge(systemName: "exclamationmark.triangle.fill", tint: .orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("App Group Signing Required for Desktop Widgets")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(.primary)
+                            Text("Sign the macOS build with your Apple Developer team in Xcode so Desktop Widgets can read live payables.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .nativeAdaptiveRowBackground()
+            }
+            #endif
 
             // MARK: - Apple-Native Appearance Section
             if showsAppearanceControls {

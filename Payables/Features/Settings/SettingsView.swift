@@ -36,7 +36,6 @@ struct SettingsView: View {
     @Environment(\.appAppearance) private var appearance
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.hasVerticalSideBar) private var hasVerticalSideBar
     #endif
 
     @State private var notificationManager = NotificationManager.shared
@@ -54,6 +53,8 @@ struct SettingsView: View {
 
     var externalNavigationPath: Binding<NavigationPath>? = nil
     var externalSelectedRoute: Binding<SettingsRoute>? = nil
+    var preferSplitLayout: Bool = false
+    var onDismiss: (() -> Void)? = nil
     @State private var internalNavigationPath = NavigationPath()
     @State private var internalSelectedRoute: SettingsRoute = .notifications
 
@@ -74,9 +75,6 @@ struct SettingsView: View {
         macOSSettingsLayout
             .onAppear {
                 biometricAuthManager.updateBiometryType()
-                #if os(iOS)
-                watchSyncCoordinator.refreshSessionState()
-                #endif
             }
         #else
         iOSSettingsLayout
@@ -85,7 +83,7 @@ struct SettingsView: View {
 
     #if os(macOS)
     private var macOSSettingsLayout: some View {
-        HStack(spacing: 0) {
+        NavigationSplitView {
             List(selection: $selectedSettingsPane) {
                 Section("General") {
                     macSettingsRow(.notifications, icon: "bell.fill", tint: .red, title: "Notifications", value: notificationsEnabled ? "On" : "Off")
@@ -113,20 +111,14 @@ struct SettingsView: View {
                 }
             }
             .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-            .frame(width: 256)
-            .background(Color(nsColor: .windowBackgroundColor).opacity(0.45))
-
-            Divider()
-
+            .navigationSplitViewColumnWidth(min: 220, ideal: 256, max: 290)
+        } detail: {
             NavigationStack {
                 macOSSettingsDetailPane
                     .id(selectedSettingsPane)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(AppCanvasBackdropView())
-        .navigationTitle("Settings")
     }
 
     private func macSettingsRow(
@@ -136,14 +128,36 @@ struct SettingsView: View {
         title: String,
         value: String? = nil
     ) -> some View {
-        HStack(spacing: 10) {
+        let isSelected = selectedSettingsPane == pane
+        let badgeShape = RoundedRectangle(
+            cornerRadius: NativeMetrics.macSidebarIconCornerRadius,
+            style: .continuous
+        )
+
+        return HStack(spacing: NativeMetrics.macSidebarIconToLabelSpacing) {
             NativeIconBadge(
                 systemName: icon,
                 tint: tint,
-                size: 24,
-                cornerRadius: 6,
-                symbolSize: 12
+                size: NativeMetrics.macSidebarIconSize,
+                cornerRadius: NativeMetrics.macSidebarIconCornerRadius,
+                symbolSize: NativeMetrics.macSidebarIconSymbolSize
             )
+            .overlay {
+                if appearance.badgeStyle == .gradient {
+                    badgeShape
+                        .strokeBorder(
+                            Color.white.opacity(isSelected ? 0.34 : 0.14),
+                            lineWidth: 0.5
+                        )
+                }
+            }
+            .shadow(
+                color: appearance.badgeStyle == .gradient ? Color.black.opacity(0.14) : .clear,
+                radius: 1,
+                x: 0,
+                y: 0.5
+            )
+            .accessibilityHidden(true)
 
             Text(title)
                 .font(.body)
@@ -209,7 +223,9 @@ struct SettingsView: View {
     private var iOSSettingsLayout: some View {
         #if os(iOS)
         Group {
-            if horizontalSizeClass == .regular {
+            if preferSplitLayout {
+                iPadSheetSplitSettingsLayout
+            } else if horizontalSizeClass == .regular {
                 iOSSplitSettingsLayout
             } else {
                 iOSCompactSettingsLayout
@@ -222,6 +238,54 @@ struct SettingsView: View {
 
     #if os(iOS)
     @ViewBuilder
+    private var iPadSheetSplitSettingsLayout: some View {
+        NavigationSplitView {
+            settingsListContent(isSplitView: true, usePadSidebarStyle: true)
+                .navigationTitle("Settings")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Text("Settings")
+                            .font(.title2.bold())
+                            .foregroundStyle(.primary)
+                            .fixedSize()
+                            .padding(.leading, 6)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+
+                    ToolbarItem(placement: .principal) {
+                        Color.clear
+                            .frame(width: 0, height: 0)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 360)
+        } detail: {
+            NavigationStack {
+                destinationView(for: activeSelectedRoute.wrappedValue)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        if let onDismiss {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") {
+                                    onDismiss()
+                                }
+                            }
+                        }
+                    }
+            }
+            .id(activeSelectedRoute.wrappedValue)
+        }
+        .navigationSplitViewStyle(.balanced)
+        .onAppear {
+            biometricAuthManager.updateBiometryType()
+            watchSyncCoordinator.refreshSessionState()
+        }
+    }
+    #endif
+
+    #if os(iOS)
+    @ViewBuilder
     private var iOSSplitSettingsLayout: some View {
         LockedDualPaneView {
             settingsListContent(isSplitView: true)
@@ -231,6 +295,15 @@ struct SettingsView: View {
             NavigationStack {
                 destinationView(for: activeSelectedRoute.wrappedValue)
                     .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        if let onDismiss {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") {
+                                    onDismiss()
+                                }
+                            }
+                        }
+                    }
             }
             .id(activeSelectedRoute.wrappedValue)
         }
@@ -245,6 +318,15 @@ struct SettingsView: View {
         NavigationStack(path: activeNavigationPath) {
             settingsListContent(isSplitView: false)
                 .navigationTitle("Settings")
+                .toolbar {
+                    if let onDismiss {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") {
+                                onDismiss()
+                            }
+                        }
+                    }
+                }
                 .navigationDestination(for: SettingsRoute.self) { route in
                     destinationView(for: route)
                 }
@@ -257,10 +339,10 @@ struct SettingsView: View {
         }
     }
 
-    private func settingsListContent(isSplitView: Bool) -> some View {
-        List {
+    private func settingsListContent(isSplitView: Bool, usePadSidebarStyle: Bool = false) -> some View {
+        let list = List {
             #if os(iOS)
-            if isSplitView && hasVerticalSideBar {
+            if isSplitView && !usePadSidebarStyle {
                 Section {
                     Text("Settings")
                         .font(.largeTitle.bold())
@@ -409,7 +491,22 @@ struct SettingsView: View {
                 )
             }
         }
-        .nativeGroupedListStyle()
+
+        return Group {
+            #if os(iOS)
+            if usePadSidebarStyle {
+                list
+                    .listStyle(.insetGrouped)
+                    .scrollContentBackground(.hidden)
+            } else {
+                list
+                    .nativeGroupedListStyle()
+            }
+            #else
+            list
+                .nativeGroupedListStyle()
+            #endif
+        }
     }
 
     @ViewBuilder

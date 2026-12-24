@@ -53,7 +53,15 @@ struct SecuritySettingsView: View {
             } header: {
                 Text("App Lock")
             } footer: {
+                #if os(macOS)
+                if biometricAuthManager.biometryName == "Mac Password" {
+                    Text("Protect your subscriptions, bills, and financial commitments using your Mac login password.")
+                } else {
+                    Text("Protect your subscriptions, bills, and financial commitments using \(biometricAuthManager.biometryName) or your Mac login password.")
+                }
+                #else
                 Text("Protect your subscriptions, bills, and financial commitments using \(biometricAuthManager.biometryName) or your device passcode.")
+                #endif
             }
             .nativeAdaptiveRowBackground()
 
