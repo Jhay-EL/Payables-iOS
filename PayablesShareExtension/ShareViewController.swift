@@ -77,11 +77,24 @@ import AppKit
 
 @objc(ShareViewController)
 final class ShareViewController: NSViewController {
+    private var hostingController: NSHostingController<ShareExtensionHostView>?
+
     override func loadView() {
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 340))
+        self.view = container
+        self.preferredContentSize = NSSize(width: 420, height: 340)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
         let hostView = ShareExtensionHostView(
-            extensionContext: extensionContext,
-            onOpenHostApp: { url in
-                NSWorkspace.shared.open(url)
+            extensionContextProvider: { [weak self] in self?.extensionContext },
+            onOpenHostApp: { url, completion in
+                NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+                    DispatchQueue.main.async {
+                        completion(error == nil)
+                    }
+                }
             },
             onComplete: { [weak self] in
                 self?.extensionContext?.completeRequest(returningItems: nil)
@@ -92,10 +105,17 @@ final class ShareViewController: NSViewController {
                 )
             }
         )
-        let hostingController = NSHostingController(rootView: hostView)
-        hostingController.preferredContentSize = NSSize(width: 400, height: 320)
-        self.view = hostingController.view
-        addChild(hostingController)
+        let hosting = NSHostingController(rootView: hostView)
+        hosting.view.translatesAutoresizingMaskIntoConstraints = false
+        addChild(hosting)
+        view.addSubview(hosting.view)
+        NSLayoutConstraint.activate([
+            hosting.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            hosting.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            hosting.view.topAnchor.constraint(equalTo: view.topAnchor),
+            hosting.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        self.hostingController = hosting
     }
 }
 #endif
@@ -103,10 +123,39 @@ final class ShareViewController: NSViewController {
 // MARK: - SwiftUI Share Card
 
 private struct ShareExtensionHostView: View {
-    let extensionContext: NSExtensionContext?
-    let onOpenHostApp: (URL) -> Void
+    let extensionContextProvider: () -> NSExtensionContext?
+    let onOpenHostApp: (URL, @escaping (Bool) -> Void) -> Void
     let onComplete: () -> Void
     let onCancel: () -> Void
+
+    init(
+        extensionContext: NSExtensionContext?,
+        onOpenHostApp: @escaping (URL) -> Void,
+        onComplete: @escaping () -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.extensionContextProvider = { extensionContext }
+        self.onOpenHostApp = { url, completion in
+            onOpenHostApp(url)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                completion(true)
+            }
+        }
+        self.onComplete = onComplete
+        self.onCancel = onCancel
+    }
+
+    init(
+        extensionContextProvider: @escaping () -> NSExtensionContext?,
+        onOpenHostApp: @escaping (URL, @escaping (Bool) -> Void) -> Void,
+        onComplete: @escaping () -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.extensionContextProvider = extensionContextProvider
+        self.onOpenHostApp = onOpenHostApp
+        self.onComplete = onComplete
+        self.onCancel = onCancel
+    }
 
     @State private var isLoading = true
     @State private var payloads: [SharedEmailPayload] = []
@@ -114,101 +163,164 @@ private struct ShareExtensionHostView: View {
     @State private var isHandingOff = false
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 18) {
-                if isLoading {
-                    Spacer()
-                    ProgressView("Reading shared email or receipt…")
-                    Spacer()
-                } else if let errorMessage {
-                    Spacer()
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 40))
-                        .foregroundStyle(.orange)
-                    Text("Unable to Read Item")
+        Group {
+            #if os(macOS)
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Scan with Payables")
                         .font(.headline)
-                    Text(errorMessage)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal)
+                        .foregroundStyle(.primary)
                     Spacer()
-                } else {
-                    VStack(spacing: 12) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(Color.purple.gradient)
-                                .frame(width: 56, height: 56)
-                            Image(systemName: "apple.intelligence")
-                                .font(.system(size: 26, weight: .semibold))
-                                .foregroundStyle(.white)
-                        }
-
-                        Text("Scan with Payables")
-                            .font(.title3.bold())
-
-                        Text("Ready to scan \(payloads.count) shared item\(payloads.count == 1 ? "" : "s") on-device with Apple Intelligence.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.top, 8)
-
-                    if let first = payloads.first {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Label(first.sourceLabel, systemImage: "envelope.fill")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            Text(previewText(from: first.rawContent))
-                                .font(.footnote)
-                                .foregroundStyle(.primary)
-                                .lineLimit(4)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .padding(14)
-                        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
-
-                    Label("100% on-device · No email login required", systemImage: "lock.shield.fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    Spacer(minLength: 8)
-
-                    Button {
-                        handoffToMainApp()
-                    } label: {
-                        HStack {
-                            if isHandingOff {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Image(systemName: "sparkles")
-                            }
-                            Text(isHandingOff ? "Opening Payables…" : "Open in Payables to Scan")
-                                .fontWeight(.semibold)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(payloads.isEmpty || isHandingOff)
                 }
-            }
-            .padding()
-            .navigationTitle("Payables")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+
+                Divider()
+
+                shareCardContent
+                    .padding(16)
+
+                Divider()
+
+                HStack(spacing: 10) {
+                    Spacer()
                     Button("Cancel") {
                         onCancel()
                     }
+                    .buttonStyle(.bordered)
+                    .tint(.primary)
+                    .keyboardShortcut(.cancelAction)
+
+                    if !isLoading && errorMessage == nil {
+                        Button {
+                            handoffToMainApp()
+                        } label: {
+                            HStack(spacing: 6) {
+                                if isHandingOff {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Image(systemName: "sparkles")
+                                }
+                                Text(isHandingOff ? "Opening…" : "Open in Payables")
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(payloads.isEmpty || isHandingOff)
+                        .keyboardShortcut(.defaultAction)
+                    }
                 }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .background(.bar)
             }
+            #else
+            NavigationStack {
+                shareCardContent
+                    .padding()
+                    .navigationTitle("Payables")
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") {
+                                onCancel()
+                            }
+                        }
+                    }
+            }
+            #endif
         }
         .task {
             await extractSharedItems()
+        }
+    }
+
+    private var shareCardContent: some View {
+        VStack(spacing: 16) {
+            if isLoading {
+                Spacer()
+                ProgressView("Reading shared email or receipt…")
+                Spacer()
+            } else if let errorMessage {
+                Spacer()
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 36))
+                    .foregroundStyle(.orange)
+                Text("Unable to Read Item")
+                    .font(.headline)
+                Text(errorMessage)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+                Spacer()
+            } else {
+                VStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.purple.gradient)
+                            .frame(width: 48, height: 48)
+                        Image(systemName: "apple.intelligence")
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+
+                    #if !os(macOS)
+                    Text("Scan with Payables")
+                        .font(.title3.bold())
+                    #endif
+
+                    Text("Ready to scan \(payloads.count) shared item\(payloads.count == 1 ? "" : "s") on-device with Apple Intelligence.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.top, 4)
+
+                if let first = payloads.first {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(first.sourceLabel, systemImage: "envelope.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Text(previewText(from: first.rawContent))
+                            .font(.footnote)
+                            .foregroundStyle(.primary)
+                            .lineLimit(4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(12)
+                    .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
+                Label("100% on-device · No email login required", systemImage: "lock.shield.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                #if !os(macOS)
+                Spacer(minLength: 8)
+
+                Button {
+                    handoffToMainApp()
+                } label: {
+                    HStack {
+                        if isHandingOff {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "sparkles")
+                        }
+                        Text(isHandingOff ? "Opening Payables…" : "Open in Payables to Scan")
+                            .fontWeight(.semibold)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(payloads.isEmpty || isHandingOff)
+                #else
+                Spacer(minLength: 0)
+                #endif
+            }
         }
     }
 
@@ -225,15 +337,14 @@ private struct ShareExtensionHostView: View {
     private func handoffToMainApp() {
         isHandingOff = true
         SharedEmailHandoffStore.enqueue(payloads)
-        onOpenHostApp(SharedEmailHandoffStore.scanSharedDeepLinkURL)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+        onOpenHostApp(SharedEmailHandoffStore.scanSharedDeepLinkURL) { _ in
             onComplete()
         }
     }
 
     private func extractSharedItems() async {
         defer { isLoading = false }
-        guard let inputItems = extensionContext?.inputItems as? [NSExtensionItem], !inputItems.isEmpty else {
+        guard let inputItems = extensionContextProvider()?.inputItems as? [NSExtensionItem], !inputItems.isEmpty else {
             errorMessage = "No email or text content was attached."
             return
         }
