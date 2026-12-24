@@ -166,6 +166,9 @@ final class CalendarSyncManager {
     func requestFullAccess() async -> Bool {
         do {
             let granted = try await eventStore.requestFullAccessToEvents()
+            if granted {
+                eventStore.reset()
+            }
             refreshAuthorizationStatus()
             return granted && hasFullAccess
         } catch {
