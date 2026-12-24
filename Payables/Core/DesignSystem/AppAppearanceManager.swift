@@ -450,12 +450,26 @@ final class AppAppearanceManager {
     var effectiveAccentColor: Color {
         switch accentMode {
         case .systemDefault:
+            #if os(macOS)
+            return Color(nsColor: .controlAccentColor)
+            #else
             return Color(hex: Self.defaultAccentHex)
+            #endif
         case .preset:
             return accentPreset.color
         case .custom:
             return Color(hex: customAccentHex)
         }
+    }
+
+    /// Root `.tint(...)` value: returns `nil` on macOS in `.systemDefault` mode so native controls
+    /// follow System Settings Accent Color without unnecessary tint propagation.
+    var rootWindowTint: Color? {
+        #if os(macOS)
+        return accentMode == .systemDefault ? nil : effectiveAccentColor
+        #else
+        return effectiveAccentColor
+        #endif
     }
 
     /// Human-readable label of the active accent color.

@@ -130,6 +130,7 @@ enum AppIconOption: String, CaseIterable, Identifiable {
 }
 
 @Observable
+@MainActor
 final class AppIconManager {
     static let shared = AppIconManager()
 
@@ -168,7 +169,7 @@ final class AppIconManager {
         #if os(macOS)
         syncActiveIconFromSystem()
         if activeIcon != .default {
-            applyMacDockIcon(activeIcon)
+            _ = applyMacDockIcon(activeIcon)
         }
         #endif
     }
@@ -195,21 +196,35 @@ final class AppIconManager {
             syncActiveIconFromSystem()
         }
         #elseif os(macOS)
-        applyMacDockIcon(option)
-        activeIcon = option
-        UserDefaults.standard.set(option.rawValue, forKey: Self.persistedIconKey)
+        if applyMacDockIcon(option) {
+            activeIcon = option
+            UserDefaults.standard.set(option.rawValue, forKey: Self.persistedIconKey)
+        } else {
+            lastErrorMessage = "Unable to load alternate icon artwork for \(option.displayName)."
+        }
         #endif
     }
 
     #if os(macOS)
-    private func applyMacDockIcon(_ option: AppIconOption) {
+    @discardableResult
+    private func applyMacDockIcon(_ option: AppIconOption) -> Bool {
         if option == .default {
             NSApplication.shared.applicationIconImage = nil
-            return
+            return true
         }
-        if let baseImage = NSImage(named: option.previewAssetName) {
-            NSApplication.shared.applicationIconImage = roundedMacAppIcon(from: baseImage)
+
+        // Prefer full-resolution compiled alternate icon from Assets.car / bundle when available
+        if let alternateName = option.alternateIconName,
+           let compiled = NSImage(named: alternateName) {
+            NSApplication.shared.applicationIconImage = compiled
+            return true
         }
+
+        guard let baseImage = NSImage(named: option.previewAssetName) else {
+            return false
+        }
+        NSApplication.shared.applicationIconImage = roundedMacAppIcon(from: baseImage)
+        return true
     }
 
     private func roundedMacAppIcon(from image: NSImage) -> NSImage {
@@ -218,14 +233,29 @@ final class AppIconManager {
         let drawRect = NSRect(x: inset, y: inset, width: size.width - inset * 2, height: size.height - inset * 2)
         let cornerRadius = drawRect.width * 0.225
 
-        let rendered = NSImage(size: size)
-        rendered.lockFocus()
-        defer { rendered.unlockFocus() }
+        return NSImage(size: size, flipped: false) { _ in
+            NSGraphicsContext.current?.imageInterpolation = .high
 
-        let path = NSBezierPath(roundedRect: drawRect, xRadius: cornerRadius, yRadius: cornerRadius)
-        path.addClip()
-        image.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0)
-        return rendered
+            let shadow = NSShadow()
+            shadow.shadowOffset = NSSize(width: 0, height: -8)
+            shadow.shadowBlurRadius = 14
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.32)
+
+            let path = NSBezierPath(roundedRect: drawRect, xRadius: cornerRadius, yRadius: cornerRadius)
+
+            NSGraphicsContext.saveGraphicsState()
+            shadow.set()
+            NSColor.black.setFill()
+            path.fill()
+            NSGraphicsContext.restoreGraphicsState()
+
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
+            image.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+            NSGraphicsContext.restoreGraphicsState()
+
+            return true
+        }
     }
     #endif
 }
