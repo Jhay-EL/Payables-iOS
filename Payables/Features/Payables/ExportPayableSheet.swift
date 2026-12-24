@@ -57,65 +57,66 @@ struct ExportPayableSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 18) {
-                    payableHeaderCard
-
-                    NativeSegmentedControl(
-                        "Export destination",
-                        selection: $destination,
-                        items: PayableExportDestination.allCases,
-                        title: \.title,
-                        systemImage: \.systemImage,
-                        size: .regular,
-                        placement: .standalone
-                    )
-                    .disabled(isBusy)
-                    .opacity(isBusy ? 0.65 : 1.0)
-
-                    formatSelectionGroup
-
-                    if let feedback {
-                        feedbackBanner(feedback)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
-
-                    Text(paymentCountSummary)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
+        Group {
+            #if os(macOS)
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Export Payable")
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    Spacer()
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 12)
-                .padding(.bottom, 24)
-            }
-            .appCanvasBackground()
-            .navigationTitle("Export Payable")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+
+                Divider()
+
+                exportScrollContent
+
+                Divider()
+
+                HStack {
+                    Spacer()
                     Button("Done") {
                         dismiss()
                     }
+                    .nativeSecondaryButton()
+                    .controlSize(.large)
                     .disabled(isBusy)
+                    .keyboardShortcut(.cancelAction)
                 }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .background(.bar)
             }
+            .background(AppCanvasBackdropView())
+            #else
+            NavigationStack {
+                exportScrollContent
+                    .appCanvasBackground()
+                    .navigationTitle("Export Payable")
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") {
+                                dismiss()
+                            }
+                            .disabled(isBusy)
+                        }
+                    }
+            }
+            #endif
         }
         .sensoryFeedback(.success, trigger: successTrigger)
-        .background {
-            Color.clear
-                .frame(width: 0, height: 0)
-                .fileExporter(
-                    isPresented: $showingFileExporter,
-                    document: pendingExportDocument,
-                    contentType: pendingExportContentType,
-                    defaultFilename: pendingExportFilename
-                ) { result in
-                    handleFileExportResult(result)
-                }
+        .fileExporter(
+            isPresented: $showingFileExporter,
+            document: pendingExportDocument,
+            contentType: pendingExportContentType,
+            defaultFilename: pendingExportFilename
+        ) { result in
+            handleFileExportResult(result)
         }
         .exportShareSheet(item: $shareFile) { completed, error in
             if let error, !ExportFileUtilities.isUserCancellation(error) {
@@ -129,6 +130,41 @@ struct ExportPayableSheet: View {
             if !presented && activeFormat != nil {
                 activeFormat = nil
             }
+        }
+    }
+
+    private var exportScrollContent: some View {
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 18) {
+                payableHeaderCard
+
+                NativeSegmentedControl(
+                    "Export destination",
+                    selection: $destination,
+                    items: PayableExportDestination.allCases,
+                    title: \.title,
+                    systemImage: \.systemImage,
+                    size: .regular,
+                    placement: .standalone
+                )
+                .disabled(isBusy)
+                .opacity(isBusy ? 0.65 : 1.0)
+
+                formatSelectionGroup
+
+                if let feedback {
+                    feedbackBanner(feedback)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
+                Text(paymentCountSummary)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 12)
+            .padding(.bottom, 24)
         }
     }
 
@@ -184,7 +220,7 @@ struct ExportPayableSheet: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .nativeSurfaceCard(cornerRadius: 18)
+        .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
     }
 
     private var formatSelectionGroup: some View {
@@ -197,6 +233,7 @@ struct ExportPayableSheet: View {
             VStack(spacing: 0) {
                 ForEach(Array(PayableExportFormat.allCases.enumerated()), id: \.element.id) { index, format in
                     formatOptionRow(format)
+                        .desktopHoverCard(cornerRadius: 10)
 
                     if index < PayableExportFormat.allCases.count - 1 {
                         Divider()
@@ -204,7 +241,7 @@ struct ExportPayableSheet: View {
                     }
                 }
             }
-            .nativeSurfaceCard(cornerRadius: 20)
+            .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
         }
     }
 

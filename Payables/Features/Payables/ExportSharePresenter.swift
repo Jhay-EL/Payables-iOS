@@ -69,14 +69,23 @@ struct MacSharePickerPresenter: NSViewRepresentable {
         }
         context.coordinator.presentedFileID = file.id
         DispatchQueue.main.async {
-            guard nsView.window != nil else {
+            guard let window = nsView.window else {
                 context.coordinator.presentedFileID = nil
                 self.shareFile = nil
+                self.onComplete?(false)
                 return
             }
             let picker = NSSharingServicePicker(items: [file.url])
             picker.delegate = context.coordinator
-            picker.show(relativeTo: nsView.bounds, of: nsView, preferredEdge: .minY)
+            let mouseInWindow = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+            let mouseInView = nsView.convert(mouseInWindow, from: nil)
+            let anchorRect: NSRect
+            if nsView.bounds.insetBy(dx: -400, dy: -400).contains(mouseInView) {
+                anchorRect = NSRect(x: mouseInView.x - 1, y: mouseInView.y - 1, width: 2, height: 2)
+            } else {
+                anchorRect = nsView.bounds
+            }
+            picker.show(relativeTo: anchorRect, of: nsView, preferredEdge: .minY)
         }
     }
 
