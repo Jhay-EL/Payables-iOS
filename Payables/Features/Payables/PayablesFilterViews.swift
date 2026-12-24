@@ -66,75 +66,81 @@ struct PayablesFilterPopoverContent: View {
 
             Divider()
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Billing Cycle")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Billing Cycle")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
 
-                ForEach(BillingCycle.allCases) { cycle in
-                    Button {
-                        selectedBillingCycle = selectedBillingCycle == cycle ? nil : cycle
-                    } label: {
-                        HStack(spacing: 8) {
-                            Label(cycle.displayName, systemImage: cycle.systemImageName)
-                                .foregroundStyle(.primary)
-                            Spacer()
-                            if selectedBillingCycle == cycle {
-                                Image(systemName: "checkmark")
-                                    .fontWeight(.semibold)
-                                    .foregroundStyle(appearance.effectiveAccentColor)
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .desktopHoverCard(cornerRadius: 7)
-                }
-            }
-
-            if !availablePaymentMethods.isEmpty {
-                Divider()
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Payment Methods")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-
-                    ForEach(availablePaymentMethods) { method in
-                        Button {
-                            if selectedPaymentMethodIDs.contains(method.id) {
-                                selectedPaymentMethodIDs.remove(method.id)
-                            } else {
-                                selectedPaymentMethodIDs.insert(method.id)
-                            }
-                        } label: {
-                            HStack(spacing: 8) {
-                                PaymentMethodLabel(title: method.displayTitle, iconName: method.iconName)
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                                if selectedPaymentMethodIDs.contains(method.id) {
-                                    Image(systemName: "checkmark")
-                                        .fontWeight(.semibold)
-                                        .foregroundStyle(appearance.effectiveAccentColor)
+                        ForEach(BillingCycle.allCases) { cycle in
+                            Button {
+                                selectedBillingCycle = selectedBillingCycle == cycle ? nil : cycle
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Label(cycle.displayName, systemImage: cycle.systemImageName)
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    if selectedBillingCycle == cycle {
+                                        Image(systemName: "checkmark")
+                                            .fontWeight(.semibold)
+                                            .foregroundStyle(appearance.effectiveAccentColor)
+                                    }
                                 }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .contentShape(Rectangle())
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            .desktopHoverCard(cornerRadius: 7)
                         }
-                        .buttonStyle(.plain)
-                        .desktopHoverCard(cornerRadius: 7)
+                    }
+
+                    if !availablePaymentMethods.isEmpty {
+                        Divider()
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Payment Methods")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+
+                            ForEach(availablePaymentMethods, id: \.id) { method in
+                                Button {
+                                    if selectedPaymentMethodIDs.contains(method.id) {
+                                        selectedPaymentMethodIDs.remove(method.id)
+                                    } else {
+                                        selectedPaymentMethodIDs.insert(method.id)
+                                    }
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        PaymentMethodLabel(title: method.displayTitle, iconName: method.iconName)
+                                            .foregroundStyle(.primary)
+                                        Spacer()
+                                        if selectedPaymentMethodIDs.contains(method.id) {
+                                            Image(systemName: "checkmark")
+                                                .fontWeight(.semibold)
+                                                .foregroundStyle(appearance.effectiveAccentColor)
+                                        }
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .desktopHoverCard(cornerRadius: 7)
+                            }
+                        }
                     }
                 }
             }
+            .frame(maxHeight: 380)
 
             Divider()
 
             HStack {
                 Spacer()
                 Button("Done", action: onClose)
+                    .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
             }
         }

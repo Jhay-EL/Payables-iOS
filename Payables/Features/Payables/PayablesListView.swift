@@ -42,9 +42,29 @@ struct PayablesListView: View {
     #if os(macOS)
     @State private var selectedPayableID: UUID? = nil
     @State private var isInspectorPresented: Bool = false
+    @State private var macUserClosedInspector: Bool = false
+    @State private var macContentWidth: CGFloat = 0
+    @State private var macCommands = MacAppCommandCoordinator.shared
     @State private var macSortOrder: [KeyPathComparator<Payable>] = [
         KeyPathComparator(\Payable.nextDueDate, order: .forward)
     ]
+
+    private enum MacTableTier: Equatable {
+        case wide
+        case medium
+        case compact
+    }
+
+    private var macTableTier: MacTableTier {
+        let availableTableWidth = macContentWidth > 0 ? max(0, macContentWidth - 40) : (isInspectorPresented ? 560 : 820)
+        if availableTableWidth >= 740 {
+            return .wide
+        } else if availableTableWidth >= 460 {
+            return .medium
+        } else {
+            return .compact
+        }
+    }
     #endif
 
     enum SortOption: String, CaseIterable, Identifiable {
@@ -171,9 +191,28 @@ struct PayablesListView: View {
     private var effectiveNavigationTitle: String {
         #if os(macOS)
         if case .all = filter { return "All Payables" }
+        #elseif os(iOS)
+        if PadInterfaceHelper.isPad, case .all = filter { return "All Payables" }
         #endif
         return filter.title
     }
+
+    #if os(iOS)
+    private var padNavigationSubtitle: String {
+        let count = displayedPayables.count
+        guard count > 0 else { return "No payables" }
+        let formatted = totalDisplayAmount.formatted(.currency(code: defaultCurrency))
+        let suffix: String
+        switch filter {
+        case .thisWeek, .thisMonth:
+            suffix = formatted
+        case .all, .category, .paused, .finished:
+            suffix = "\(formatted)/mo"
+        }
+        let itemLabel = count == 1 ? "1 item" : "\(count) items"
+        return "\(itemLabel) · \(suffix)"
+    }
+    #endif
 
     #if os(macOS)
     private var selectedPayable: Payable? {
@@ -238,23 +277,31 @@ struct PayablesListView: View {
             selectedBillingCycle = nil
             selectedPaymentMethodIDs.removeAll()
         }
-        .task(id: "\(defaultCurrency)-\(allPayables.contains { $0.currencyCode.uppercased() != defaultCurrency.uppercased() })") {
-            let hasForeign = allPayables.contains { $0.currencyCode.uppercased() != defaultCurrency.uppercased() }
+        .task(id: "\(defaultCurrency)-\(allPayables.contains { $0.activeCurrencyCode.uppercased() != defaultCurrency.uppercased() })") {
+            let hasForeign = allPayables.contains { $0.activeCurrencyCode.uppercased() != defaultCurrency.uppercased() }
             if hasForeign {
                 await exchangeService.ensureRatesLoaded(mainCurrency: defaultCurrency, hasForeignPayables: true)
             }
         }
         .sheet(isPresented: $showingAddSheet) {
+            #if os(macOS)
+            AddEditPayableSheet(initialCategory: initialCategoryForNewPayable)
+                .macOSSheetFrame(minWidth: 560, idealWidth: 600, minHeight: 580, idealHeight: 680)
+            #else
             NavigationStack {
                 AddEditPayableSheet(initialCategory: initialCategoryForNewPayable)
             }
-            .macOSSheetFrame(minWidth: 560, idealWidth: 590, minHeight: 600, idealHeight: 690)
+            #endif
         }
         .sheet(item: $payableToEdit) { payable in
+            #if os(macOS)
+            AddEditPayableSheet(payableToEdit: payable)
+                .macOSSheetFrame(minWidth: 560, idealWidth: 600, minHeight: 580, idealHeight: 680)
+            #else
             NavigationStack {
                 AddEditPayableSheet(payableToEdit: payable)
             }
-            .macOSSheetFrame(minWidth: 560, idealWidth: 590, minHeight: 600, idealHeight: 690)
+            #endif
         }
         #if os(iOS)
         .sheet(isPresented: $showingFilterSheet) {
@@ -319,6 +366,9 @@ struct PayablesListView: View {
         }
         .adaptiveSearchable(text: $searchText, prompt: "Search payables")
         .navigationTitle(effectiveNavigationTitle)
+        #if os(iOS)
+        .padNavigationSubtitle(padNavigationSubtitle)
+        #endif
         .navigationDestination(for: Payable.self) { payable in
             PayableDetailView(payable: payable)
         }
@@ -374,11 +424,12 @@ struct PayablesListView: View {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         isInspectorPresented.toggle()
+                        macUserClosedInspector = !isInspectorPresented
                     }
                 } label: {
                     Label("Inspector", systemImage: "sidebar.right")
                 }
-                .help("Toggle Details Inspector")
+                .help("Toggle Details Inspector (⌥⌘I)")
             }
 
             if !filter.isPausedList && !filter.isFinishedList {
@@ -411,6 +462,10 @@ struct PayablesListView: View {
                     )
                 }
                 .preferVerticalBarAxis()
+
+                if PadInterfaceHelper.isPad {
+                    ToolbarSpacer(.fixed, placement: .primaryAction)
+                }
             }
 
             ToolbarItem(placement: .primaryAction) {
@@ -564,161 +619,68 @@ struct PayablesListView: View {
                     .padding(.horizontal, 24)
                 Spacer(minLength: 40)
             } else {
-                Table(displayedPayables, selection: $selectedPayableID, sortOrder: $macSortOrder) {
-                    TableColumn("Payable", value: \.title) { payable in
-                        HStack(spacing: 10) {
-                            NativePayableIconBadge(
-                                iconName: payable.iconName,
-                                customIconFileName: payable.customIconFileName,
-                                customIconData: payable.customIconData,
-                                tint: payable.color,
-                                size: 28,
-                                cornerRadius: 7
-                            )
-
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(payable.title)
-                                    .font(.body.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-
-                                let plan = payable.planDetails.trimmingCharacters(in: .whitespacesAndNewlines)
-                                if !plan.isEmpty {
-                                    Text(plan)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
+                macAdaptiveTable
+                    .tableStyle(.inset(alternatesRowBackgrounds: true))
+                    .scrollContentBackground(.hidden)
+                    .contextMenu(forSelectionType: UUID.self) { ids in
+                        if let firstID = ids.first,
+                           let payable = displayedPayables.first(where: { $0.id == firstID }) {
+                            payableContextMenuItems(for: payable, includeInspectorOption: true)
+                        }
+                    } primaryAction: { ids in
+                        if let firstID = ids.first,
+                           let payable = displayedPayables.first(where: { $0.id == firstID }) {
+                            selectedPayableID = payable.id
+                            payableToEdit = payable
+                        }
+                    }
+                    .onDeleteCommand {
+                        if let payable = selectedPayable {
+                            payablePendingDelete = payable
+                        }
+                    }
+                    .onChange(of: macSortOrder) { _, newOrder in
+                        syncSortFromMacTable(newOrder)
+                    }
+                    .onChange(of: sortOption) { _, _ in
+                        syncMacTableSortFromOption()
+                    }
+                    .onChange(of: sortDirection) { _, _ in
+                        syncMacTableSortFromOption()
+                    }
+                    .onChange(of: selectedPayableID) { _, newID in
+                        if newID != nil && !isInspectorPresented && !macUserClosedInspector {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                isInspectorPresented = true
                             }
                         }
-                        .padding(.vertical, 3)
                     }
-                    .width(min: 170, ideal: 230)
-
-                    TableColumn("Category") { payable in
-                        if let category = payable.category {
-                            HStack(spacing: 6) {
-                                Image(systemName: category.iconName)
-                                    .font(.caption)
-                                    .foregroundStyle(category.color)
-                                Text(category.name)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        } else {
-                            Text("—")
-                                .font(.subheadline)
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
-                    .width(min: 100, ideal: 140)
-
-                    TableColumn("Payment Method") { payable in
-                        if let method = payable.paymentMethod {
-                            HStack(spacing: 6) {
-                                NativeSymbolImage(name: method.iconName, size: 12, weight: .regular)
-                                    .foregroundStyle(method.color)
-                                Text(method.displayTitle)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        } else {
-                            Text("—")
-                                .font(.subheadline)
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
-                    .width(min: 95, ideal: 135)
-
-                    TableColumn("Cycle") { payable in
-                        Text(payable.isRecurring ? payable.billingCycle.displayName : "One-time")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    .width(min: 72, ideal: 88)
-
-                    TableColumn("Next Due", value: \.nextDueDate) { payable in
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(payable.relativeDueDateString)
-                                .font(.subheadline)
-                                .foregroundStyle(payable.isOverdue && payable.isActive ? Color.red : Color.primary)
-                                .lineLimit(1)
-
-                            Text(payable.nextDueDate.formatted(date: .abbreviated, time: .omitted))
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                                .lineLimit(1)
-                        }
-                    }
-                    .width(min: 98, ideal: 120)
-
-                    TableColumn("Amount", value: \.amount) { payable in
-                        let hasDiff = payable.currencyCode.uppercased() != defaultCurrency.uppercased()
-                        let converted = hasDiff
-                            ? payable.convertedAmountIfAvailable(targetCurrency: defaultCurrency, rateTable: exchangeService.rateTable)
-                            : payable.amount
-                        let primaryText = (converted ?? payable.amount).formatted(
-                            .currency(code: converted != nil ? defaultCurrency : payable.currencyCode)
-                        )
-
-                        VStack(alignment: .trailing, spacing: 1) {
-                            Text(primaryText)
-                                .appAmountFont(.subheadline, weight: .semibold)
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-
-                            if hasDiff && converted != nil {
-                                Text(payable.formattedAmount)
-                                    .appAmountFont(.caption2, weight: .regular)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                    .width(min: 90, ideal: 112)
-                }
-                .tableStyle(.inset(alternatesRowBackgrounds: true))
-                .scrollContentBackground(.hidden)
-                .contextMenu(forSelectionType: UUID.self) { ids in
-                    if let firstID = ids.first,
-                       let payable = displayedPayables.first(where: { $0.id == firstID }) {
-                        payableContextMenuItems(for: payable, includeInspectorOption: true)
-                    }
-                } primaryAction: { ids in
-                    if let firstID = ids.first,
-                       let payable = displayedPayables.first(where: { $0.id == firstID }) {
-                        selectedPayableID = payable.id
-                        isInspectorPresented = true
-                        payableToEdit = payable
-                    }
-                }
-                .onChange(of: macSortOrder) { _, newOrder in
-                    syncSortFromMacTable(newOrder)
-                }
-                .onChange(of: sortOption) { _, _ in
-                    syncMacTableSortFromOption()
-                }
-                .onChange(of: sortDirection) { _, _ in
-                    syncMacTableSortFromOption()
-                }
-                .onChange(of: selectedPayableID) { _, newID in
-                    if newID != nil && !isInspectorPresented {
+                    .onChange(of: macCommands.toggleInspectorTrigger) { _, _ in
                         withAnimation(.easeInOut(duration: 0.2)) {
-                            isInspectorPresented = true
+                            isInspectorPresented.toggle()
+                            macUserClosedInspector = !isInspectorPresented
                         }
                     }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-                )
-                .padding(.horizontal, 20)
-                .padding(.bottom, 16)
+                    .onChange(of: macCommands.refreshTrigger) { _, _ in
+                        Task {
+                            await exchangeService.refreshRates(baseCurrency: defaultCurrency)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardCornerRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: NativeMetrics.cardCornerRadius, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                    )
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 16)
+            }
+        }
+        .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { _, newWidth in
+            if abs(newWidth - macContentWidth) > 2 {
+                macContentWidth = newWidth
             }
         }
         .background(AppCanvasBackdropView())
@@ -744,30 +706,227 @@ struct PayablesListView: View {
                     .background(AppCanvasBackdropView())
                 }
             }
-            .inspectorColumnWidth(min: 310, ideal: 345, max: 420)
+            .inspectorColumnWidth(min: 300, ideal: 340, max: 400)
         }
     }
 
+    @ViewBuilder
+    private var macAdaptiveTable: some View {
+        switch macTableTier {
+        case .wide:
+            Table(displayedPayables, selection: $selectedPayableID, sortOrder: $macSortOrder) {
+                TableColumn("Payable", value: \.title) { payable in
+                    macPayableCell(payable)
+                }
+                .width(min: 165, ideal: 215)
+
+                TableColumn("Category") { payable in
+                    macCategoryCell(payable)
+                }
+                .width(min: 100, ideal: 135)
+
+                TableColumn("Payment Method") { payable in
+                    macPaymentMethodCell(payable)
+                }
+                .width(min: 105, ideal: 135)
+
+                TableColumn("Cycle") { payable in
+                    macCycleCell(payable)
+                }
+                .width(min: 66, ideal: 80)
+
+                TableColumn("Next Due", value: \.nextDueDate) { payable in
+                    macNextDueCell(payable)
+                }
+                .width(min: 94, ideal: 112)
+
+                TableColumn("Amount", value: \.amount) { payable in
+                    macAmountCell(payable)
+                }
+                .width(min: 84, ideal: 100)
+            }
+
+        case .medium:
+            Table(displayedPayables, selection: $selectedPayableID, sortOrder: $macSortOrder) {
+                TableColumn("Payable", value: \.title) { payable in
+                    macPayableCell(payable)
+                }
+                .width(min: 145, ideal: 195)
+
+                TableColumn("Category") { payable in
+                    macCategoryCell(payable)
+                }
+                .width(min: 92, ideal: 120)
+
+                TableColumn("Next Due", value: \.nextDueDate) { payable in
+                    macNextDueCell(payable)
+                }
+                .width(min: 88, ideal: 106)
+
+                TableColumn("Amount", value: \.amount) { payable in
+                    macAmountCell(payable)
+                }
+                .width(min: 78, ideal: 94)
+            }
+
+        case .compact:
+            Table(displayedPayables, selection: $selectedPayableID, sortOrder: $macSortOrder) {
+                TableColumn("Payable", value: \.title) { payable in
+                    macPayableCell(payable)
+                }
+                .width(min: 130, ideal: 175)
+
+                TableColumn("Next Due", value: \.nextDueDate) { payable in
+                    macNextDueCell(payable)
+                }
+                .width(min: 84, ideal: 102)
+
+                TableColumn("Amount", value: \.amount) { payable in
+                    macAmountCell(payable)
+                }
+                .width(min: 74, ideal: 90)
+            }
+        }
+    }
+
+    private func macPayableCell(_ payable: Payable) -> some View {
+        HStack(spacing: 10) {
+            NativePayableIconBadge(
+                iconName: payable.iconName,
+                customIconFileName: payable.customIconFileName,
+                customIconData: payable.customIconData,
+                tint: payable.color,
+                size: 28,
+                cornerRadius: 7
+            )
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(payable.title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                let plan = payable.planDetails.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !plan.isEmpty {
+                    Text(plan)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    @ViewBuilder
+    private func macCategoryCell(_ payable: Payable) -> some View {
+        if let category = payable.category {
+            HStack(spacing: 6) {
+                Image(systemName: category.iconName)
+                    .font(.caption)
+                    .foregroundStyle(category.color)
+                Text(category.name)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        } else {
+            Text("—")
+                .font(.subheadline)
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    @ViewBuilder
+    private func macPaymentMethodCell(_ payable: Payable) -> some View {
+        if let method = payable.paymentMethod {
+            HStack(spacing: 6) {
+                NativeSymbolImage(name: method.iconName, size: 12, weight: .regular)
+                    .foregroundStyle(method.color)
+                Text(method.displayTitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        } else {
+            Text("—")
+                .font(.subheadline)
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    private func macCycleCell(_ payable: Payable) -> some View {
+        Text(payable.isRecurring ? payable.billingCycle.displayName : "One-time")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+    }
+
+    private func macNextDueCell(_ payable: Payable) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(payable.relativeDueDateString)
+                .font(.subheadline)
+                .foregroundStyle(payable.isOverdue && payable.isActive ? Color.red : Color.primary)
+                .lineLimit(1)
+
+            Text(payable.nextDueDate.formatted(date: .abbreviated, time: .omitted))
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+        }
+    }
+
+    private func macAmountCell(_ payable: Payable) -> some View {
+        let activeCurrency = payable.activeCurrencyCode
+        let activeAmount = payable.activeAmount
+        let hasDiff = activeCurrency.uppercased() != defaultCurrency.uppercased()
+        let converted = hasDiff
+            ? payable.convertedAmountIfAvailable(targetCurrency: defaultCurrency, rateTable: exchangeService.rateTable)
+            : activeAmount
+        let primaryText = (converted ?? activeAmount).formatted(
+            .currency(code: converted != nil ? defaultCurrency : activeCurrency)
+        )
+
+        return VStack(alignment: .trailing, spacing: 1) {
+            Text(primaryText)
+                .appAmountFont(.subheadline, weight: .semibold)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+
+            if hasDiff && converted != nil {
+                Text(payable.formattedAmount)
+                    .appAmountFont(.caption2, weight: .regular)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
     private var macSummaryHeaderBar: some View {
-        HStack(spacing: 20) {
+        HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(filter.totalHeaderTitle)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
 
                 Text(totalDisplayAmount.formatted(.currency(code: defaultCurrency)))
                     .appAmountFont(.title, weight: .bold)
                     .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                     .contentTransition(.numericText())
 
                 Text(totalSubtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
 
-            Spacer(minLength: 16)
+            Spacer(minLength: 12)
 
-            HStack(spacing: 18) {
+            HStack(spacing: 14) {
                 macSummaryStat(
                     label: displayedPayables.count == 1 ? "Payable" : "Payables",
                     value: "\(displayedPayables.count)",
@@ -935,7 +1094,9 @@ struct PayablesListView: View {
                         selectedPaymentMethodIDs.removeAll()
                     }
                 }
-                #if os(visionOS)
+                #if os(macOS)
+                .nativeSecondaryButton()
+                #elseif os(visionOS)
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
                 #else
@@ -971,7 +1132,9 @@ struct PayablesListView: View {
                         }
                         .padding(.horizontal, 8)
                     }
-                    #if os(visionOS)
+                    #if os(macOS)
+                    .buttonStyle(.borderedProminent)
+                    #elseif os(visionOS)
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.capsule)
                     #else
