@@ -595,14 +595,22 @@ public final class EmailAccountStore {
         persistAccounts(accounts)
     }
 
-    public func loadSecrets(forAccountID id: String) -> EmailAccountSecrets {
-        let query: [String: Any] = [
+    private func baseSecretsQuery(forAccountID id: String) -> [String: Any] {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: id,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
+            kSecAttrAccount as String: id
         ]
+        #if os(macOS)
+        query[kSecUseDataProtectionKeychain as String] = true
+        #endif
+        return query
+    }
+
+    public func loadSecrets(forAccountID id: String) -> EmailAccountSecrets {
+        var query = baseSecretsQuery(forAccountID: id)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecSuccess,
@@ -624,11 +632,7 @@ public final class EmailAccountStore {
     public func saveSecrets(_ secrets: EmailAccountSecrets, forAccountID id: String) {
         guard let data = try? JSONEncoder().encode(secrets) else { return }
 
-        let baseQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: id
-        ]
+        let baseQuery = baseSecretsQuery(forAccountID: id)
         let attributes: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -652,12 +656,7 @@ public final class EmailAccountStore {
     }
 
     public func deleteSecrets(forAccountID id: String) {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: id
-        ]
-        SecItemDelete(query as CFDictionary)
+        SecItemDelete(baseSecretsQuery(forAccountID: id) as CFDictionary)
         defaults.removeObject(forKey: fallbackSecretsPrefix + id)
     }
 
