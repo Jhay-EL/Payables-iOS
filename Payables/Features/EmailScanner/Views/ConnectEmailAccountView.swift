@@ -161,6 +161,7 @@ struct ConnectEmailAccountView: View {
                     pendingDisclosureMode = nil
                 }
             )
+            .macOSSheetFrame(minWidth: 500, idealWidth: 540, minHeight: 480, idealHeight: 540)
         }
         #if os(iOS) && canImport(SafariServices)
         .sheet(isPresented: $showingAppleSecurityBrowser) {

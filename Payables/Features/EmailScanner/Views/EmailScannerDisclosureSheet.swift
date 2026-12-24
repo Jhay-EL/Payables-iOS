@@ -65,91 +65,136 @@ struct EmailScannerDisclosureSheet: View {
     let onCancel: () -> Void
 
     var body: some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            HStack {
+                Text("Permission & Privacy")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+
+            Divider()
+
+            disclosureScrollContent
+
+            Divider()
+
+            HStack(spacing: 10) {
+                Spacer()
+
+                Button("Cancel") {
+                    onCancel()
+                }
+                .nativeSecondaryButton()
+                .keyboardShortcut(.cancelAction)
+
+                Button("Allow & Continue") {
+                    EmailAccountStore.shared.hasAcceptedDisclosure = true
+                    onAllow()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+            .controlSize(.large)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(.bar)
+        }
+        .background(AppCanvasBackdropView())
+        #else
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    VStack(spacing: 12) {
-                        NativeHeroIconBadge(systemName: "lock.shield.fill", tint: .purple)
+            disclosureScrollContent
+                .navigationTitle("Permission & Privacy")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .safeAreaInset(edge: .bottom) {
+                    VStack(spacing: 10) {
+                        Button {
+                            EmailAccountStore.shared.hasAcceptedDisclosure = true
+                            onAllow()
+                        } label: {
+                            Text("I Understand, Allow & Continue")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.borderedProminent)
 
-                        Text(mode.title)
-                            .font(.title2.bold())
-                            .multilineTextAlignment(.center)
-
-                        Text(mode.subtitle)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
+                        Button(role: .cancel) {
+                            onCancel()
+                        } label: {
+                            Text("Cancel")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderless)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 8)
+                    .padding()
+                    .background(.ultraThinMaterial)
+                }
+        }
+        #endif
+    }
 
-                    VStack(spacing: 14) {
-                        disclosureRow(
-                            icon: "eye.fill",
-                            tint: .blue,
-                            title: "Strict Read-Only Access",
-                            detail: mode.accessScopeDetail
-                        )
+    private var disclosureScrollContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(spacing: 12) {
+                    NativeHeroIconBadge(systemName: "lock.shield.fill", tint: .purple)
 
-                        disclosureRow(
-                            icon: "apple.intelligence",
-                            tint: .purple,
-                            title: "100% On-Device Apple Intelligence",
-                            detail: "Email extraction runs exclusively on this device using Apple Intelligence (FoundationModels). Zero email content is ever sent to cloud AI or any developer server."
-                        )
+                    Text(mode.title)
+                        .font(.title2.bold())
+                        .multilineTextAlignment(.center)
 
-                        disclosureRow(
-                            icon: "shield.lefthalf.filled",
-                            tint: .green,
-                            title: "Local Pre-Filtering & PII Redaction",
-                            detail: "Before Apple Intelligence runs, Payables strips HTML/scripts, drops OTPs, password resets, and shipping alerts, and redacts full card numbers, IBANs, and verification codes locally."
-                        )
-
-                        disclosureRow(
-                            icon: "checkmark.circle.fill",
-                            tint: .orange,
-                            title: "You Review Before Saving",
-                            detail: "Nothing is automatically added or changed. You review every detected subscription, edit details if needed, and choose exactly what to import."
-                        )
-                    }
-                    .padding(16)
-                    .nativeSurfaceCard(cornerRadius: 18)
-
-                    Text("By continuing, you grant Payables permission to scan matching billing emails on-device as described above. You can disconnect accounts or erase all scanner data anytime in Settings.")
-                        .font(.footnote)
+                    Text(mode.subtitle)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 4)
+                        .multilineTextAlignment(.center)
                 }
-                .padding()
-            }
-            .navigationTitle("Permission & Privacy")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 10) {
-                    Button {
-                        EmailAccountStore.shared.hasAcceptedDisclosure = true
-                        onAllow()
-                    } label: {
-                        Text("I Understand, Allow & Continue")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                    }
-                    .buttonStyle(.borderedProminent)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 8)
 
-                    Button(role: .cancel) {
-                        onCancel()
-                    } label: {
-                        Text("Cancel")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderless)
+                VStack(spacing: 14) {
+                    disclosureRow(
+                        icon: "eye.fill",
+                        tint: .blue,
+                        title: "Strict Read-Only Access",
+                        detail: mode.accessScopeDetail
+                    )
+
+                    disclosureRow(
+                        icon: "apple.intelligence",
+                        tint: .purple,
+                        title: "100% On-Device Apple Intelligence",
+                        detail: "Email extraction runs exclusively on this device using Apple Intelligence (FoundationModels). Zero email content is ever sent to cloud AI or any developer server."
+                    )
+
+                    disclosureRow(
+                        icon: "shield.lefthalf.filled",
+                        tint: .green,
+                        title: "Local Pre-Filtering & PII Redaction",
+                        detail: "Before Apple Intelligence runs, Payables strips HTML/scripts, drops OTPs, password resets, and shipping alerts, and redacts full card numbers, IBANs, and verification codes locally."
+                    )
+
+                    disclosureRow(
+                        icon: "checkmark.circle.fill",
+                        tint: .orange,
+                        title: "You Review Before Saving",
+                        detail: "Nothing is automatically added or changed. You review every detected subscription, edit details if needed, and choose exactly what to import."
+                    )
                 }
-                .padding()
-                .background(.ultraThinMaterial)
+                .padding(16)
+                .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
+
+                Text("By continuing, you grant Payables permission to scan matching billing emails on-device as described above. You can disconnect accounts or erase all scanner data anytime in Settings.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
             }
+            .padding()
         }
     }
 
