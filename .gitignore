@@ -69,3 +69,6 @@ DerivedData/
 *.moved-aside
 *.xccheckout
 *.xcscmblueprint
+
+# Local agent instructions & workspace config
+.agents/

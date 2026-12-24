@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./Payable%20Logo.png" alt="Payables App Logo" width="128" />
+<img src="./Payables/Resources/AppIcons/AppIcon.icon/Assets/Payable%20Logo.png" alt="Payables App Logo" width="128" />
 
 # Payables
 
@@ -143,6 +143,8 @@ All AI features run locally using Apple's **`FoundationModels`** framework (`Sys
 - **Per-App Language & Region:** Follows Apple's per-app localization settings for dates, numbers, and currency display.
 
 ---
+
+<a id="privacy--app-security-transparency"></a>
 
 ## Privacy, Security & API Transparency
 
