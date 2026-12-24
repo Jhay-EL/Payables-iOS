@@ -5,6 +5,8 @@
 
 import Foundation
 import SwiftUI
+import ImageIO
+import UniformTypeIdentifiers
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
@@ -145,7 +147,10 @@ public nonisolated final class CustomIconsStore: @unchecked Sendable {
         }
         return max(1, Int(image.size.width * image.size.height * image.scale * image.scale * 4))
         #elseif canImport(AppKit)
-        return max(1, Int(image.size.width * image.size.height * 4))
+        if let rep = image.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 {
+            return max(1, rep.pixelsWide * rep.pixelsHigh * 4)
+        }
+        return max(1, Int(image.size.width * image.size.height * 4 * 4))
         #endif
     }
 
@@ -229,8 +234,8 @@ public nonisolated final class CustomIconsStore: @unchecked Sendable {
 
         let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
         let isPNG = rawData.count >= pngSignature.count && rawData.prefix(pngSignature.count).elementsEqual(pngSignature)
-        let imageSize = decodedImage.size
-        let withinMaxDimension = imageSize.width > 0 && imageSize.height > 0 && imageSize.width <= 512 && imageSize.height <= 512
+        let pixelSize = Self.imagePixelSize(from: rawData) ?? decodedImage.size
+        let withinMaxDimension = pixelSize.width > 0 && pixelSize.height > 0 && pixelSize.width <= 512 && pixelSize.height <= 512
 
         let finalData: Data
         if isPNG && withinMaxDimension {
@@ -580,54 +585,54 @@ public nonisolated final class CustomIconsStore: @unchecked Sendable {
         }
     }
 
-    // MARK: - Image Resizing & PNG Encoding
+    // MARK: - Image Resizing & PNG Encoding (Thread-Safe ImageIO / CoreGraphics)
 
-    private static func normalizeToPNG(data: Data, maxDimension: CGFloat) -> Data? {
-        #if canImport(UIKit)
-        guard let image = UIImage(data: data) else { return nil }
-        let originalSize = image.size
-        guard originalSize.width > 0, originalSize.height > 0 else { return nil }
-
-        let scale = min(1.0, min(maxDimension / originalSize.width, maxDimension / originalSize.height))
-        let targetSize = CGSize(
-            width: max(1, (originalSize.width * scale).rounded()),
-            height: max(1, (originalSize.height * scale).rounded())
-        )
-
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1.0
-        format.opaque = false
-        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
-        let rendered = renderer.image { _ in
-            image.draw(in: CGRect(origin: .zero, size: targetSize))
-        }
-        return rendered.pngData()
-        #elseif canImport(AppKit)
-        guard let image = NSImage(data: data) else { return nil }
-        let originalSize = image.size
-        guard originalSize.width > 0, originalSize.height > 0 else { return nil }
-
-        let scale = min(1.0, min(maxDimension / originalSize.width, maxDimension / originalSize.height))
-        let targetSize = NSSize(
-            width: max(1, (originalSize.width * scale).rounded()),
-            height: max(1, (originalSize.height * scale).rounded())
-        )
-
-        let newImage = NSImage(size: targetSize)
-        newImage.lockFocus()
-        image.draw(
-            in: NSRect(origin: .zero, size: targetSize),
-            from: NSRect(origin: .zero, size: originalSize),
-            operation: .copy,
-            fraction: 1.0
-        )
-        newImage.unlockFocus()
-
-        guard let tiffData = newImage.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiffData) else {
+    private static func imagePixelSize(from data: Data) -> CGSize? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
+              let height = properties[kCGImagePropertyPixelHeight] as? CGFloat,
+              width > 0, height > 0 else {
             return nil
         }
-        return bitmap.representation(using: .png, properties: [:])
-        #endif
+        return CGSize(width: width, height: height)
+    }
+
+    static func normalizeToPNG(data: Data, maxDimension: CGFloat) -> Data? {
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {
+            return nil
+        }
+
+        let cgImage: CGImage?
+        if let pixelSize = imagePixelSize(from: data),
+           pixelSize.width <= maxDimension,
+           pixelSize.height <= maxDimension {
+            cgImage = CGImageSourceCreateImageAtIndex(source, 0, sourceOptions as CFDictionary)
+        } else {
+            let thumbnailOptions: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(1, Int(maxDimension.rounded())),
+                kCGImageSourceShouldCacheImmediately: true
+            ]
+            cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary)
+        }
+
+        guard let resolvedCGImage = cgImage else { return nil }
+        let mutableData = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            mutableData,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ) else {
+            return nil
+        }
+        CGImageDestinationAddImage(destination, resolvedCGImage, nil)
+        guard CGImageDestinationFinalize(destination) else {
+            return nil
+        }
+        return mutableData as Data
     }
 }
