@@ -152,7 +152,7 @@ struct AiAdvisorView: View {
         }
         .navigationTitle("AI Savings Advisor")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(PadInterfaceHelper.isPad ? .inline : .large)
         #endif
         .toolbar {
             #if os(iOS)
@@ -164,6 +164,10 @@ struct AiAdvisorView: View {
                     )
                 }
                 .preferVerticalBarAxis()
+
+                if PadInterfaceHelper.isPad {
+                    ToolbarSpacer(.fixed, placement: .primaryAction)
+                }
             }
             #endif
 
@@ -202,8 +206,9 @@ struct AiAdvisorView: View {
                     // Top row: Savings Potential hero + What-If Simulator card
                     HStack(alignment: .top, spacing: 18) {
                         summarySection
-                            .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardCornerRadius, style: .continuous))
+                            .padding(18)
                             .frame(maxWidth: .infinity, alignment: .topLeading)
+                            .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
 
                         VStack(alignment: .leading, spacing: 14) {
                             HStack(spacing: 10) {
@@ -732,99 +737,152 @@ private struct WhatIfSimulatorSheet: View {
     }
 
     var body: some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            HStack {
+                Text("What-If Simulator")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+
+            Divider()
+
+            simulatorListContent
+                .listStyle(.inset)
+                .scrollContentBackground(.hidden)
+
+            Divider()
+
+            HStack(spacing: 10) {
+                if !selectedIDs.isEmpty {
+                    Button("Reset") {
+                        selectedIDs.removeAll()
+                    }
+                    .nativeSecondaryButton()
+                }
+                Spacer()
+                Button("Done") { dismiss() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.cancelAction)
+            }
+            .controlSize(.large)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(.bar)
+        }
+        .background(AppCanvasBackdropView())
+        #else
         NavigationStack {
-            List {
-                Section {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
+            simulatorListContent
+                .navigationTitle("What-If Simulator")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    if !selectedIDs.isEmpty {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Reset") {
+                                selectedIDs.removeAll()
+                            }
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                }
+        }
+        #endif
+    }
+
+    private var simulatorListContent: some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Projected Monthly")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(result.projectedMonthlyTotal.formatted(.currency(code: defaultCurrency)))
+                                .appAmountFont(.title2, weight: .bold)
+                        }
+
+                        Spacer()
+
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text("Yearly Savings")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(result.yearlySavings.formatted(.currency(code: defaultCurrency)))
+                                .appAmountFont(.title2, weight: .bold)
+                                .foregroundStyle(.green)
+                        }
+                    }
+
+                    if result.percentReduction > 0 {
+                        Text(String(format: "%.0f%% reduction in recurring spend", result.percentReduction))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.green)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+
+            Section {
+                ForEach(activePayables) { payable in
+                    let isSelected = selectedIDs.contains(payable.id)
+                    Button {
+                        withAnimation {
+                            if isSelected {
+                                selectedIDs.remove(payable.id)
+                            } else {
+                                selectedIDs.insert(payable.id)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                .font(.title3)
+                                .foregroundStyle(isSelected ? .green : .secondary)
+
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Projected Monthly")
+                                Text(payable.title)
+                                    .font(.body.weight(.medium))
+                                    .strikethrough(isSelected)
+                                    .foregroundStyle(isSelected ? .secondary : .primary)
+                                Text(payable.billingCycle.displayName)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                                Text(result.projectedMonthlyTotal.formatted(.currency(code: defaultCurrency)))
-                                    .appAmountFont(.title2, weight: .bold)
                             }
 
                             Spacer()
 
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text("Yearly Savings")
-                                    .font(.caption)
+                            if let monthly = payable.convertedMonthlyEquivalentIfAvailable(targetCurrency: defaultCurrency, rateTable: rateTable) {
+                                Text(monthly.formatted(.currency(code: defaultCurrency)) + "/mo")
+                                    .appAmountFont(.subheadline, weight: .semibold)
+                                    .foregroundStyle(isSelected ? .green : .primary)
+                            } else {
+                                Text(payable.monthlyEquivalentAmount.formatted(.currency(code: payable.currencyCode)) + "/mo")
+                                    .appAmountFont(.subheadline, weight: .semibold)
                                     .foregroundStyle(.secondary)
-                                Text(result.yearlySavings.formatted(.currency(code: defaultCurrency)))
-                                    .appAmountFont(.title2, weight: .bold)
-                                    .foregroundStyle(.green)
                             }
                         }
-
-                        if result.percentReduction > 0 {
-                            Text(String(format: "%.0f%% reduction in recurring spend", result.percentReduction))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.green)
-                        }
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.vertical, 4)
+                    .buttonStyle(.plain)
+                    .desktopHoverCard(cornerRadius: 8)
                 }
-
-                Section("Tap Subscriptions to Simulate Cancelling") {
-                    ForEach(activePayables) { payable in
-                        let isSelected = selectedIDs.contains(payable.id)
-                        Button {
-                            withAnimation {
-                                if isSelected {
-                                    selectedIDs.remove(payable.id)
-                                } else {
-                                    selectedIDs.insert(payable.id)
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                    .font(.title3)
-                                    .foregroundStyle(isSelected ? .green : .secondary)
-
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(payable.title)
-                                        .font(.body.weight(.medium))
-                                        .strikethrough(isSelected)
-                                        .foregroundStyle(isSelected ? .secondary : .primary)
-                                    Text(payable.billingCycle.displayName)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-
-                                Spacer()
-
-                                if let monthly = payable.convertedMonthlyEquivalentIfAvailable(targetCurrency: defaultCurrency, rateTable: rateTable) {
-                                    Text(monthly.formatted(.currency(code: defaultCurrency)) + "/mo")
-                                        .appAmountFont(.subheadline, weight: .semibold)
-                                        .foregroundStyle(isSelected ? .green : .primary)
-                                } else {
-                                    Text(payable.monthlyEquivalentAmount.formatted(.currency(code: payable.currencyCode)) + "/mo")
-                                        .appAmountFont(.subheadline, weight: .semibold)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            .navigationTitle("What-If Simulator")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                if !selectedIDs.isEmpty {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Reset") {
-                            selectedIDs.removeAll()
-                        }
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
+            } header: {
+                #if os(macOS)
+                Text("Select Subscriptions to Simulate Cancelling")
+                #else
+                Text("Tap Subscriptions to Simulate Cancelling")
+                #endif
             }
         }
     }

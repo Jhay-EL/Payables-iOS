@@ -298,6 +298,8 @@ extension InsightsView {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .help("\(point.month.shortMonthLabel()): \(CurrencyConverter.format(double: point.amount, currencyCode: defaultCurrency))")
+                    .accessibilityLabel("\(point.month.shortMonthLabel()), \(CurrencyConverter.format(double: point.amount, currencyCode: defaultCurrency))")
                 }
             }
             .task(id: hasEnteredScreen) {

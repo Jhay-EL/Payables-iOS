@@ -107,7 +107,7 @@ struct PriceIncreaseTrackerView: View {
         }
         .navigationTitle("Price Increase Tracker")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(PadInterfaceHelper.isPad ? .inline : .large)
         #endif
         .toolbar {
             #if os(iOS)
@@ -119,6 +119,10 @@ struct PriceIncreaseTrackerView: View {
                     )
                 }
                 .preferVerticalBarAxis()
+
+                if PadInterfaceHelper.isPad {
+                    ToolbarSpacer(.fixed, placement: .primaryAction)
+                }
             }
             #endif
 
@@ -181,7 +185,7 @@ struct PriceIncreaseTrackerView: View {
                             Button {
                                 Task { await runScan() }
                             } label: {
-                                Label("Scan \(activeRecurringPayables.count) Subscriptions", systemImage: "magnifyingglass")
+                                Label("Scan \(activeRecurringPayables.count) Subscription\(activeRecurringPayables.count == 1 ? "" : "s")", systemImage: "magnifyingglass")
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.large)
@@ -451,7 +455,7 @@ struct PriceIncreaseTrackerView: View {
                     .font(.body)
                     .foregroundStyle(.primary)
 
-                Text("We check recent regional news for price hikes affecting your active recurring subscriptions. Tap Scan to check for updates.")
+                Text("We check recent regional news for price hikes affecting your active recurring subscriptions. Click Scan to check for updates.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

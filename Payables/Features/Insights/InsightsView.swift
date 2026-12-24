@@ -65,7 +65,12 @@ struct InsightsView: View {
     @State var animateForecastBars: Bool = false
     @State var animateCashFlowBars: Bool = false
     @State var animateTopFiveChart: Bool = false
+    #if os(macOS)
+    @State var containerWidth: CGFloat = 920
+    @State private var macCommands = MacAppCommandCoordinator.shared
+    #else
     @State var containerWidth: CGFloat = 0
+    #endif
     @State var chartWidth: CGFloat = 0
 
     static let fallbackPalette: [Color] = [
@@ -234,17 +239,26 @@ struct InsightsView: View {
 
     var insightsScrollContent: some View {
         Group {
+            #if os(macOS)
+            twoColumnScrollContent
+            #else
             if useTwoColumnLayout {
                 twoColumnScrollContent
             } else {
                 compactListContent
             }
+            #endif
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { newWidth in
             containerWidth = newWidth
         }
+        #if os(macOS)
+        .onChange(of: macCommands.refreshTrigger) { _, _ in
+            Task { await exchangeService.refreshRates(baseCurrency: defaultCurrency) }
+        }
+        #endif
         .task {
             await runOpeningChoreography()
         }
@@ -254,7 +268,12 @@ struct InsightsView: View {
         .background(AppCanvasBackdropView())
         .navigationTitle("Insights")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.large)
+        .padNavigationSubtitle(
+            activePayables.isEmpty
+                ? "Spending breakdown"
+                : "\(CurrencyConverter.format(double: averageCostAmount, currencyCode: defaultCurrency)) · \(activePayables.count) active"
+        )
+        .navigationBarTitleDisplayMode(PadInterfaceHelper.isPad ? .inline : .large)
         .toolbar {
             if let onBack {
                 ToolbarItem(placement: .topBarLeading) {
@@ -279,7 +298,7 @@ struct InsightsView: View {
         }
         #elseif os(macOS)
         .toolbar {
-            if unconvertedCount > 0 {
+            if unconvertedCount > 0 || activePayables.contains(where: { $0.activeCurrencyCode.uppercased() != defaultCurrency.uppercased() }) {
                 ToolbarItem(placement: .automatic) {
                     Button {
                         Task { await exchangeService.refreshRates(baseCurrency: defaultCurrency) }
@@ -292,7 +311,7 @@ struct InsightsView: View {
                         }
                     }
                     .disabled(exchangeService.isRefreshing)
-                    .help("Refresh Currency Exchange Rates")
+                    .help("Refresh Currency Exchange Rates (⌘R)")
                 }
             }
         }
@@ -458,24 +477,34 @@ struct InsightsView: View {
                         .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius)
                 }
 
-                HStack(alignment: .top, spacing: 20) {
-                    spendingBreakdownSection
-                        .frame(maxWidth: .infinity)
-                    spendingForecastSection
-                        .frame(maxWidth: .infinity)
-                }
-
-                HStack(alignment: .top, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 24) {
-                        spendingHistorySection
-                        if pausedAndExpiring.pausedCount > 0 || !pausedAndExpiring.expiringSoon.isEmpty {
-                            pausedAndExpiringSection
-                        }
+                if useTwoColumnLayout {
+                    HStack(alignment: .top, spacing: 20) {
+                        spendingBreakdownSection
+                            .frame(maxWidth: .infinity)
+                        spendingForecastSection
+                            .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: .infinity)
 
-                    topFiveSection
+                    HStack(alignment: .top, spacing: 20) {
+                        VStack(alignment: .leading, spacing: 24) {
+                            spendingHistorySection
+                            if pausedAndExpiring.pausedCount > 0 || !pausedAndExpiring.expiringSoon.isEmpty {
+                                pausedAndExpiringSection
+                            }
+                        }
                         .frame(maxWidth: .infinity)
+
+                        topFiveSection
+                            .frame(maxWidth: .infinity)
+                    }
+                } else {
+                    spendingBreakdownSection
+                    spendingForecastSection
+                    spendingHistorySection
+                    if pausedAndExpiring.pausedCount > 0 || !pausedAndExpiring.expiringSoon.isEmpty {
+                        pausedAndExpiringSection
+                    }
+                    topFiveSection
                 }
             }
             #if os(macOS)
