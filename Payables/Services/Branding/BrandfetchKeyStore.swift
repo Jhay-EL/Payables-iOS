@@ -24,14 +24,22 @@ public nonisolated enum BrandfetchKeyStore {
         !builtInApiKey.isEmpty
     }
 
-    public static func loadCustomApiKey() -> String {
-        let query: [String: Any] = [
+    private static func baseKeychainQuery() -> [String: Any] {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
+            kSecAttrAccount as String: account
         ]
+        #if os(macOS)
+        query[kSecUseDataProtectionKeychain as String] = true
+        #endif
+        return query
+    }
+
+    public static func loadCustomApiKey() -> String {
+        var query = baseKeychainQuery()
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecSuccess,
@@ -60,11 +68,7 @@ public nonisolated enum BrandfetchKeyStore {
 
         guard let data = sanitized.data(using: .utf8) else { return }
 
-        let baseQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
+        let baseQuery = baseKeychainQuery()
 
         let attributes: [String: Any] = [
             kSecValueData as String: data,
@@ -95,12 +99,7 @@ public nonisolated enum BrandfetchKeyStore {
     }
 
     public static func deleteCustomApiKey() {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-        SecItemDelete(query as CFDictionary)
+        SecItemDelete(baseKeychainQuery() as CFDictionary)
         UserDefaults.standard.removeObject(forKey: fallbackDefaultsKey)
         UserDefaults.standard.set(false, forKey: hasKeyFlagKey)
     }
