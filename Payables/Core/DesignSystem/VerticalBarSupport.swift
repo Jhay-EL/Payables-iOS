@@ -22,6 +22,10 @@ extension EnvironmentValues {
     /// (e.g. iPhone Duo folded and unfolded).
     @Entry var hasVerticalSideBar: Bool = false
 
+    /// Which horizontal edge hosts the iPhone Duo vertical side bar (`.leading` or `.trailing`),
+    /// or `nil` when no vertical side bar is present.
+    @Entry var verticalSideBarEdge: HorizontalEdge? = nil
+
     /// True inside the left navigation panel of `LockedDualPaneView` (iPhone Duo & iPad)
     /// where the top navigation bar is hidden in favor of an inline scrollable header.
     @Entry var isLockedLeftPane: Bool = false
@@ -35,6 +39,7 @@ private struct VerticalSideBarObserverModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.hasVerticalSideBar, toolbarVerticalEdge != nil)
+            .environment(\.verticalSideBarEdge, toolbarVerticalEdge)
     }
 }
 
@@ -239,6 +244,122 @@ struct SideBarAddControl: View {
             .keyboardShortcut("n", modifiers: .command)
             .accessibilityLabel("Add Payable")
         }
+    }
+}
+
+/// Tab item descriptor for the custom Liquid Glass vertical tab pill on iPhone Duo.
+struct DuoVerticalTabBarItem<Value: Hashable>: Identifiable {
+    let value: Value
+    let title: String
+    let systemImage: String
+
+    var id: Value { value }
+}
+
+/// Custom Liquid Glass vertical navigation pill for iPhone Duo that aligns dead-center in the
+/// system vertical side bar rail (matching the `+` / `...` toolbar pill) with generous spacing
+/// between tab icons.
+struct DuoVerticalTabBar<Value: Hashable>: View {
+    @Environment(\.appAppearance) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.verticalSideBarEdge) private var verticalSideBarEdge
+
+    let items: [DuoVerticalTabBarItem<Value>]
+    let selection: Value
+    let onSelect: (Value) -> Void
+
+    @Namespace private var selectionNamespace
+
+    private let pillWidth: CGFloat = 48
+    private let itemWidth: CGFloat = 40
+    private let itemHeight: CGFloat = 48
+    private let itemSpacing: CGFloat = 14
+    private let verticalPadding: CGFloat = 4
+    private let edgeInset: CGFloat = 24
+    private let bottomInset: CGFloat = 24
+
+    private var isLeadingEdge: Bool {
+        verticalSideBarEdge == .leading
+    }
+
+    var body: some View {
+        let pill = GlassEffectContainer(spacing: 0) {
+            VStack(spacing: itemSpacing) {
+                ForEach(items) { item in
+                    let isSelected = (item.value == selection)
+                    Button {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
+                            onSelect(item.value)
+                        }
+                    } label: {
+                        ZStack {
+                            if isSelected {
+                                Capsule()
+                                    .fill(
+                                        colorScheme == .dark
+                                            ? Color.black.opacity(0.34)
+                                            : Color.primary.opacity(0.10)
+                                    )
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(
+                                                Color.white.opacity(colorScheme == .dark ? 0.08 : 0.35),
+                                                lineWidth: 0.5
+                                            )
+                                    )
+                                    .matchedGeometryEffect(id: "duoSelectedTabLens", in: selectionNamespace)
+                            }
+
+                            Image(systemName: item.systemImage)
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(isSelected ? appearance.effectiveAccentColor : Color.primary)
+                        }
+                        .frame(width: itemWidth, height: itemHeight)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.title)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, verticalPadding)
+            .frame(width: pillWidth)
+            .glassEffect(.regular.interactive(), in: .capsule)
+        }
+        .gesture(
+            DragGesture(minimumDistance: 8, coordinateSpace: .local)
+                .onChanged { value in
+                    guard !items.isEmpty else { return }
+                    let stride = itemHeight + itemSpacing
+                    let adjustedY = value.location.y - verticalPadding
+                    let rawIndex = Int((adjustedY / stride).rounded(.down))
+                    let clampedIndex = min(max(0, rawIndex), items.count - 1)
+                    let target = items[clampedIndex].value
+                    if target != selection {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                            onSelect(target)
+                        }
+                    }
+                }
+        )
+        .sensoryFeedback(.selection, trigger: selection)
+
+        VStack {
+            Spacer(minLength: 0)
+            HStack {
+                if !isLeadingEdge {
+                    Spacer(minLength: 0)
+                }
+                pill
+                    .padding(isLeadingEdge ? .leading : .trailing, edgeInset)
+                    .padding(.bottom, bottomInset)
+                if isLeadingEdge {
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
+        .ignoresSafeArea(.keyboard)
     }
 }
 #endif
