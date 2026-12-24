@@ -14,11 +14,15 @@ import Security
 
 @main
 struct PayablesApp: App {
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var macAppDelegate
+    #endif
     @Environment(\.scenePhase) private var scenePhase
     @State private var appearance = AppAppearanceManager.shared
     @State private var iconManager = AppIconManager.shared
     @AppStorage("defaultCurrency") private var defaultCurrency = CurrencyOption.detectedRegionalCurrencyCode()
     @State private var exchangeService = CurrencyExchangeService.shared
+    @State private var didBootstrapServices = false
 
     private var preferredColorScheme: ColorScheme? {
         appearance.themeMode.colorScheme
@@ -90,8 +94,6 @@ struct PayablesApp: App {
         NotificationManager.shared.configure(modelContainer: sharedModelContainer)
         AiSummaryNotificationService.shared.registerBackgroundTask(modelContainer: sharedModelContainer)
         PayablesIntentDataStore.shared.configure(modelContainer: sharedModelContainer)
-        AppDependencyManager.shared.add(dependency: PayablesIntentDataStore.shared)
-        PayablesShortcutsProvider.updateAppShortcutParameters()
     }
 
     private func hasForeignCurrencyPayables(for mainCurrency: String, in context: ModelContext) -> Bool {
@@ -104,17 +106,20 @@ struct PayablesApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "main") {
             ContentView()
                 .observeVerticalSideBar()
                 .preferredColorScheme(preferredColorScheme)
-                .tint(appearance.effectiveAccentColor)
+                .tint(appearance.rootWindowTint)
                 .environment(\.appAppearance, appearance)
                 .environment(\.defaultMinListRowHeight, appearance.listDensity.minRowHeight)
                 #if os(macOS)
                 .frame(minWidth: 900, minHeight: 600)
+                .handlesExternalEvents(preferring: Set(["*"]), allowing: Set(["*"]))
                 #endif
                 .onAppear {
+                    guard !didBootstrapServices else { return }
+                    didBootstrapServices = true
                     iconManager.restoreMacIconIfNeeded()
                     DataSeedHelper.seedDefaultCategoriesIfNeeded(modelContext: sharedModelContainer.mainContext)
                     CloudKitSyncCoordinator.shared.startObserving(container: sharedModelContainer)
@@ -127,6 +132,7 @@ struct PayablesApp: App {
                     AiSummaryNotificationService.shared.scheduleBackgroundRefreshIfNeeded()
                     PayableSpotlightIndexer.shared.startObserving(container: sharedModelContainer)
                     Task {
+                        PayablesShortcutsProvider.updateAppShortcutParameters()
                         await NotificationManager.shared.checkAuthorizationStatus()
                         let hasForeign = hasForeignCurrencyPayables(for: defaultCurrency, in: sharedModelContainer.mainContext)
                         await exchangeService.ensureRatesLoaded(mainCurrency: defaultCurrency, hasForeignPayables: hasForeign)
@@ -168,73 +174,21 @@ struct PayablesApp: App {
         .modelContainer(sharedModelContainer)
         #if os(macOS)
         .defaultSize(width: 1180, height: 760)
+        .handlesExternalEvents(matching: Set(["*"]))
         .commands {
-            SidebarCommands()
+            PayablesMacCommands()
+        }
+        #endif
 
-            CommandGroup(replacing: .newItem) {
-                Button("New Payable…") {
-                    MacAppCommandCoordinator.shared.requestNewPayable()
-                }
-                .keyboardShortcut("n", modifiers: .command)
-
-                Button("New Category…") {
-                    MacAppCommandCoordinator.shared.requestNewCategory()
-                }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
-            }
-
-            CommandGroup(replacing: .appSettings) {
-                Button("Settings…") {
-                    MacAppCommandCoordinator.shared.navigate(to: .settings)
-                }
-                .keyboardShortcut(",", modifiers: .command)
-            }
-
-            CommandMenu("Navigate") {
-                Button("Dashboard") {
-                    MacAppCommandCoordinator.shared.navigate(to: .dashboard)
-                }
-                .keyboardShortcut("1", modifiers: .command)
-
-                Button("All Payables") {
-                    MacAppCommandCoordinator.shared.navigate(to: .allPayables)
-                }
-                .keyboardShortcut("2", modifiers: .command)
-
-                Button("This Week") {
-                    MacAppCommandCoordinator.shared.navigate(to: .thisWeek)
-                }
-                .keyboardShortcut("3", modifiers: .command)
-
-                Button("This Month") {
-                    MacAppCommandCoordinator.shared.navigate(to: .thisMonth)
-                }
-                .keyboardShortcut("4", modifiers: .command)
-
-                Divider()
-
-                Button("Insights") {
-                    MacAppCommandCoordinator.shared.navigate(to: .insights)
-                }
-                .keyboardShortcut("5", modifiers: .command)
-
-                Button("AI Savings Advisor") {
-                    MacAppCommandCoordinator.shared.navigate(to: .aiAdvisor)
-                }
-                .keyboardShortcut("6", modifiers: .command)
-
-                Button("Price Tracker") {
-                    MacAppCommandCoordinator.shared.navigate(to: .priceTracker)
-                }
-                .keyboardShortcut("7", modifiers: .command)
-
-                Divider()
-
-                Button("Refresh") {
-                    MacAppCommandCoordinator.shared.requestRefresh()
-                }
-                .keyboardShortcut("r", modifiers: .command)
-            }
+        #if os(macOS)
+        Settings {
+            SettingsView()
+                .preferredColorScheme(preferredColorScheme)
+                .tint(appearance.rootWindowTint)
+                .environment(\.appAppearance, appearance)
+                .environment(\.defaultMinListRowHeight, appearance.listDensity.minRowHeight)
+                .modelContainer(sharedModelContainer)
+                .frame(minWidth: 740, idealWidth: 840, minHeight: 540, idealHeight: 620)
         }
         #endif
     }
