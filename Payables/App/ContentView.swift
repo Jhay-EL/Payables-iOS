@@ -759,19 +759,31 @@ struct ContentView: View {
     // MARK: - iPhone Duo Vertical Side Bar Layout (Folded & Unfolded)
 
     #if os(iOS)
+    private var duoVerticalTabItems: [DuoVerticalTabBarItem<TabItem>] {
+        [
+            DuoVerticalTabBarItem(value: .dashboard, title: "Dashboard", systemImage: "square.grid.2x2.fill"),
+            DuoVerticalTabBarItem(value: .payables, title: "Payables", systemImage: "list.bullet.rectangle.portrait.fill"),
+            DuoVerticalTabBarItem(value: .insights, title: "Insights", systemImage: "chart.pie.fill"),
+            DuoVerticalTabBarItem(value: .settings, title: "Settings", systemImage: "gearshape.fill")
+        ]
+    }
+
     @ViewBuilder
     private var iPhoneDuoTabLayout: some View {
         TabView(selection: compactTabSelection) {
             Tab("Dashboard", systemImage: "square.grid.2x2.fill", value: TabItem.dashboard) {
-                if horizontalSizeClass == .regular {
-                    duoDashboardSplitLayout
-                } else {
-                    DashboardView(
-                        onManageCategories: navigateToManageCategories,
-                        resetNavigationTrigger: dashboardResetTrigger,
-                        navigationPath: $dashboardNavigationPath
-                    )
+                Group {
+                    if horizontalSizeClass == .regular {
+                        duoDashboardSplitLayout
+                    } else {
+                        DashboardView(
+                            onManageCategories: navigateToManageCategories,
+                            resetNavigationTrigger: dashboardResetTrigger,
+                            navigationPath: $dashboardNavigationPath
+                        )
+                    }
                 }
+                .toolbar(.hidden, for: .tabBar)
             }
 
             Tab("Payables", systemImage: "list.bullet.rectangle.portrait.fill", value: TabItem.payables) {
@@ -779,6 +791,7 @@ struct ContentView: View {
                     filter: compactPayablesFilter,
                     externalNavigationPath: $payablesNavigationPath
                 )
+                .toolbar(.hidden, for: .tabBar)
             }
 
             Tab("Insights", systemImage: "chart.pie.fill", value: TabItem.insights) {
@@ -786,6 +799,7 @@ struct ContentView: View {
                     onAddPayable: { showingDeepLinkAddPayable = true },
                     onAddCategory: { showingDuoAddCategorySheet = true }
                 )
+                .toolbar(.hidden, for: .tabBar)
             }
 
             Tab("Settings", systemImage: "gearshape.fill", value: TabItem.settings) {
@@ -793,10 +807,19 @@ struct ContentView: View {
                     externalNavigationPath: $settingsNavigationPath,
                     externalSelectedRoute: $selectedSettingsRoute
                 )
+                .toolbar(.hidden, for: .tabBar)
             }
         }
         .tabViewStyle(.tabBarOnly)
         .configureVerticalSideBarNavigation()
+        .overlay {
+            DuoVerticalTabBar(
+                items: duoVerticalTabItems,
+                selection: selectedTab
+            ) { newTab in
+                compactTabSelection.wrappedValue = newTab
+            }
+        }
     }
 
     @ViewBuilder
