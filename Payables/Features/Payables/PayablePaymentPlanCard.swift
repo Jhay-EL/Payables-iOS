@@ -504,7 +504,9 @@ struct PayablePaymentPlanCard: View {
         .padding(.horizontal, horizontalInset)
         .padding(.vertical, rowVerticalPadding)
         .contentShape(Rectangle())
+        #if !os(macOS)
         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 14, style: .continuous))
+        #endif
         .contextMenu {
             if let onUpdatePaymentStatus {
                 if !item.isPaid {

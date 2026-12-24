@@ -162,10 +162,14 @@ struct PayableDetailView: View {
             }
         }
         .sheet(isPresented: $showingEditSheet) {
+            #if os(macOS)
+            AddEditPayableSheet(payableToEdit: payable)
+                .macOSSheetFrame(minWidth: 560, idealWidth: 600, minHeight: 580, idealHeight: 680)
+            #else
             NavigationStack {
                 AddEditPayableSheet(payableToEdit: payable)
             }
-            .macOSSheetFrame(minWidth: 560, idealWidth: 590, minHeight: 600, idealHeight: 690)
+            #endif
         }
         .sheet(isPresented: $showingExportSheet) {
             ExportPayableSheet(payable: payable)
@@ -381,7 +385,8 @@ struct PayableDetailView: View {
             PayableBrandBackdropView(
                 primaryColor: payable.color,
                 companionHexes: resolvedCompanionBrandHexes,
-                scrollOffset: 0
+                scrollOffset: 0,
+                includesBaseCanvas: false
             )
         }
     }
@@ -525,30 +530,69 @@ struct PayableDetailView: View {
                 }
 
                 // Compact Inspector Footer Actions
-                HStack(spacing: 10) {
-                    Button {
-                        showingEditSheet = true
-                    } label: {
-                        Label("Edit", systemImage: "pencil")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut("e", modifiers: .command)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        Button {
+                            showingEditSheet = true
+                        } label: {
+                            Label("Edit", systemImage: "pencil")
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut("e", modifiers: .command)
 
-                    Button {
-                        showingExportSheet = true
-                    } label: {
-                        Label("Export", systemImage: "square.and.arrow.up")
-                    }
-                    .buttonStyle(.bordered)
-                    .keyboardShortcut("e", modifiers: [.command, .shift])
+                        Button {
+                            showingExportSheet = true
+                        } label: {
+                            Label("Export", systemImage: "square.and.arrow.up")
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .nativeSecondaryButton()
+                        .keyboardShortcut("e", modifiers: [.command, .shift])
 
-                    Button(role: .destructive) {
-                        showingDeleteAlert = true
-                    } label: {
-                        Label("Delete", systemImage: "trash")
+                        Button(role: .destructive) {
+                            showingDeleteAlert = true
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.red)
                     }
-                    .buttonStyle(.bordered)
+
+                    VStack(spacing: 8) {
+                        Button {
+                            showingEditSheet = true
+                        } label: {
+                            Label("Edit Payable", systemImage: "pencil")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut("e", modifiers: .command)
+
+                        HStack(spacing: 8) {
+                            Button {
+                                showingExportSheet = true
+                            } label: {
+                                Label("Export", systemImage: "square.and.arrow.up")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .nativeSecondaryButton()
+                            .keyboardShortcut("e", modifiers: [.command, .shift])
+
+                            Button(role: .destructive) {
+                                showingDeleteAlert = true
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.red)
+                        }
+                    }
                 }
                 .padding(.top, 4)
             }
