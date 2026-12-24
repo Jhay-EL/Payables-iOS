@@ -6,14 +6,25 @@
 //
 
 import SwiftUI
+#if os(iOS)
+import UIKit
+
+@MainActor
+enum PadInterfaceHelper {
+    static var isPad: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
+    }
+}
+#endif
 
 extension EnvironmentValues {
     /// True when the system presents a vertical side bar along the leading or trailing edge
     /// (e.g. iPhone Duo folded and unfolded).
     @Entry var hasVerticalSideBar: Bool = false
 
-    /// True only inside the left navigation panel of `LockedDualPaneView` on iPhone Duo.
-    @Entry var isDuoLockedLeftPane: Bool = false
+    /// True inside the left navigation panel of `LockedDualPaneView` (iPhone Duo & iPad)
+    /// where the top navigation bar is hidden in favor of an inline scrollable header.
+    @Entry var isLockedLeftPane: Bool = false
 }
 
 #if os(iOS)
@@ -42,7 +53,6 @@ enum SplitLayoutMetrics {
 /// or clipping) while keeping the right pane's toolbar wired into the iPhone Duo vertical side bar.
 struct LockedDualPaneView<Sidebar: View, Detail: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.hasVerticalSideBar) private var hasVerticalSideBar
 
     @ViewBuilder let sidebar: () -> Sidebar
     @ViewBuilder let detail: () -> Detail
@@ -91,9 +101,9 @@ struct LockedDualPaneView<Sidebar: View, Detail: View>: View {
             HStack(spacing: 0) {
                 NavigationStack {
                     sidebar()
-                        .toolbar(hasVerticalSideBar ? .hidden : .automatic, for: .navigationBar)
+                        .toolbar(.hidden, for: .navigationBar)
                 }
-                .environment(\.isDuoLockedLeftPane, hasVerticalSideBar)
+                .environment(\.isLockedLeftPane, true)
                 .applyLocalToolbarContainerBehavior()
                 .frame(width: leftPaneWidth)
 
@@ -138,6 +148,20 @@ extension View {
             self
                 .toolbarVerticalBehavior(.automatic)
                 .toolbarVerticalCompressionBehavior(.prefersTabBar)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    /// Applies `.navigationSubtitle(_:)` on iPadOS only (leaving iPhone untouched).
+    @ViewBuilder
+    func padNavigationSubtitle(_ subtitle: String) -> some View {
+        #if os(iOS)
+        if PadInterfaceHelper.isPad && !subtitle.isEmpty {
+            self.navigationSubtitle(subtitle)
         } else {
             self
         }
@@ -194,12 +218,14 @@ struct SideBarAddControl: View {
                 } label: {
                     Label("Add Payable", systemImage: "plus.circle")
                 }
+                .keyboardShortcut("n", modifiers: .command)
 
                 Button {
                     onAddCategory()
                 } label: {
                     Label("Add Category", systemImage: "folder.badge.plus")
                 }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
             } label: {
                 Label("Add", systemImage: "plus")
             }
@@ -210,6 +236,7 @@ struct SideBarAddControl: View {
             } label: {
                 Label("Add Payable", systemImage: "plus")
             }
+            .keyboardShortcut("n", modifiers: .command)
             .accessibilityLabel("Add Payable")
         }
     }
