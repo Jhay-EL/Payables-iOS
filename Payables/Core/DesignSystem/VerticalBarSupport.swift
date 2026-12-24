@@ -256,9 +256,10 @@ struct DuoVerticalTabBarItem<Value: Hashable>: Identifiable {
     var id: Value { value }
 }
 
-/// Custom Liquid Glass vertical navigation pill for iPhone Duo that aligns dead-center in the
-/// system vertical side bar rail (matching the `+` / `...` toolbar pill) with generous spacing
-/// between tab icons.
+/// Custom Liquid Glass vertical navigation pill for iPhone Duo that adopts Apple's native
+/// iOS 27 Liquid Glass design language (48pt regular glass pill, 44x56 concentric 2pt selection
+/// platter, 22.5pt monochrome SF Symbols, lifted refractive clear-glass loupe on press/drag)
+/// while providing generous vertical spacing between icons.
 struct DuoVerticalTabBar<Value: Hashable>: View {
     @Environment(\.appAppearance) private var appearance
     @Environment(\.colorScheme) private var colorScheme
@@ -268,13 +269,15 @@ struct DuoVerticalTabBar<Value: Hashable>: View {
     let selection: Value
     let onSelect: (Value) -> Void
 
-    @Namespace private var selectionNamespace
+    @State private var isInteracting = false
+    @State private var dragCenterY: CGFloat? = nil
+    @State private var selectionPulse = 0
 
     private let pillWidth: CGFloat = 48
-    private let itemWidth: CGFloat = 40
-    private let itemHeight: CGFloat = 48
-    private let itemSpacing: CGFloat = 14
-    private let verticalPadding: CGFloat = 4
+    private let itemWidth: CGFloat = 44
+    private let itemHeight: CGFloat = 56
+    private let itemSpacing: CGFloat = 10
+    private let verticalPadding: CGFloat = 2
     private let edgeInset: CGFloat = 24
     private let bottomInset: CGFloat = 24
 
@@ -282,66 +285,148 @@ struct DuoVerticalTabBar<Value: Hashable>: View {
         verticalSideBarEdge == .leading
     }
 
+    private var slotStride: CGFloat {
+        itemHeight + itemSpacing
+    }
+
+    private var pillHeight: CGFloat {
+        guard !items.isEmpty else { return itemHeight + verticalPadding * 2 }
+        return verticalPadding * 2
+            + CGFloat(items.count) * itemHeight
+            + CGFloat(max(0, items.count - 1)) * itemSpacing
+    }
+
+    private var selectedIndex: Int {
+        items.firstIndex(where: { $0.value == selection }) ?? 0
+    }
+
+    private var activeLensTopY: CGFloat {
+        if let dragCenterY {
+            let minTop = verticalPadding
+            let maxTop = max(minTop, pillHeight - verticalPadding - itemHeight)
+            let rawTop = dragCenterY - (itemHeight / 2)
+            if rawTop < minTop {
+                return minTop - (minTop - rawTop) * 0.22
+            } else if rawTop > maxTop {
+                return maxTop + (rawTop - maxTop) * 0.22
+            }
+            return rawTop
+        }
+        return verticalPadding + CGFloat(selectedIndex) * slotStride
+    }
+
+    private func itemIndex(for locationY: CGFloat) -> Int {
+        guard !items.isEmpty else { return 0 }
+        let firstCenter = verticalPadding + (itemHeight / 2)
+        let rawIndex = Int(((locationY - firstCenter) / slotStride).rounded())
+        return min(max(0, rawIndex), items.count - 1)
+    }
+
+    private func triggerSelection(_ value: Value) {
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) {
+            onSelect(value)
+        }
+        selectionPulse += 1
+    }
+
     var body: some View {
         let pill = GlassEffectContainer(spacing: 0) {
-            VStack(spacing: itemSpacing) {
-                ForEach(items) { item in
-                    let isSelected = (item.value == selection)
-                    Button {
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
-                            onSelect(item.value)
-                        }
-                    } label: {
-                        ZStack {
-                            if isSelected {
-                                Capsule()
-                                    .fill(
-                                        colorScheme == .dark
-                                            ? Color.black.opacity(0.34)
-                                            : Color.primary.opacity(0.10)
-                                    )
-                                    .overlay(
-                                        Capsule()
-                                            .strokeBorder(
-                                                Color.white.opacity(colorScheme == .dark ? 0.08 : 0.35),
-                                                lineWidth: 0.5
-                                            )
-                                    )
-                                    .matchedGeometryEffect(id: "duoSelectedTabLens", in: selectionNamespace)
-                            }
-
-                            Image(systemName: item.systemImage)
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(isSelected ? appearance.effectiveAccentColor : Color.primary)
-                        }
+            ZStack(alignment: .top) {
+                // 1. Resting selection platter (concentric 2pt inset, matches native vertical TabBar)
+                if !isInteracting {
+                    Capsule()
+                        .fill(
+                            colorScheme == .dark
+                                ? Color.black.opacity(0.68)
+                                : Color.white.opacity(0.88)
+                        )
                         .frame(width: itemWidth, height: itemHeight)
-                        .contentShape(Capsule())
+                        .offset(y: activeLensTopY)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                }
+
+                // 2. Crisp monochrome SF Symbols matching native iPhone Duo vertical TabBar sizing
+                VStack(spacing: itemSpacing) {
+                    ForEach(items) { item in
+                        let isSelected = (item.value == selection)
+                        Image(systemName: item.systemImage)
+                            .font(.system(size: 22.5, weight: .medium))
+                            .symbolRenderingMode(.monochrome)
+                            .symbolEffect(.bounce.up.byLayer, value: isSelected ? selectionPulse : 0)
+                            .foregroundStyle(isSelected ? appearance.effectiveAccentColor : Color.primary)
+                            .frame(width: itemWidth, height: itemHeight)
+                            .contentShape(Rectangle())
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(item.title)
+                            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                            .accessibilityAction {
+                                triggerSelection(item.value)
+                            }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(item.title)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+                .padding(.vertical, verticalPadding)
+            }
+            .frame(width: pillWidth, height: pillHeight)
+            .glassEffect(.regular, in: .capsule)
+            .overlay(alignment: .top) {
+                // 3. Lifted refractive Liquid Glass loupe lens during press & drag scrubbing
+                if isInteracting {
+                    Capsule()
+                        .fill(.clear)
+                        .frame(width: itemWidth, height: itemHeight)
+                        .glassEffect(.clear.interactive(), in: .capsule)
+                        .scaleEffect(x: 1.18, y: 1.12)
+                        .offset(y: activeLensTopY)
+                        .allowsHitTesting(false)
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
             }
-            .padding(.vertical, verticalPadding)
-            .frame(width: pillWidth)
-            .glassEffect(.regular.interactive(), in: .capsule)
-        }
-        .gesture(
-            DragGesture(minimumDistance: 8, coordinateSpace: .local)
-                .onChanged { value in
-                    guard !items.isEmpty else { return }
-                    let stride = itemHeight + itemSpacing
-                    let adjustedY = value.location.y - verticalPadding
-                    let rawIndex = Int((adjustedY / stride).rounded(.down))
-                    let clampedIndex = min(max(0, rawIndex), items.count - 1)
-                    let target = items[clampedIndex].value
-                    if target != selection {
-                        withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
-                            onSelect(target)
+            .contentShape(Capsule())
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .onChanged { value in
+                        guard !items.isEmpty else { return }
+                        if !isInteracting {
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+                                isInteracting = true
+                            }
+                        }
+
+                        let movedEnoughToScrub = abs(value.translation.height) > 4
+                        let targetIndex = itemIndex(for: value.location.y)
+                        let targetValue = items[targetIndex].value
+
+                        if movedEnoughToScrub {
+                            withAnimation(.interactiveSpring(response: 0.22, dampingFraction: 0.85)) {
+                                dragCenterY = value.location.y
+                            }
+                            if targetValue != selection {
+                                triggerSelection(targetValue)
+                            }
+                        } else {
+                            let snappedCenter = verticalPadding + CGFloat(targetIndex) * slotStride + (itemHeight / 2)
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.80)) {
+                                dragCenterY = snappedCenter
+                            }
                         }
                     }
-                }
-        )
+                    .onEnded { value in
+                        guard !items.isEmpty else { return }
+                        let targetIndex = itemIndex(for: value.location.y)
+                        let targetValue = items[targetIndex].value
+                        let wasTap = abs(value.translation.height) <= 4
+
+                        if wasTap || targetValue != selection {
+                            triggerSelection(targetValue)
+                        }
+
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+                            dragCenterY = nil
+                            isInteracting = false
+                        }
+                    }
+            )
+        }
         .sensoryFeedback(.selection, trigger: selection)
 
         VStack {
