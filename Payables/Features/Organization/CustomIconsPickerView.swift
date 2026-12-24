@@ -136,6 +136,216 @@ struct CustomIconsPickerView: View {
     }
 
     var body: some View {
+        Group {
+            #if os(macOS)
+            macOSPickerBody
+            #else
+            iOSPickerBody
+            #endif
+        }
+        .sheet(isPresented: $showingSettings, onDismiss: {
+            hasConfiguredApiKey = BrandfetchKeyStore.isConfigured
+            refreshOfflineCatalogSearch()
+
+            let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            if activeProvider == .brandfetch && hasConfiguredApiKey {
+                if errorMessage?.contains("API key") == true {
+                    errorMessage = nil
+                }
+                if !trimmed.isEmpty && brandfetchResults.isEmpty {
+                    Task { await performBrandfetchSearch() }
+                }
+            } else if activeProvider == .theSVG {
+                errorMessage = nil
+            }
+        }) {
+            NavigationStack {
+                BrandGeneratorSettingsView(isPresentedInSheet: true)
+            }
+            .macOSSheetFrame(minWidth: 500, idealWidth: 540, minHeight: 460, idealHeight: 560)
+        }
+        .confirmationDialog(
+            "Delete Selected Icons",
+            isPresented: $showingDeleteConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Delete \(selectedFileNames.count) \(selectedFileNames.count == 1 ? "Icon" : "Icons")", role: .destructive) {
+                deleteIconsFromStoreAndDatabase(fileNames: selectedFileNames)
+                selectedFileNames.removeAll()
+                isSelectionMode = false
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This permanently removes the selected custom icons from your library and clears them from any payables using them.")
+        }
+        .confirmationDialog(
+            "Delete Icon",
+            isPresented: Binding(
+                get: { iconPendingDelete != nil },
+                set: { if !$0 { iconPendingDelete = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: iconPendingDelete
+        ) { icon in
+            Button("Delete \"\(icon.brandName)\"", role: .destructive) {
+                deleteIconsFromStoreAndDatabase(fileNames: [icon.fileName])
+                iconPendingDelete = nil
+            }
+            Button("Cancel", role: .cancel) {
+                iconPendingDelete = nil
+            }
+        } message: { icon in
+            Text("This permanently removes \"\(icon.brandName)\" from your library and clears it from any payables using it.")
+        }
+        .onAppear {
+            hasConfiguredApiKey = BrandfetchKeyStore.isConfigured
+            if activeProvider == .theSVG {
+                if catalogMatches.isEmpty {
+                    scheduleOfflineCatalogSearch(debounced: false)
+                }
+            } else if activeProvider == .brandfetch,
+                      hasConfiguredApiKey,
+                      !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      brandfetchResults.isEmpty {
+                Task { await performBrandfetchSearch() }
+            }
+        }
+        .onDisappear {
+            catalogSearchTask?.cancel()
+            catalogSearchTask = nil
+            SVGRasterizer.shared.releaseIdleRenderers()
+        }
+        .onChange(of: searchQuery) { _, _ in
+            if activeProvider == .theSVG {
+                focusedBrandForVariants = nil
+                scheduleOfflineCatalogSearch(debounced: true)
+            }
+        }
+        .onChange(of: generatorProviderRaw) { _, _ in
+            errorMessage = nil
+            focusedBrandForVariants = nil
+            if activeProvider == .theSVG {
+                scheduleOfflineCatalogSearch(debounced: false)
+            } else {
+                let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty && brandfetchResults.isEmpty && hasConfiguredApiKey {
+                    Task { await performBrandfetchSearch() }
+                }
+            }
+        }
+        #if os(iOS)
+        .presentationDragIndicator(.visible)
+        #endif
+    }
+
+    #if os(macOS)
+    private var macOSPickerBody: some View {
+        VStack(spacing: 0) {
+            // Native macOS Sheet Header with centered segmented control & trailing action
+            ZStack {
+                HStack(spacing: 12) {
+                    Text("Custom Icons")
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+
+                    Spacer()
+
+                    if activeTab == .brandCatalog {
+                        Button {
+                            showingSettings = true
+                        } label: {
+                            Image(systemName: "slider.horizontal.3")
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.primary)
+                        .controlSize(.regular)
+                        .help("Brand Logo Settings")
+                        .accessibilityLabel("Brand Logo Settings")
+                    } else if !savedIcons.isEmpty {
+                        if isSelectionMode {
+                            HStack(spacing: 8) {
+                                Button(role: .destructive) {
+                                    showingDeleteConfirm = true
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(.red)
+                                .disabled(selectedFileNames.isEmpty)
+                                .help("Delete Selected Icons")
+
+                                Button("Done") {
+                                    isSelectionMode = false
+                                    selectedFileNames.removeAll()
+                                }
+                                .buttonStyle(.borderedProminent)
+                            }
+                        } else {
+                            Button("Select") {
+                                isSelectionMode = true
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.primary)
+                        }
+                    }
+                }
+
+                Picker("Icon Source", selection: $activeTab) {
+                    ForEach(CustomIconsPickerTab.allCases) { tab in
+                        Text(tab.rawValue).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 240)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .onChange(of: activeTab) { _, newTab in
+                if newTab != .myIcons {
+                    isSelectionMode = false
+                    selectedFileNames.removeAll()
+                }
+            }
+
+            Divider()
+
+            // Active Tab Content
+            Group {
+                if activeTab == .brandCatalog {
+                    brandCatalogContent
+                        .padding(.top, 12)
+                } else {
+                    myIconsContent
+                        .padding(.top, 12)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+
+            Divider()
+
+            // Native macOS Sheet Footer
+            HStack {
+                Spacer()
+
+                Button("Close") {
+                    dismiss()
+                }
+                .buttonStyle(.bordered)
+                .tint(.primary)
+                .controlSize(.large)
+                .keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(.bar)
+        }
+        .background(AppCanvasBackdropView())
+    }
+    #endif
+
+    private var iOSPickerBody: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 // Mode Switcher
@@ -223,100 +433,7 @@ struct CustomIconsPickerView: View {
                     }
                 }
             }
-            .sheet(isPresented: $showingSettings, onDismiss: {
-                hasConfiguredApiKey = BrandfetchKeyStore.isConfigured
-                refreshOfflineCatalogSearch()
-
-                let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-                if activeProvider == .brandfetch && hasConfiguredApiKey {
-                    if errorMessage?.contains("API key") == true {
-                        errorMessage = nil
-                    }
-                    if !trimmed.isEmpty && brandfetchResults.isEmpty {
-                        Task { await performBrandfetchSearch() }
-                    }
-                } else if activeProvider == .theSVG {
-                    errorMessage = nil
-                }
-            }) {
-                NavigationStack {
-                    BrandGeneratorSettingsView(isPresentedInSheet: true)
-                }
-                .macOSSheetFrame(minWidth: 500, idealWidth: 540, minHeight: 460, idealHeight: 560)
-            }
-            .confirmationDialog(
-                "Delete Selected Icons",
-                isPresented: $showingDeleteConfirm,
-                titleVisibility: .visible
-            ) {
-                Button("Delete \(selectedFileNames.count) \(selectedFileNames.count == 1 ? "Icon" : "Icons")", role: .destructive) {
-                    deleteIconsFromStoreAndDatabase(fileNames: selectedFileNames)
-                    selectedFileNames.removeAll()
-                    isSelectionMode = false
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("This permanently removes the selected custom icons from your library and clears them from any payables using them.")
-            }
-            .confirmationDialog(
-                "Delete Icon",
-                isPresented: Binding(
-                    get: { iconPendingDelete != nil },
-                    set: { if !$0 { iconPendingDelete = nil } }
-                ),
-                titleVisibility: .visible,
-                presenting: iconPendingDelete
-            ) { icon in
-                Button("Delete \"\(icon.brandName)\"", role: .destructive) {
-                    deleteIconsFromStoreAndDatabase(fileNames: [icon.fileName])
-                    iconPendingDelete = nil
-                }
-                Button("Cancel", role: .cancel) {
-                    iconPendingDelete = nil
-                }
-            } message: { icon in
-                Text("This permanently removes \"\(icon.brandName)\" from your library and clears it from any payables using it.")
-            }
-            .onAppear {
-                hasConfiguredApiKey = BrandfetchKeyStore.isConfigured
-                if activeProvider == .theSVG {
-                    if catalogMatches.isEmpty {
-                        scheduleOfflineCatalogSearch(debounced: false)
-                    }
-                } else if activeProvider == .brandfetch,
-                          hasConfiguredApiKey,
-                          !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                          brandfetchResults.isEmpty {
-                    Task { await performBrandfetchSearch() }
-                }
-            }
-            .onDisappear {
-                catalogSearchTask?.cancel()
-                catalogSearchTask = nil
-                SVGRasterizer.shared.releaseIdleRenderers()
-            }
-            .onChange(of: searchQuery) { _, _ in
-                if activeProvider == .theSVG {
-                    focusedBrandForVariants = nil
-                    scheduleOfflineCatalogSearch(debounced: true)
-                }
-            }
-            .onChange(of: generatorProviderRaw) { _, _ in
-                errorMessage = nil
-                focusedBrandForVariants = nil
-                if activeProvider == .theSVG {
-                    scheduleOfflineCatalogSearch(debounced: false)
-                } else {
-                    let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty && brandfetchResults.isEmpty && hasConfiguredApiKey {
-                        Task { await performBrandfetchSearch() }
-                    }
-                }
-            }
         }
-        #if os(iOS)
-        .presentationDragIndicator(.visible)
-        #endif
     }
 
     // MARK: - Brand Catalog / Brandfetch Tab

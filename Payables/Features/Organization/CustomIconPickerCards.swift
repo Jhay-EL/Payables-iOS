@@ -89,21 +89,14 @@ struct LogoVariationCardView: View {
 
                     Text(variation.logoFormat.uppercased())
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color.secondary.opacity(0.14))
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .background(Color(white: 0.42), in: Capsule())
                 }
             }
             .padding(10)
-            .background(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-            )
-            .desktopHoverCard(cornerRadius: 16)
+            .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius, interactive: true)
         }
         .buttonStyle(.plain)
     }
@@ -240,21 +233,14 @@ struct TheSVGVariantCardView: View {
 
                     Text("SVG")
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color.secondary.opacity(0.14))
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .background(Color(white: 0.42), in: Capsule())
                 }
             }
             .padding(10)
-            .background(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-            )
-            .desktopHoverCard(cornerRadius: 16)
+            .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius, interactive: true)
         }
         .buttonStyle(.plain)
         .task(id: "\(cacheKey)_\(colorScheme == .dark ? "d" : "l")") {
@@ -344,21 +330,14 @@ struct GeneratedBrandPreviewCard: View {
 
                     Text("AI")
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(.purple)
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color.purple.opacity(0.14))
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .background(Color.purple, in: Capsule())
                 }
             }
             .padding(10)
-            .background(Color(nsColorOrUIColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-            )
-            .desktopHoverCard(cornerRadius: 16)
+            .nativeSurfaceCard(cornerRadius: NativeMetrics.cardCornerRadius, interactive: true)
         }
         .buttonStyle(.plain)
     }
