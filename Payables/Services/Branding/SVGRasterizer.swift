@@ -326,15 +326,21 @@ private final class SingleWebViewRenderer: NSObject, WKNavigationDelegate {
         }
     }
 
+    private var loadTimeoutTask: Task<Void, Never>?
+
     private func loadHTMLWithTimeout(_ html: String, timeoutSeconds: Double) async -> Bool {
-        await withCheckedContinuation { continuation in
+        loadTimeoutTask?.cancel()
+        loadTimeoutTask = nil
+        return await withCheckedContinuation { continuation in
             self.loadContinuation = continuation
             self.webView.loadHTMLString(html, baseURL: nil)
 
-            Task { @MainActor [weak self] in
+            self.loadTimeoutTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(timeoutSeconds))
+                guard !Task.isCancelled else { return }
                 if let pending = self?.loadContinuation {
                     self?.loadContinuation = nil
+                    self?.loadTimeoutTask = nil
                     pending.resume(returning: false)
                 }
             }
@@ -342,6 +348,8 @@ private final class SingleWebViewRenderer: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        loadTimeoutTask?.cancel()
+        loadTimeoutTask = nil
         if let pending = loadContinuation {
             loadContinuation = nil
             pending.resume(returning: true)
@@ -349,6 +357,8 @@ private final class SingleWebViewRenderer: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        loadTimeoutTask?.cancel()
+        loadTimeoutTask = nil
         if let pending = loadContinuation {
             loadContinuation = nil
             pending.resume(returning: false)
@@ -356,6 +366,8 @@ private final class SingleWebViewRenderer: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        loadTimeoutTask?.cancel()
+        loadTimeoutTask = nil
         if let pending = loadContinuation {
             loadContinuation = nil
             pending.resume(returning: false)
