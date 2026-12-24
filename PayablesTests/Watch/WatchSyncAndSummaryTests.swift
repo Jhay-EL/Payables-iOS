@@ -8,9 +8,11 @@
 //
 
 import Foundation
+import ImageIO
 import SwiftData
 import SwiftUI
 import Testing
+import UniformTypeIdentifiers
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -492,18 +494,41 @@ struct WatchSyncAndSummaryTests {
         #expect(WatchSharedStore.sanitizedIconKey("../evil/netflix logo") == "netflix_logo.png")
         #expect(WatchSharedStore.sanitizedIconKey("spotify.png") == "spotify.png")
 
-        // Generate a 256×256 PNG and confirm downsampling to <= 96×96 PNG + cache round-trip + pruning
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 256, height: 256))
-        let largePNG = renderer.pngData { ctx in
-            UIColor.systemRed.setFill()
-            ctx.fill(CGRect(x: 0, y: 0, width: 256, height: 256))
-        }
+        // Generate a 256×256 PNG via cross-platform CoreGraphics + ImageIO and confirm downsampling to <= 96×96 PNG
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+        let cgContext = try #require(CGContext(
+            data: nil,
+            width: 256,
+            height: 256,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ))
+        cgContext.setFillColor(red: 1.0, green: 0.23, blue: 0.19, alpha: 1.0)
+        cgContext.fill(CGRect(x: 0, y: 0, width: 256, height: 256))
+        let cgImage = try #require(cgContext.makeImage())
+        let pngBuffer = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(
+            pngBuffer,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ))
+        CGImageDestinationAddImage(destination, cgImage, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        let largePNG = pngBuffer as Data
 
         let downsampled = WatchSharedStore.downsampleToWatchPNG(rawData: largePNG, maxPixelSize: 96)
         #expect(downsampled != nil)
-        if let downsampled, let uiImage = UIImage(data: downsampled) {
-            #expect(Int(uiImage.size.width * uiImage.scale) <= 96)
-            #expect(Int(uiImage.size.height * uiImage.scale) <= 96)
+        if let downsampled,
+           let source = CGImageSourceCreateWithData(downsampled as CFData, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = props[kCGImagePropertyPixelWidth] as? Int,
+           let height = props[kCGImagePropertyPixelHeight] as? Int {
+            #expect(width <= 96)
+            #expect(height <= 96)
         }
 
         #expect(WatchSharedStore.saveIconData(largePNG, forKey: "netflix.png", directory: tempDir) == true)
