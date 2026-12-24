@@ -191,14 +191,13 @@ Payables runs **no developer-owned servers or proxies**. Every optional request 
 
 ## How It Was Built
 
-Payables was engineered as a **pure-Swift, zero-third-party-dependency multiplatform Apple workspace** consisting of **146 Swift source files** across **5 executable targets**, **4 shared source modules**, and **125 Swift Testing unit tests** organized across 11 domain suites.
+Payables was engineered as a **pure-Swift, zero-third-party-dependency multiplatform Apple workspace** consisting of **146 Swift source files** across **5 executable targets** and **4 shared source modules**.
 
 ### Engineering Highlights
 - **Zero Third-Party Dependencies:** Even specialized formats — vector SVG rasterization (`SVGRasterizer`), native `.xlsx` spreadsheet generation (`ExcelWorkbookGenerator` + `MinimalZipWriter`), PDF statement canvas rendering (`PDFStatementCanvas`), IMAP client (`ImapEmailScannerClient`), and OAuth coordinator (`OAuthSessionCoordinator`) — are implemented cleanly in native Swift & Apple frameworks.
 - **Xcode Synchronized Groups & Feature-First Modularity:** Uses modern Xcode `PBXFileSystemSynchronizedRootGroup` folders with clear vertical feature slices (`Features/`) separated from shared infrastructure (`Services/`), design tokens (`Core/`), and cross-target shared modules (`PayablesModelsShared/`, `PayablesWidgetShared/`, `PayablesShareShared/`, `PayablesWatchShared/`).
 - **Dual-Channel Watch Architecture:** Apple Watch stays fast and independent by combining `WatchConnectivity` (instant local relay from iPhone) with direct private `CloudKit` SwiftData sync (`WatchCloudSyncManager`) so it keeps working even when your iPhone is away.
 - **Privacy-Safe Diagnostics (`AppLogger`):** Structured `OSLog` categories across sync, notifications, widgets, AI, currency, and Watch connectivity without leaking sensitive financial values.
-- **Comprehensive Swift Testing Suite:** **125 `@Test` cases** across 11 domain suites (12 test files) covering core models, payment schedules, spending insights, currency math & FX failover, backup/restore & Android conversion, PDF/XLSX/CSV/JSON exports, branding & SVG matching, email scanning & deduplication, App Intents & Spotlight, notifications & calendar sync, Watch sync, widgets, and appearance/icons.
 
 ### Layered Architecture
 
@@ -225,7 +224,6 @@ Apple Platform Persistence & Security (SwiftData + Private CloudKit · App Group
 | `PayablesWidgetShared` | Shared Sources | Widget snapshots, summary math, and card views shared by main app preview & WidgetKit extension. |
 | `PayablesShareShared` | Shared Sources | `NSFileCoordinator`-safe App Group handoff store for the Share Extension. |
 | `PayablesWatchShared` | Shared Sources | Watch sync DTOs, deep links, summary calculator, and shared store. |
-| `PayablesTests` / `PayablesUITests` | Test Targets | 125 Swift Testing unit tests across 11 domain suites + UI launch tests. |
 
 ### Project Structure
 
@@ -262,8 +260,6 @@ Payables-iOS/
 ├── PayablesWidget/ & PayablesWidgetShared/
 ├── PayablesShareExtension/ & PayablesShareShared/
 ├── PayablesWatch/ & PayablesWatchShared/ & PayablesWatchWidget/
-├── PayablesTests/                  # 11 domain suites (Appearance, Branding, Currency, DataPortability, EmailScanner, Insights, Intents, Models, NotificationsAndCalendar, Watch, Widget)
-├── PayablesUITests/                # UI & launch tests
 └── docs/privacy-policy.html        # App Store privacy policy
 ```
 
@@ -278,7 +274,7 @@ Payables-iOS/
 | **System Extensions** | `WidgetKit`, Share Extension, `AppIntents` (`AppShortcutsProvider`), `CoreSpotlight`, `EventKit`, `UserNotifications`, `BackgroundTasks` |
 | **Security & Privacy** | `LocalAuthentication` (Face ID / Touch ID / Optic ID), `Security` Framework (Apple Keychain), `PrivacyInfo.xcprivacy`, macOS App Sandbox |
 | **Custom Engines** | Pure-Swift SVG rasterizer, `.xlsx` + ZIP generator, PDF statement renderer, IMAP/OAuth clients, XML RSS parser |
-| **Testing & Diagnostics** | Swift Testing (`@Test`, 125 unit tests), `XCUITest`, `OSLog` |
+| **Diagnostics** | `OSLog` (`AppLogger` with privacy-redacted categories) |
 
 ---
 
@@ -311,11 +307,10 @@ Payables-iOS/
    - **Live Multi-Currency Conversion** works immediately via open-source **Frankfurter** (no key required).
    - **Optional Keys:** You can optionally add your own **Brandfetch** or **FreecurrencyAPI** keys inside **Settings → Integrations**, stored securely in the Apple Keychain.
 
-5. **Build, Run & Test:**
-   - Pick an **iPhone**, **iPad**, **Mac**, **Apple Watch**, or **Apple Vision Pro** destination in Xcode and press **`⌘R`** to run.
-   - Press **`⌘U`** to run the full test suite (`PayablesTests` and `PayablesUITests`), or run via CLI:
+5. **Build & Run:**
+   - Pick an **iPhone**, **iPad**, **Mac**, **Apple Watch**, or **Apple Vision Pro** destination in Xcode and press **`⌘R`** to run, or build via CLI:
      ```bash
-     xcodebuild -project Payables.xcodeproj -scheme Payables -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
+     xcodebuild -project Payables.xcodeproj -scheme Payables -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build
      ```
 
 ---
@@ -325,7 +320,7 @@ Payables-iOS/
 Bug reports, localizations, security audits, and pull requests are welcome:
 
 1. Fork the repository and create a feature branch (`git checkout -b feat/your-feature`).
-2. Follow Swift and SwiftUI conventions, preserve multiplatform compatibility across iOS, iPadOS, macOS, watchOS, and visionOS, and add Swift Testing unit tests where applicable.
+2. Follow Swift and SwiftUI conventions and preserve multiplatform compatibility across iOS, iPadOS, macOS, watchOS, and visionOS.
 3. Open a Pull Request describing your change and confirming it preserves Payables' local-first, zero-backend privacy guarantees.
 
 Found a bug or privacy concern? Open an issue with steps to reproduce, OS version, Apple device model, and relevant screenshots or logs.
